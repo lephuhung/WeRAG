@@ -1,0 +1,258 @@
+# Nhiều máy chủ kết nối nhau: máy chủ chính giữ pháp luật trung ương, máy chủ tỉnh hỏi lên
+
+- Ngày: 2026-11-09.
+- Trạng thái: thiết kế đã chốt hướng, **chưa sửa mã, chưa tạo migration**.
+- Đối chiếu mã nguồn: nhánh `feat/legal-upload-permission` tại `7e249c36`, schema 192.
+- Mọi đường dẫn tính từ gốc repo `WeRAG`.
+
+## 1. Bài toán và các quyết định đã chốt
+
+Máy chủ chính chỉ lo dữ liệu văn bản pháp luật của nhà nước. Sau này mỗi
+tỉnh có thể có máy chủ riêng, xử lý văn bản của tỉnh mình; khi câu hỏi liên
+quan đến pháp luật trung ương thì máy chủ tỉnh hỏi lên máy chủ chính.
+
+| # | Câu hỏi | Quyết định (2026-11-09) |
+|---|---|---|
+| Q1 | Câu truy vấn có được rời máy chủ tỉnh không | Được. Hai máy nối qua VPN. Chỉ câu truy vấn tìm kiếm đi lên (mục 6). |
+| Q2 | Tỉnh có GPU và LLM riêng không | Có. Tỉnh tự sinh câu trả lời, tự embedding và rerank tài liệu của mình. |
+| Q3 | Ai nạp văn bản quy phạm của tỉnh | Tỉnh tự nạp và tự duyệt. |
+| Q4 | Mất đường truyền thì sao | Thiết kế giả định có mạng. Khi không hỏi lên được thì **phải cảnh báo rõ**, không cần chạy đủ tính năng ngoại tuyến. |
+
+Hệ quả: không làm chế độ "chép toàn bộ toàn văn về tỉnh". Hướng đi là mô
+hình lai: **danh mục pháp lý chép xuống, toàn văn hỏi lên**.
+
+## 2. Kiến trúc
+
+```
+┌─────────────────────── Máy chủ chính (không có cấp trên) ───────────────────────┐
+│ crawler vbpl.vn trung ương → danh mục pháp lý → 6 KB công khai → SuperAdmin duyệt │
+│ API liên máy chủ (chỉ đọc): tìm kiếm · đọc văn bản · xuất danh mục · sức khoẻ      │
+└───────────────▲──────────────────────────────────────────────┬──────────────────┘
+   câu truy vấn  │  (VPN, khoá riêng từng tỉnh)                 │ danh mục + danh sách
+   yêu cầu bổ    │                                              │ văn bản đang có toàn văn
+   sung văn bản  │                                              ▼ (một chiều, hằng đêm)
+┌────────────────┴──────────────── Máy chủ tỉnh A ────────────────────────────────┐
+│ LLM + embedding + rerank riêng · người dùng, Tổ chức, hội thoại, tệp của tỉnh    │
+│ crawler vbpl.vn `--province` → dòng danh mục của tỉnh → KB công khai của tỉnh    │
+│ mọi lượt tìm tri thức = kho của tỉnh ∥ kho trung ương → rerank chung tại tỉnh    │
+└──────────────────────────────────────────────────────────────────────────────────┘
+```
+
+Nguyên tắc:
+
+1. **Mỗi máy chủ có nhiều nhất một cấp trên.** Máy chủ chính không có. Các
+   tỉnh không thấy nhau.
+2. **Máy chủ chính là dịch vụ dữ liệu.** Nó tìm kiếm, cho đọc và cấp danh
+   mục; nó **không chạy LLM** cho tỉnh (không dùng công cụ `ask`). Tải LLM
+   và token nằm ở tỉnh.
+3. **Mã quyết định việc hỏi lên, không phải mô hình.** Mọi lượt tìm tri
+   thức ở tỉnh đều chạy song song hai kho. Không thêm công cụ riêng để mô
+   hình tự chọn (Qwen đã nhiều lần bỏ qua quy tắc trong prompt).
+4. **Một người duyệt cho mỗi dòng.** Dòng danh mục trung ương chỉ đọc ở
+   tỉnh, SuperAdmin máy chủ chính là người duyệt duy nhất. SuperAdmin tỉnh
+   chỉ duyệt văn bản của tỉnh.
+5. **Hợp đồng hẹp, có phiên bản.** Hai máy trao đổi câu truy vấn dạng văn
+   bản và đoạn văn dạng JSON, nên không bị khoá mô hình embedding hay phiên
+   bản schema của nhau.
+
+### Vì sao chép danh mục xuống mà không hỏi lên luôn
+
+| Dữ liệu (đo trên dev) | Quy mô | Cách xử lý |
+|---|---|---|
+| `legal_documents` | 47.541 dòng, 31 MB | chép xuống |
+| `legal_document_relations` | 131.781 dòng, 35 MB | chép xuống |
+| `legal_document_links` (văn bản nào đang có toàn văn) | 11.107 dòng, 5 MB | chép xuống dạng rút gọn |
+| chunk của 6 KB công khai | 393.309 chunk, 279 MB chữ, chưa kể vector | hỏi lên |
+| `legal_provision_links` (sửa đổi theo Điều, lời văn hiện hành) | 21.350 dòng | ở lại máy chủ chính, kết quả trả kèm đoạn văn |
+
+- Các cổng bằng mã gọi danh mục nhiều lần mỗi lượt: cổng số hiệu, thẻ chọn
+  văn bản, cổng câu hỏi rộng, `check_legal_status`,
+  `find_related_legal_documents` (`interfaces.LegalCatalogService`). Gọi
+  qua mạng mỗi lần sẽ chậm, và mất mạng là mất luôn cảnh báo hết hiệu lực.
+- Văn bản của tỉnh có quan hệ "căn cứ", "hướng dẫn" tới văn bản trung ương.
+  Cần đầu kia của quan hệ nằm tại chỗ để nối và để cảnh báo khi căn cứ hết
+  hiệu lực (mục 7, giai đoạn 4).
+- Khoá của danh mục là **id vbpl.vn**, ổn định trên mọi máy chủ. Id tài
+  liệu và id chunk thì mỗi máy một kiểu, nên không chép.
+
+## 3. Hợp đồng liên máy chủ (phía máy chủ chính)
+
+REST dưới `/api/v1/federation/…`, không dùng MCP. Lý do: máy chủ tỉnh cần
+ứng viên có cấu trúc (`types.SearchResult` đã có thẻ JSON) để rerank chung;
+kết quả MCP là văn bản viết cho mô hình đọc.
+
+| Phương thức | Việc | Ghi chú |
+|---|---|---|
+| `POST /federation/search` | `query`, `mode`, `limit` → danh sách đoạn văn | Chạy nguyên `SearchKnowledgeTool` trên các KB công khai, **có** `WithLegalCatalog` và `WithCurrentWording`. Đường MCP hiện nay (`internal/mcpserver/tools_retrieve.go`, `runSearchKnowledgeWithFilter`) không gắn hai phần này, nên không tái dùng nguyên. Trả kèm cờ thay thế, ghi chú văn bản liên quan, lời văn hiện hành, `legal_document_id` của từng đoạn. |
+| `GET /federation/documents/{id}` | đọc văn bản theo trang, có `query` để nhảy tới Điều | Bọc `ReadDocumentTool` và tra cứu theo Điều/Khoản. |
+| `GET /federation/catalogue/documents`, `…/relations`, `…/holdings` | **chụp toàn bộ** danh mục, quan hệ, danh sách văn bản có toàn văn; phân trang theo khoá (`after`, `limit`) | Không dùng "thay đổi từ mốc thời gian": trình nhập danh mục ghi lại cả bảng quan hệ mỗi đêm (131.781 dòng đều mang ngày nhập gần nhất) và chạm `updated_at` hàng loạt, nên mốc thời gian không tin được. Cả bản chụp chỉ vài MB khi nén; tỉnh tải hết rồi **chỉ ghi phần khác biệt**, dòng không còn ở cấp trên thì xoá. |
+| `POST /federation/requests` | tỉnh báo một số hiệu trung ương chưa có | Vào hàng `legal_document_requests` của SuperAdmin máy chủ chính. Luồng ghi duy nhất đi lên. |
+| `GET /federation/health` | phiên bản hợp đồng, thời điểm đồng bộ vbpl gần nhất | Tỉnh dùng để hiện trạng thái kết nối. |
+
+Quy tắc của hợp đồng:
+
+- **Phiên bản**: phản hồi mang `contract_version`. Chỉ thêm trường, không
+  đổi nghĩa trường cũ. Nâng cấp máy chủ chính trước, tỉnh sau.
+- **Xác thực**: mỗi tỉnh một khoá chỉ đọc, chỉ thấy KB công khai, có giới
+  hạn tần suất riêng. Không cấp khoá của tổ chức nền tảng có quyền nạp. Ưu
+  tiên tái dùng khoá API theo capability sẵn có; kiểm tra lại khi làm.
+- **Viết tắt**: tỉnh đã giải viết tắt trước khi gửi (`ResolveToolQuery`),
+  nên máy chủ chính tìm theo nguyên văn, không chặn bằng cổng viết tắt lần
+  nữa.
+- **Nhật ký**: máy chủ chính ghi mã tỉnh, thời gian, độ trễ, số kết quả.
+  Nội dung câu truy vấn chỉ ghi khi bật gỡ lỗi.
+- Không có đường nào để tỉnh ghi vào danh mục hay KB công khai của máy chủ
+  chính.
+
+## 4. Việc phía máy chủ tỉnh
+
+### 4.1 Cấu hình và đồng bộ danh mục
+
+- Cài đặt hệ thống `federation.upstream_url`, `federation.upstream_key` (che
+  như `billing.webhook_secret`), `federation.timeout_ms`. Trống = máy chủ
+  độc lập, hành vi y như hiện nay.
+- Job đồng bộ hằng đêm (sau giờ máy chủ chính nhập vbpl, 02:30) và nút
+  "đồng bộ ngay": tải bản chụp `/federation/catalogue/*`, so với dòng
+  `upstream` đang có, ghi phần khác biệt vào `legal_documents` và
+  `legal_document_relations` trong một giao dịch.
+- **Cột nguồn gốc** trên hai bảng danh mục (`origin`: `local` hoặc
+  `upstream`), một migration. Đồng bộ không bao giờ đụng dòng `local`;
+  trang duyệt của tỉnh không cho sửa dòng `upstream`.
+- Bảng mới nhỏ lưu "văn bản trung ương nào đang có toàn văn và id tài liệu
+  của nó trên máy chủ chính". Nhờ nó `Related`/`ExpandRelated` đánh dấu
+  đúng "có toàn văn" và `read_document` biết gọi lên đâu.
+- Trùng id: văn bản thuộc đơn vị hành chính của tỉnh thì bản của tỉnh
+  thắng; còn lại bản từ cấp trên thắng.
+
+### 4.2 Tìm kiếm gộp
+
+Có hai đường truy hồi, phải sửa cả hai bằng một thành phần dùng chung:
+
+- trợ lý: `SearchKnowledgeTool.Execute` (`internal/agent/tools/search_knowledge.go`),
+  ngay sau `concurrentSearchByTargets`;
+- hỏi đáp thường: `internal/application/service/chat_pipeline/search.go`.
+
+Trình tự: tìm kho tỉnh và gọi `/federation/search` **song song** → gộp ứng
+viên → bỏ trùng theo `legal_document_id` + Điều (tỉnh có thể giữ bản sao
+một văn bản trung ương trong KB riêng) → rerank chung bằng mô hình của tỉnh
+→ MMR → cắt theo `limit` như cũ. Điểm số của hai máy không so được với
+nhau, nên bước rerank chung là bắt buộc; khi không có rerank thì trộn theo
+thứ hạng.
+
+Máy chủ chính vẫn rerank phần của mình trước khi trả. Rerank hai lần trên
+khoảng mười đoạn là rẻ, đổi lại tái dùng được nguyên công cụ hiện có và
+phần mở rộng quan hệ pháp lý tính đúng tại nơi có dữ liệu.
+
+Số đoạn đưa cho mô hình không đổi, nên ngân sách ngữ cảnh không tăng.
+
+### 4.3 Đọc văn bản và trích dẫn
+
+- Kết quả từ cấp trên mang id có tiền tố nguồn (ví dụ `tw-<uuid>`), đi qua
+  `normalize_id.go`. `read_document` và `search_document_section` thấy tiền
+  tố thì gọi `/federation/documents/{id}`; lưu đệm theo id và thời điểm cập
+  nhật của văn bản.
+- Giao diện: nguồn trích dẫn mang nhãn "Kho pháp luật trung ương". Người
+  dùng mở văn bản **qua máy chủ tỉnh**; trình duyệt không gọi thẳng máy chủ
+  chính.
+- Ghi chú hiệu lực, khối "Lịch sử sửa đổi", lời văn hiện hành của đoạn văn
+  trung ương lấy từ phản hồi của máy chủ chính, không tính lại ở tỉnh.
+
+### 4.4 Khi không hỏi lên được (Q4)
+
+- Hết thời gian chờ (mặc định đề xuất 4 giây) hoặc lỗi: lượt tìm vẫn trả
+  kết quả kho tỉnh, kèm cờ `upstream_unavailable` trong dữ liệu công cụ.
+- **Mã chèn câu cảnh báo cố định** vào câu trả lời: chưa tra được kho pháp
+  luật trung ương, nội dung dưới đây chỉ dựa trên tài liệu tại tỉnh. Cổng
+  căn cứ (`internal/agent/grounding_gate.go`) phải phân biệt "không tìm
+  thấy căn cứ" với "không hỏi được cấp trên".
+- Ngắt mạch: sau vài lần lỗi liên tiếp thì thôi gọi trong một khoảng ngắn,
+  để mỗi lượt không phải chờ hết thời gian.
+- Dải thông báo trên giao diện chat và trang trạng thái cho SuperAdmin: lần
+  kết nối thành công gần nhất, tuổi của bản danh mục.
+- Nhờ danh mục tại chỗ, kiểm tra hiệu lực theo số hiệu vẫn chạy khi mất
+  mạng; cảnh báo ghi rõ danh mục cập nhật đến ngày nào.
+
+### 4.5 Văn bản của tỉnh (Q3)
+
+Dùng lại nguyên bộ công cụ đang có, chỉ đổi phạm vi:
+
+- `scripts/legal_catalog/crawl_vbpl.py --province <id đơn vị>` rồi
+  `legal-catalog-import -merge` (cả hai cờ đã có trong mã);
+- KB công khai của tỉnh thuộc tổ chức nền tảng **của máy chủ tỉnh**, quét
+  duyệt pháp lý và trang duyệt như hiện nay;
+- đóng gói lại `deploy/vbpl-sync` để chạy theo phạm vi tỉnh.
+
+## 5. Những gì không làm
+
+- Không chép chunk, vector hay bảng sửa đổi theo Điều về tỉnh.
+- Không đăng nhập một lần giữa các máy chủ; tài khoản thuộc từng máy.
+- Không tính tiền giữa các máy chủ; máy chủ chính chỉ đếm lượt gọi theo
+  tỉnh để lo năng lực.
+- Không đưa trang wiki danh mục hay đồ thị KB của trung ương xuống tỉnh
+  trong đợt đầu.
+
+## 6. Dữ liệu nào đi lên
+
+Chỉ ba thứ: câu truy vấn tìm kiếm đã viết lại, id văn bản cần đọc, số hiệu
+văn bản còn thiếu. Không gửi tệp của người dùng, lịch sử hội thoại, id
+người dùng hay id phiên.
+
+## 7. Lộ trình
+
+| Giai đoạn | Nội dung | Điều kiện xong |
+|---|---|---|
+| 0. Thử nhanh, không viết mã | Dựng bản WeRAG thứ hai, đăng ký cổng MCP của dev (nhóm `retrieve` + `legal`) làm dịch vụ MCP | Đo được độ trễ một lượt tìm qua VPN. Chỉ để đo; công cụ MCP đi vòng qua cổng căn cứ và hiệu lực nên không dùng làm sản phẩm. |
+| 1. Máy chủ chính | Các đường `/federation/…`, khoá từng tỉnh, giới hạn tần suất, nhật ký | Kiểm thử hợp đồng; kết quả tìm qua API trùng với công cụ trong trợ lý trên cùng câu hỏi. |
+| 2. Tỉnh: danh mục | Cài đặt `federation.*`, migration cột `origin`, bảng văn bản có toàn văn, job đồng bộ, trang trạng thái | Máy tỉnh trống đồng bộ xong danh mục; `check_legal_status` trả đúng như máy chủ chính; dòng `local` không bị ghi đè. |
+| 3. Tỉnh: tìm kiếm gộp | Thành phần gộp cho cả hai đường truy hồi, đọc văn bản từ xa, nhãn nguồn, cảnh báo mất kết nối | Bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy không kém mốc một máy (`baselines/2026-10-18.json`); rút dây mạng thì câu trả lời có cảnh báo. |
+| 4. Tỉnh: văn bản của tỉnh | Đóng gói crawler theo tỉnh, chuyển yêu cầu bổ sung văn bản lên trên, danh sách "văn bản tỉnh có căn cứ trung ương đã hết hiệu lực" cho SuperAdmin tỉnh | Thử với một tỉnh thật (đã có dữ liệu thử Hà Tĩnh, Nghệ An). |
+
+Môi trường thử: stack WeRAG thứ hai trên máy dev với compose project và
+Redis DB riêng, trỏ cấp trên về dev hiện tại.
+
+## 8. Rủi ro
+
+| Rủi ro | Cách giảm |
+|---|---|
+| Máy chủ chính ngừng thì mọi tỉnh mất kho trung ương | Cảnh báo ở mục 4.4; về sau cân nhắc máy dự phòng cho máy chủ chính (đã có sao lưu WAL). |
+| Mỗi lượt tìm thêm một chặng mạng | Gọi song song với kho tỉnh, có thời gian chờ và ngắt mạch; đo ở giai đoạn 0. |
+| Lệch phiên bản giữa hai máy | Hợp đồng chỉ thêm trường; nâng máy chủ chính trước; `/federation/health` báo phiên bản. |
+| Xếp hạng lẫn lộn giữa văn bản tỉnh và trung ương | Rerank chung tại tỉnh; đo bằng bộ đánh giá ở giai đoạn 3. |
+| Trùng văn bản ở hai kho | Bỏ trùng theo `legal_document_id` + Điều trước khi rerank. |
+| Mô hình chép sai id có tiền tố | Chuẩn hoá trong `normalize_id.go`; kiểm thử riêng. |
+| Tải máy chủ chính tăng theo số tỉnh | Giới hạn tần suất theo khoá; máy chủ chính chỉ cần embedding và rerank, không cần LLM. |
+
+## 9. Danh sách thực hiện
+
+Cách làm: Opus 5.5 viết mã từng khối trong worktree
+`/home/WeRAG-wt/federation` (nhánh `feat/federation`, tách từ `7e249c36`),
+Fable 5.1 review diff từng khối, sửa xong mới sang khối sau. Không sửa tệp
+nào trong `/home/WeRAG` (backend dev tự khởi động lại khi tệp `.go` đổi).
+Migration bắt đầu từ `000193`.
+
+| Khối | Việc | Phía | Trạng thái |
+|---|---|---|---|
+| A1 | Kiểu dữ liệu hợp đồng dùng chung (`internal/types/federation.go`), capability khoá API `federation`, giới hạn tần suất và nhật ký theo khoá | chính | chưa làm |
+| A2 | `POST /federation/search`: `SearchKnowledgeTool` trên KB công khai, có danh mục pháp lý và lời văn hiện hành, không chặn viết tắt | chính | chưa làm |
+| A3 | `GET /federation/documents/{id}`: đọc theo trang và nhảy tới Điều/Khoản | chính | chưa làm |
+| A4 | `GET /federation/catalogue/{documents,relations,holdings}` và `GET /federation/health` | chính | chưa làm |
+| A5 | `POST /federation/requests`: số hiệu còn thiếu vào hàng `legal_document_requests`, ghi mã tỉnh | chính | chưa làm |
+| B1 | Cài đặt `federation.upstream_url`, `federation.upstream_key` (che), `federation.timeout_ms`; client gọi cấp trên có thời gian chờ và ngắt mạch | tỉnh | chưa làm |
+| B2 | Migration `000193`: cột `origin` trên `legal_documents`, `legal_document_relations`; bảng văn bản cấp trên có toàn văn | tỉnh | chưa làm |
+| B3 | Dịch vụ đồng bộ danh mục (hằng đêm + chạy tay), bảo vệ dòng `local`; trình nhập `legal-catalog-import` chỉ thay/xoá dòng `local` | tỉnh | chưa làm |
+| B4 | API trạng thái cho SuperAdmin: kết nối gần nhất, tuổi danh mục, số dòng; `Related`/`ExpandRelated` biết văn bản cấp trên có toàn văn | tỉnh | chưa làm |
+| C1 | Thành phần tìm kiếm gộp dùng chung; gắn vào `SearchKnowledgeTool` (song song, bỏ trùng, rerank chung) | tỉnh | chưa làm |
+| C2 | Gắn vào đường hỏi đáp thường (`chat_pipeline/search.go`) | tỉnh | chưa làm |
+| C3 | Id có tiền tố nguồn; `read_document`, `search_document_section` gọi lên cấp trên; lưu đệm | tỉnh | chưa làm |
+| C4 | Cờ `upstream_unavailable`, câu cảnh báo do mã chèn, cổng căn cứ phân biệt hai trường hợp | tỉnh | chưa làm |
+| D1 | Giao diện SuperAdmin: cấu hình và trạng thái liên máy chủ, nút đồng bộ ngay (en + vi) | tỉnh | chưa làm |
+| D2 | Giao diện chat: nhãn "Kho pháp luật trung ương" trên trích dẫn, mở văn bản qua máy chủ tỉnh, dải cảnh báo mất kết nối | tỉnh | chưa làm |
+| D3 | Trang duyệt pháp lý: dòng `upstream` chỉ đọc | tỉnh | chưa làm |
+| E1 | Chuyển yêu cầu bổ sung văn bản trung ương lên cấp trên | tỉnh | chưa làm |
+| E2 | Danh sách "văn bản của tỉnh có căn cứ trung ương đã hết hiệu lực" cho SuperAdmin tỉnh | tỉnh | chưa làm |
+| E3 | Đóng gói `deploy/vbpl-sync` theo phạm vi tỉnh (`--province`, `-merge`) | tỉnh | chưa làm |
+| F1 | Thử hai máy trên dev: stack thứ hai (compose project, DB, Redis riêng) trỏ cấp trên về dev; đo độ trễ | cả hai | chưa làm |
+| F2 | Chạy bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy, so với mốc một máy; thử rút kết nối | cả hai | chưa làm |
+
+Thứ tự: A → B → C → D → E → F. Mỗi khối xong khi: `go build ./...` và
+kiểm thử liên quan qua, Fable review không còn phát hiện mức cao.
