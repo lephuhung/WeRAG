@@ -11,6 +11,16 @@
 // With -merge (a partial import, e.g. the local documents of a few
 // provinces) only the edges touching the imported documents are replaced,
 // and an edge may end at any document already in the catalogue.
+//
+// On a server with an upstream (multi-server federation), rows copied from
+// the upstream catalogue (origin "upstream") belong to the nightly sync:
+// the import writes origin "local" rows and edges only, deletes and
+// replaces only local ones, and leaves an imported id the upstream
+// catalogue holds alone — except with -province-mode (the province's own
+// crawl, always with -merge), where the province's document wins and the
+// upstream row is claimed as local. A full import (without -merge) is
+// refused on such a server: it would mirror the national catalogue as
+// local rows next to the upstream copy.
 // The database comes from the same DB_* environment as the server.
 package main
 
@@ -68,6 +78,9 @@ func main() {
 	report := flag.String("report", "", "Write the Ð twins left unreachable by number (TSV) to this file")
 	merge := flag.Bool("merge", false,
 		"Partial import: replace only the relations touching these documents, keep the rest of the catalogue")
+	provinceMode := flag.Bool("province-mode", false,
+		"The province's own documents (needs -merge): an imported id the upstream catalogue also holds "+
+			"becomes this server's (local) row")
 	flag.Parse()
 	if *docsPath == "" || *relsPath == "" || *snapshot == "" {
 		flag.Usage()
@@ -75,6 +88,9 @@ func main() {
 	}
 	if *merge && *prune {
 		log.Fatal("-merge and -prune exclude each other")
+	}
+	if *provinceMode && !*merge {
+		log.Fatal("-province-mode needs -merge")
 	}
 	snap, err := time.Parse("2006-01-02", *snapshot)
 	if err != nil {
@@ -87,6 +103,14 @@ func main() {
 	}
 	ctx := context.Background()
 	repo := repository.NewLegalCatalogRepository(db)
+	var upstreamRows int64
+	if err := db.WithContext(ctx).Model(&types.LegalDocument{}).
+		Where("origin = ?", types.LegalOriginUpstream).Count(&upstreamRows).Error; err != nil {
+		log.Fatalf("count upstream documents: %v", err)
+	}
+	if err := checkUpstreamMode(upstreamRows, *merge); err != nil {
+		log.Fatal(err)
+	}
 
 	var docs []*types.LegalDocument
 	ids := map[string]bool{}
@@ -106,6 +130,7 @@ func main() {
 		docs = append(docs, &types.LegalDocument{
 			ID:              d.ID,
 			Source:          "vbpl",
+			Origin:          types.LegalOriginLocal,
 			DocumentNumber:  legalcatalog.CleanVBPLNumber(d.SoKyHieu),
 			NumberKey:       vietnamese_legal.CatalogNumberKey(legalcatalog.CleanVBPLNumber(d.SoKyHieu)),
 			Title:           strings.TrimSpace(d.Title),
@@ -143,6 +168,21 @@ func main() {
 		docs = kept
 	}
 
+	// Imported ids the upstream catalogue holds: the province's own crawl
+	// takes them over (claimed below, just before the write); any other
+	// import leaves the upstream row alone and links to it like to any
+	// catalogued document.
+	var claim []string
+	if upstreamRows > 0 {
+		held, err := upstreamIDs(ctx, db, ids)
+		if err != nil {
+			log.Fatalf("load upstream documents: %v", err)
+		}
+		docs, claim = splitUpstream(docs, ids, held, *provinceMode)
+		log.Printf("%d imported ids are upstream rows: %d claimed (province mode), the rest left to the upstream sync",
+			len(held), len(claim))
+	}
+
 	// One document under two vbpl ids (an Eth "Ð" or Cyrillic copy of a
 	// Latin row) stays one row: a new twin is not imported, a catalogued
 	// twin keeps its look-alike key, and their edges move to the surviving
@@ -150,7 +190,7 @@ func main() {
 	// them (-report lists them).
 	var catalogued []*types.LegalDocument
 	if err := db.WithContext(ctx).Model(&types.LegalDocument{}).
-		Select("id", "source", "document_number", "number_key", "doc_type", "title", "issuer", "issued_on", "status", "reviewed_at").Order("id").
+		Select("id", "source", "document_number", "number_key", "doc_type", "title", "issuer", "issued_on", "status", "reviewed_at", "origin").Order("id").
 		Find(&catalogued).Error; err != nil {
 		log.Fatalf("load catalogue keys: %v", err)
 	}
@@ -207,10 +247,20 @@ func main() {
 	}
 	rels, skipped := edges.rels, edges.skipped
 
+	if len(claim) > 0 {
+		n, err := repo.ClaimUpstreamDocuments(ctx, claim)
+		if err != nil {
+			log.Fatalf("claim upstream documents: %v", err)
+		}
+		log.Printf("province mode: %d upstream documents of this import became local", n)
+	}
+
 	// Reviewed rows are the curated truth: the portal never overwrites them.
 	// Differing portal values are parked in source_pending for the reviewer.
+	// Upstream rows are reviewed upstream and never written here.
 	var reviewed []*types.LegalDocument
-	if err := db.WithContext(ctx).Where("reviewed_at IS NOT NULL").Find(&reviewed).Error; err != nil {
+	if err := db.WithContext(ctx).Where("reviewed_at IS NOT NULL AND origin = ?", types.LegalOriginLocal).
+		Find(&reviewed).Error; err != nil {
 		log.Fatalf("load reviewed documents: %v", err)
 	}
 	reviewedByID := make(map[string]*types.LegalDocument, len(reviewed))
@@ -248,13 +298,13 @@ func main() {
 	if *prune {
 		var existing []string
 		if err := db.WithContext(ctx).Model(&types.LegalDocument{}).
-			Where("source = ?", "vbpl").Pluck("id", &existing).Error; err != nil {
+			Where("source = ? AND origin = ?", "vbpl", types.LegalOriginLocal).Pluck("id", &existing).Error; err != nil {
 			log.Fatalf("list documents: %v", err)
 		}
 		gone := pruneCandidates(existing, ids, alias, reviewedByID)
 		for start := 0; start < len(gone); start += 1000 {
 			end := min(start+1000, len(gone))
-			if err := db.WithContext(ctx).Where("id IN ?", gone[start:end]).
+			if err := db.WithContext(ctx).Where("origin = ? AND id IN ?", types.LegalOriginLocal, gone[start:end]).
 				Delete(&types.LegalDocument{}).Error; err != nil {
 				log.Fatalf("prune documents: %v", err)
 			}
@@ -289,7 +339,8 @@ func main() {
 func feedAdoptions(catalogued []*types.LegalDocument, alias map[string]string) map[string]string {
 	feed := map[string]bool{}
 	for _, d := range catalogued {
-		if d.IsFeedRow() {
+		// an upstream feed row is the sync's to delete, never adopted here
+		if d.IsFeedRow() && !d.IsUpstream() {
 			feed[d.ID] = true
 		}
 	}
@@ -455,7 +506,7 @@ func (b *edgeBuilder) add(r vbplRelation) {
 	}
 	b.seen[k] = true
 	b.rels = append(b.rels, &types.LegalDocumentRelation{
-		FromID: from, ToID: to, Relation: rel, SourceLabel: r.Relationship,
+		FromID: from, ToID: to, Relation: rel, SourceLabel: r.Relationship, Origin: types.LegalOriginLocal,
 	})
 }
 
@@ -494,7 +545,7 @@ func mergeRelations(ctx context.Context, db *gorm.DB, ids map[string]bool, alias
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for start := 0; start < len(all); start += 1000 {
 			batch := all[start:min(start+1000, len(all))]
-			if err := tx.Where("from_id IN ? OR to_id IN ?", batch, batch).
+			if err := tx.Where("origin = ? AND (from_id IN ? OR to_id IN ?)", types.LegalOriginLocal, batch, batch).
 				Delete(&types.LegalDocumentRelation{}).Error; err != nil {
 				return err
 			}
@@ -503,10 +554,11 @@ func mergeRelations(ctx context.Context, db *gorm.DB, ids map[string]bool, alias
 		for start := 0; start < len(twins); start += 1000 {
 			batch := twins[start:min(start+1000, len(twins))]
 			var old []*types.LegalDocumentRelation
-			if err := tx.Where("from_id IN ? OR to_id IN ?", batch, batch).Find(&old).Error; err != nil {
+			if err := tx.Where("origin = ? AND (from_id IN ? OR to_id IN ?)", types.LegalOriginLocal, batch, batch).
+				Find(&old).Error; err != nil {
 				return err
 			}
-			if err := tx.Where("from_id IN ? OR to_id IN ?", batch, batch).
+			if err := tx.Where("origin = ? AND (from_id IN ? OR to_id IN ?)", types.LegalOriginLocal, batch, batch).
 				Delete(&types.LegalDocumentRelation{}).Error; err != nil {
 				return err
 			}
@@ -516,6 +568,10 @@ func mergeRelations(ctx context.Context, db *gorm.DB, ids map[string]bool, alias
 		if len(rels) == 0 {
 			return nil
 		}
+		for _, r := range rels {
+			r.Origin = types.LegalOriginLocal
+		}
+		// an edge the upstream catalogue stores already stays upstream
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(rels, 1000).Error
 	})
 }
@@ -532,9 +588,80 @@ func repointEdges(old []*types.LegalDocumentRelation, survivor func(string) stri
 			continue
 		}
 		seen[k] = true
-		out = append(out, &types.LegalDocumentRelation{FromID: from, ToID: to, Relation: r.Relation, SourceLabel: r.SourceLabel})
+		out = append(out, &types.LegalDocumentRelation{FromID: from, ToID: to, Relation: r.Relation, SourceLabel: r.SourceLabel,
+			Origin: types.LegalOriginLocal})
 	}
 	return out
+}
+
+// checkUpstreamMode refuses a full import on a server holding upstream
+// rows: its relation replace and prune would run against a catalogue the
+// import does not own, and the national documents would come in as local
+// copies of the upstream rows.
+func checkUpstreamMode(upstreamRows int64, merge bool) error {
+	if upstreamRows > 0 && !merge {
+		return fmt.Errorf("this server holds %d documents copied from its upstream server: "+
+			"a full import is refused, import the province's documents with -merge -province-mode", upstreamRows)
+	}
+	return nil
+}
+
+// upstreamIDs returns which of ids are upstream rows.
+func upstreamIDs(ctx context.Context, db *gorm.DB, ids map[string]bool) (map[string]bool, error) {
+	all := make([]string, 0, len(ids))
+	for id := range ids {
+		all = append(all, id)
+	}
+	out := map[string]bool{}
+	for start := 0; start < len(all); start += 1000 {
+		var found []string
+		if err := db.WithContext(ctx).Model(&types.LegalDocument{}).
+			Where("origin = ? AND id IN ?", types.LegalOriginUpstream, all[start:min(start+1000, len(all))]).
+			Pluck("id", &found).Error; err != nil {
+			return nil, err
+		}
+		for _, id := range found {
+			out[id] = true
+		}
+	}
+	return out, nil
+}
+
+// splitUpstream sorts the imported ids the upstream catalogue holds
+// (held). With claim (province mode) a full document of the import is the
+// province's and returned in claim; every other held id — all of them
+// without claim, the list-only ones with it — is neither written nor
+// counted as imported (removed from docs and ids): the edge builder then
+// keeps only edges touching a document this import owns, and a -merge
+// does not replace the local edges other documents have to it. A held
+// document stays a valid end of an edge (-merge looks the ends up in the
+// catalogue): the province's "căn cứ" link to a national document.
+func splitUpstream(docs []*types.LegalDocument, ids, held map[string]bool, claim bool) (
+	[]*types.LegalDocument, []string) {
+	if len(held) == 0 {
+		return docs, nil
+	}
+	var claimed []string
+	kept := docs[:0]
+	for _, d := range docs {
+		if held[d.ID] && claim {
+			claimed = append(claimed, d.ID)
+		}
+		if held[d.ID] && !claim {
+			continue
+		}
+		kept = append(kept, d)
+	}
+	isClaimed := map[string]bool{}
+	for _, id := range claimed {
+		isClaimed[id] = true
+	}
+	for id := range held {
+		if !isClaimed[id] {
+			delete(ids, id)
+		}
+	}
+	return kept, claimed
 }
 
 // existingIDs returns which of ids already have a catalogue row.

@@ -36,9 +36,13 @@ func (s *LegalFeedService) adoptFeedTwin(ctx context.Context, vbplID, documentNu
 	if key == "" {
 		return nil
 	}
+	// Only this server's feed rows: an upstream one (copied from the
+	// upstream catalogue) holds no KB copy here and only the sync may
+	// delete it.
 	var rows []*types.LegalDocument
-	if err := db.Where("number_key = ? AND id <> ? AND source NOT IN ?", key, vbplID,
-		[]string{types.LegalDocumentSourceVBPL, types.LegalDocumentSourceManual}).Find(&rows).Error; err != nil {
+	if err := db.Where("number_key = ? AND id <> ? AND source NOT IN ? AND origin = ?", key, vbplID,
+		[]string{types.LegalDocumentSourceVBPL, types.LegalDocumentSourceManual}, types.LegalOriginLocal).
+		Find(&rows).Error; err != nil {
 		return fmt.Errorf("feed rows of %s: %w", key, err)
 	}
 	var feed []*types.LegalDocument

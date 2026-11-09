@@ -8,11 +8,37 @@ import (
 
 // LegalCatalogRepository persists the platform-wide legal catalogue.
 type LegalCatalogRepository interface {
-	// UpsertDocuments inserts or refreshes documents by ID.
+	// UpsertDocuments inserts or refreshes local documents by ID. Rows are
+	// written with origin local; an id held by an upstream row is left
+	// untouched (ClaimUpstreamDocuments first to take it over).
 	UpsertDocuments(ctx context.Context, docs []*types.LegalDocument) error
-	// ReplaceRelations swaps the whole relation table for rels in one
-	// transaction (a catalogue import is always a full snapshot).
+	// ReplaceRelations swaps every local relation for rels in one
+	// transaction (a full catalogue import). Upstream relations stay; an
+	// edge already stored as upstream is not duplicated.
 	ReplaceRelations(ctx context.Context, rels []*types.LegalDocumentRelation) error
+	// ClaimUpstreamDocuments turns the upstream rows among ids into local
+	// ones, with the upstream relations touching them: the province's own
+	// import owns a document of its province even when the upstream
+	// catalogue lists it too. The sync then leaves them alone. Returns the
+	// number of documents claimed.
+	ClaimUpstreamDocuments(ctx context.Context, ids []string) (int64, error)
+
+	// ApplyUpstreamSnapshot makes the upstream rows equal to a full
+	// snapshot of the upstream catalogue in one transaction: upstream
+	// documents are inserted, updated where they differ or deleted when
+	// absent; ids this server holds as local are skipped. Upstream
+	// relations become the snapshot's edges whose both ends are upstream
+	// documents after the apply; the holdings table is replaced. Local
+	// rows are never touched. Idempotent: the same snapshot applied twice
+	// writes nothing the second time. An empty document list is refused
+	// (a broken download must not wipe the copy).
+	ApplyUpstreamSnapshot(ctx context.Context, docs []*types.LegalDocument, rels []*types.LegalDocumentRelation,
+		holdings []*types.LegalUpstreamHolding) (*types.LegalUpstreamApplyStats, error)
+	// ListUpstreamHoldings returns the upstream holdings of the given
+	// documents, legal_document_id → holdings (ordered by KB name, title).
+	ListUpstreamHoldings(ctx context.Context, ids []string) (map[string][]*types.LegalUpstreamHolding, error)
+	// CountByOrigin counts catalogue rows by owner.
+	CountByOrigin(ctx context.Context) (*types.LegalOriginCounts, error)
 
 	// FindByNumberKey returns documents whose number key equals key, or —
 	// when none does — starts with key + "/" (a number typed without its
@@ -37,7 +63,8 @@ type LegalCatalogRepository interface {
 
 	// GetByIDs returns the documents with the given IDs (any order).
 	GetByIDs(ctx context.Context, ids []string) ([]*types.LegalDocument, error)
-	// SaveDocument inserts or fully overwrites one row.
+	// SaveDocument inserts or fully overwrites one row; an empty Origin is
+	// written as local, a loaded row keeps its own.
 	SaveDocument(ctx context.Context, doc *types.LegalDocument) error
 	// SetSourcePending records (or clears, with nil) portal values that
 	// differ from a reviewed row.

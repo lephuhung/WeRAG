@@ -142,3 +142,92 @@ func TestFeedAdoptions(t *testing.T) {
 		t.Fatalf("feedAdoptions = %v, want only tvpl-1 → v1", got)
 	}
 }
+
+func TestCheckUpstreamMode(t *testing.T) {
+	if checkUpstreamMode(0, false) != nil || checkUpstreamMode(0, true) != nil || checkUpstreamMode(5, true) != nil {
+		t.Error("standalone servers and merges must pass")
+	}
+	if checkUpstreamMode(5, false) == nil {
+		t.Error("a full import on a server with upstream rows must be refused")
+	}
+}
+
+func TestSplitUpstream(t *testing.T) {
+	mk := func() ([]*types.LegalDocument, map[string]bool) {
+		return []*types.LegalDocument{{ID: "p1"}, {ID: "n1"}, {ID: "p2"}},
+			map[string]bool{"p1": true, "n1": true, "p2": true, "stub": true}
+	}
+	held := map[string]bool{"n1": true, "stub": true} // stub: a list-only row already dropped from docs
+
+	docs, ids := mk()
+	docs, claim := splitUpstream(docs, ids, held, false)
+	if len(claim) != 0 || len(docs) != 2 || ids["n1"] || ids["stub"] || !ids["p1"] {
+		t.Errorf("plain merge: docs=%v claim=%v ids=%v", docs, claim, ids)
+	}
+
+	docs, ids = mk()
+	docs, claim = splitUpstream(docs, ids, held, true)
+	if strings.Join(claim, ",") != "n1" || len(docs) != 3 || !ids["n1"] || ids["stub"] {
+		t.Errorf("province mode: docs=%v claim=%v ids=%v", docs, claim, ids)
+	}
+}
+
+// A -merge only replaces local edges: the upstream edges at an imported
+// document stay, and the province's edge to a national (upstream)
+// document is stored as a local edge.
+func TestMergeRelationsKeepsUpstreamEdges(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&types.LegalDocumentRelation{}); err != nil {
+		t.Fatal(err)
+	}
+	up := func(from, to string, r types.LegalRelation) *types.LegalDocumentRelation {
+		return &types.LegalDocumentRelation{FromID: from, ToID: to, Relation: r, Origin: types.LegalOriginUpstream}
+	}
+	if err := db.Create([]*types.LegalDocumentRelation{
+		up("nat2", "nat1", types.LegalRelationGuides),
+		up("nat1", "p1", types.LegalRelationReferences), // upstream edge touching an imported id
+		{FromID: "p1", ToID: "old", Relation: types.LegalRelationBasedOn, Origin: types.LegalOriginLocal},
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]bool{"p1": true}
+	b := newEdgeBuilder(ids, map[string]bool{"p1": true, "nat1": true}, map[string]string{})
+	b.add(vbplRelation{DocID: "p1", OtherDocID: "nat1", Relationship: "Căn cứ"})
+	if len(b.rels) != 1 {
+		t.Fatalf("edge to the national document not built: %+v (skipped %v)", b.rels, b.skipped)
+	}
+	if err := mergeRelations(context.Background(), db, ids, map[string]string{}, b.survivor, b.rels); err != nil {
+		t.Fatal(err)
+	}
+	var got []*types.LegalDocumentRelation
+	if err := db.Find(&got).Error; err != nil {
+		t.Fatal(err)
+	}
+	var edges []string
+	for _, r := range got {
+		edges = append(edges, r.FromID+" "+string(r.Relation)+" "+r.ToID+" "+r.Origin)
+	}
+	sort.Strings(edges)
+	want := []string{
+		"nat1 references p1 upstream",
+		"nat2 guides nat1 upstream",
+		"p1 " + string(b.rels[0].Relation) + " nat1 local",
+	}
+	if strings.Join(edges, "|") != strings.Join(want, "|") {
+		t.Errorf("edges = %v, want %v", edges, want)
+	}
+}
+
+func TestFeedAdoptionsSkipsUpstreamFeedRows(t *testing.T) {
+	cat := []*types.LegalDocument{
+		{ID: "tvpl-1", Source: "tvpl", Origin: types.LegalOriginUpstream},
+		{ID: "tvpl-2", Source: "tvpl", Origin: types.LegalOriginLocal},
+	}
+	got := feedAdoptions(cat, map[string]string{"tvpl-1": "v1", "tvpl-2": "v2"})
+	if len(got) != 1 || got["tvpl-2"] != "v2" {
+		t.Fatalf("feedAdoptions = %v, want only tvpl-2 → v2", got)
+	}
+}

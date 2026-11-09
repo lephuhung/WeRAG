@@ -1031,6 +1031,8 @@ services:
   # Đồng bộ danh mục văn bản pháp luật từ vbpl.vn mỗi đêm (deploy/vbpl-sync):
   # crawl cập nhật thêm → import vào Postgres → đẩy dữ liệu crawl lên MinIO.
   # Mặc định dùng MinIO và khoá của backup, prefix werag/vbpl.
+  # Máy chủ tỉnh: VBPL_PROVINCE_IDS="<id đơn vị vbpl> …" → crawl --province,
+  # import -merge -province-mode, prefix <VBPL_S3_PREFIX>-province-<id>…
   vbpl-sync:
     build:
       context: .
@@ -1048,6 +1050,7 @@ services:
       DB_NAME: ${DB_NAME}
       VBPL_S3_ENDPOINT: ${VBPL_S3_ENDPOINT:-${BACKUP_S3_ENDPOINT:-}}
       VBPL_S3_BUCKET: ${VBPL_S3_BUCKET:-${BACKUP_S3_BUCKET:-inventory-backups}}
+      # chế độ tỉnh: sync.sh thêm đuôi -province-<id>… (prefix anh em)
       VBPL_S3_PREFIX: ${VBPL_S3_PREFIX:-werag/vbpl}
       VBPL_S3_ACCESS_KEY: ${VBPL_S3_ACCESS_KEY:-${BACKUP_S3_ACCESS_KEY:-}}
       VBPL_S3_SECRET_KEY: ${VBPL_S3_SECRET_KEY:-${BACKUP_S3_SECRET_KEY:-}}
@@ -1055,6 +1058,7 @@ services:
       VBPL_SYNC_CRON: ${VBPL_SYNC_CRON:-30 2 * * *}
       VBPL_SYNC_ON_START: ${VBPL_SYNC_ON_START:-0}
       VBPL_CRAWL_ARGS: ${VBPL_CRAWL_ARGS:-}
+      VBPL_PROVINCE_IDS: ${VBPL_PROVINCE_IDS:-}
       TZ: Asia/Ho_Chi_Minh
     volumes:
       - ${VBPL_WORK_DIR:-/home/orca/data/vbpl}:/work

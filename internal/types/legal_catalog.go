@@ -30,9 +30,26 @@ type LegalDocument struct {
 	ReviewedBy    string     `json:"reviewed_by"    gorm:"type:varchar(36);not null;default:''"`
 	ReviewedAt    *time.Time `json:"reviewed_at"`
 	SourcePending JSON       `json:"source_pending" gorm:"type:jsonb"`
-	CreatedAt     time.Time  `json:"created_at"`
-	UpdatedAt     time.Time  `json:"updated_at"`
+	// Origin tells who owns the row (LegalOriginLocal / LegalOriginUpstream).
+	Origin    string    `json:"origin"     gorm:"type:varchar(16);not null;default:'local'"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// Catalogue row owners (legal_documents.origin, legal_document_relations.origin).
+const (
+	// LegalOriginLocal: written by this server — its vbpl import, a legal
+	// feed, a SuperAdmin review. Every row of a server without an upstream.
+	LegalOriginLocal = "local"
+	// LegalOriginUpstream: copied from the upstream server's catalogue by
+	// the nightly federation sync, the only writer of these rows. Local
+	// writers leave them alone, except the province's own import claiming
+	// a document of its province (LegalCatalogRepository.ClaimUpstreamDocuments).
+	LegalOriginUpstream = "upstream"
+)
+
+// IsUpstream reports whether the row was copied from the upstream server.
+func (d *LegalDocument) IsUpstream() bool { return d != nil && d.Origin == LegalOriginUpstream }
 
 // LegalSupersededScoreFactor scales the rerank score of a search result
 // whose reviewed legal document was replaced or ended: it stays findable
@@ -115,11 +132,69 @@ type LegalDocumentRelation struct {
 	ToID        string        `json:"to_id"        gorm:"type:varchar(64);primaryKey;index"`
 	Relation    LegalRelation `json:"relation"     gorm:"type:varchar(32);primaryKey"`
 	SourceLabel string        `json:"source_label" gorm:"type:varchar(128);not null;default:''"`
-	CreatedAt   time.Time     `json:"created_at"`
+	// Origin tells who owns the edge (LegalOriginLocal / LegalOriginUpstream).
+	Origin    string    `json:"origin"     gorm:"type:varchar(16);not null;default:'local'"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // TableName returns the table name for LegalDocumentRelation.
 func (LegalDocumentRelation) TableName() string { return "legal_document_relations" }
+
+// LegalUpstreamHolding records that the upstream server holds the full
+// text of a catalogue document in one of its public KBs. The ids are the
+// upstream server's; one document may be held by several knowledges.
+type LegalUpstreamHolding struct {
+	LegalDocumentID   string    `json:"legal_document_id"   gorm:"type:varchar(64);primaryKey"`
+	KnowledgeID       string    `json:"knowledge_id"        gorm:"type:varchar(36);primaryKey"`
+	KnowledgeBaseID   string    `json:"knowledge_base_id"   gorm:"type:varchar(36);not null;default:''"`
+	KnowledgeBaseName string    `json:"knowledge_base_name" gorm:"type:text;not null;default:''"`
+	Title             string    `json:"title"               gorm:"type:text;not null;default:''"`
+	SyncedAt          time.Time `json:"synced_at"`
+}
+
+// TableName returns the table name for LegalUpstreamHolding.
+func (LegalUpstreamHolding) TableName() string { return "legal_upstream_holdings" }
+
+// LegalUpstreamApplyCount counts what one snapshot apply did to one table.
+type LegalUpstreamApplyCount struct {
+	Inserted  int `json:"inserted"`
+	Updated   int `json:"updated"`
+	Unchanged int `json:"unchanged"`
+	Deleted   int `json:"deleted"`
+	// SkippedLocal: snapshot rows left out because this server owns the
+	// id (a local document, or for relations a local end or a local edge
+	// under the same key).
+	SkippedLocal int `json:"skipped_local"`
+	// SkippedMissing: relations whose ends are not both upstream documents
+	// after the apply; invalid rows (empty ids) are counted here too.
+	SkippedMissing int `json:"skipped_missing"`
+}
+
+// LegalUpstreamApplyStats is the result of applying one upstream snapshot.
+type LegalUpstreamApplyStats struct {
+	Documents LegalUpstreamApplyCount `json:"documents"`
+	Relations LegalUpstreamApplyCount `json:"relations"`
+	Holdings  LegalUpstreamApplyCount `json:"holdings"`
+}
+
+// Changed reports whether the apply wrote anything.
+func (s LegalUpstreamApplyStats) Changed() bool {
+	for _, c := range []LegalUpstreamApplyCount{s.Documents, s.Relations, s.Holdings} {
+		if c.Inserted+c.Updated+c.Deleted > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// LegalOriginCounts counts catalogue rows by owner, for a status page.
+type LegalOriginCounts struct {
+	LocalDocuments    int64 `json:"local_documents"`
+	UpstreamDocuments int64 `json:"upstream_documents"`
+	LocalRelations    int64 `json:"local_relations"`
+	UpstreamRelations int64 `json:"upstream_relations"`
+	UpstreamHoldings  int64 `json:"upstream_holdings"`
+}
 
 // LegalRelationLink is a relation seen from one catalogue document: the
 // other document and whether it acts on this one (Incoming) or this one
