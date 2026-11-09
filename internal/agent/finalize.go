@@ -42,9 +42,9 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 
 	// a turn that must rest on evidence and got none is not synthesized
 	// from the model's memory either (see grounding_gate.go)
-	if isUngrounded(markUngrounded(ctx, state.RoundSteps)) {
+	if marked := markUngrounded(ctx, state.RoundSteps); isUngrounded(marked) {
 		answerID := generateEventID("answer")
-		answer := ungroundedAnswerFor(ctx)
+		answer := ungroundedAnswerFor(marked)
 		for _, d := range []event.AgentFinalAnswerData{{Content: answer}, {Done: true}} {
 			e.eventBus.Emit(ctx, event.Event{
 				ID: answerID, Type: event.EventAgentFinalAnswer, SessionID: sessionID, Data: d,
@@ -152,6 +152,7 @@ func (e *AgentEngine) streamFinalAnswerToEventBus(
 	modelText := state.FinalAnswer
 	e.appendLegalHistory(ctx, state, sessionID, answerID)
 	e.appendWikiCaveat(ctx, state, sessionID, answerID)
+	e.appendUpstreamWarning(ctx, state, sessionID, answerID)
 	e.appendSourceEditNote(ctx, state, sessionID, answerID, query)
 	if synthesized {
 		// the code-built fallback names no draft of its own

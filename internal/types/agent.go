@@ -122,6 +122,13 @@ type AgentConfig struct {
 	MultiTurnEnabled        bool          `json:"multi_turn_enabled"`                   // Whether multi-turn conversation is enabled
 	MemoryEnabled           *bool         `json:"memory_enabled,omitempty"`             // nil inherits workspace
 	SearchTargets           SearchTargets `json:"-"`                                    // Pre-computed unified search targets (runtime only)
+	// PublicClassScope: the turn's scope covers the platform public
+	// knowledge bases as a class (KBSelectionMode public, or all, with no
+	// hand-picked bases, documents or tags, and a caller who may read
+	// public bases). On a server with an upstream (federation) such a turn
+	// also searches and reads the upstream's national legal corpus, even
+	// when this server holds no public base itself. Runtime only.
+	PublicClassScope bool `json:"-"`
 	// MCP service selection
 	MCPSelectionMode string   `json:"mcp_selection_mode"` // MCP selection mode: "all", "selected", "none"
 	MCPServices      []string `json:"mcp_services"`       // Selected MCP service IDs (when mode is "selected")

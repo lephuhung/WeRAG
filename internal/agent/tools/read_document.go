@@ -96,6 +96,16 @@ type ReadDocumentTool struct {
 	searchTargets    types.SearchTargets
 	// currentWording returns legal chunks with in-place amendments applied.
 	currentWording CurrentWordingFunc
+	// upstream reads "tw-" ids on the upstream server (WithUpstream).
+	upstream upstreamReader
+}
+
+// WithUpstream lets the tool read upstream documents ("tw-" ids from a
+// federated search) when inScope; only the agent path sets it (the
+// federation API and MCP endpoint never fan out).
+func (t *ReadDocumentTool) WithUpstream(up interfaces.FederationUpstream, inScope bool) *ReadDocumentTool {
+	t.upstream = upstreamReader{up: up, inScope: inScope, cache: t.upstream.cache}
+	return t
 }
 
 // WithCurrentWording sets the current-wording lookup: the model reads a
@@ -138,6 +148,9 @@ func (t *ReadDocumentTool) Execute(ctx context.Context, args json.RawMessage) (*
 	if id == "" {
 		return &types.ToolResult{Success: false, Error: "id is required (a dN document handle or a cN chunk handle)"},
 			fmt.Errorf("missing id")
+	}
+	if upstreamID, ok := NormalizeUpstreamID(id); ok {
+		return t.readUpstream(ctx, upstreamID, input)
 	}
 	if t.knowledgeService == nil || t.chunkService == nil {
 		return &types.ToolResult{Success: false, Error: "document services are unavailable"},
@@ -766,4 +779,24 @@ func formatParseStatus(status string) string {
 	default:
 		return status
 	}
+}
+
+// readUpstream reads an upstream document; out of scope it gets the same
+// refusal as an unknown id.
+func (t *ReadDocumentTool) readUpstream(
+	ctx context.Context, id string, input ReadDocumentInput,
+) (*types.ToolResult, error) {
+	if !t.upstream.admits(ctx, id) {
+		msg := fmt.Sprintf("id %s is neither a document (dN) nor a chunk (cN) in the current scope", id)
+		return &types.ToolResult{Success: false, Error: msg}, fmt.Errorf("%s", msg)
+	}
+	params := types.FederationReadParams{
+		Offset: max(input.Offset, 0), Limit: min(max(input.Limit, 0), readDocumentMaxLimit),
+		Query: strings.TrimSpace(input.Query), Context: min(max(input.Context, 0), readDocumentMaxContext),
+	}
+	if input.Regex {
+		// the federation route matches words only
+		logger.Infof(ctx, "[Tool][ReadDocument] regex reading of upstream %s served as a word query", id)
+	}
+	return t.upstream.read(ctx, ToolReadDocument, id, params), nil
 }

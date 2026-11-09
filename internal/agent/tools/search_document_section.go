@@ -90,6 +90,17 @@ type SearchDocumentSectionTool struct {
 	searchTargets    types.SearchTargets
 	// currentWording returns legal chunks with in-place amendments applied.
 	currentWording CurrentWordingFunc
+	// upstream reads "tw-" documents on the upstream server (WithUpstream).
+	upstream upstreamReader
+}
+
+// WithUpstream lets the tool fetch a section of an upstream document
+// ("tw-" knowledge_id) when inScope; only the agent path sets it.
+func (t *SearchDocumentSectionTool) WithUpstream(
+	up interfaces.FederationUpstream, inScope bool,
+) *SearchDocumentSectionTool {
+	t.upstream = upstreamReader{up: up, inScope: inScope, cache: t.upstream.cache}
+	return t
 }
 
 // WithCurrentWording sets the current-wording lookup, as for read_document.
@@ -130,6 +141,17 @@ func (t *SearchDocumentSectionTool) Execute(ctx context.Context, args json.RawMe
 	var input SearchDocumentSectionInput
 	if err := json.Unmarshal(args, &input); err != nil {
 		return &types.ToolResult{Success: false, Error: fmt.Sprintf("Failed to parse args: %v", err)}, err
+	}
+	if upstreamID, ok := NormalizeUpstreamID(input.KnowledgeID); ok {
+		return t.sectionUpstream(ctx, upstreamID, input)
+	}
+	if kept, dropped := withoutUpstreamIDs(input.KnowledgeBaseIDs); dropped > 0 {
+		if len(kept) == 0 {
+			msg := "knowledge_base_ids names only bases of " + UpstreamOriginLabel + ", which cannot be scanned " +
+				"section by section: give the knowledge_id (dN) of the upstream document instead"
+			return &types.ToolResult{Success: false, Error: msg}, fmt.Errorf("%s", msg)
+		}
+		input.KnowledgeBaseIDs = kept
 	}
 	if t.knowledgeService == nil || t.chunkService == nil {
 		return &types.ToolResult{Success: false, Error: "document services are unavailable"},
@@ -621,4 +643,33 @@ func (t *SearchDocumentSectionTool) ambiguousResult(
 			"total_docs":      int64(len(rows)),
 		},
 	}
+}
+
+// sectionUpstream fetches a section of an upstream document; out of scope
+// it gets the same refusal as an unknown knowledge_id.
+func (t *SearchDocumentSectionTool) sectionUpstream(
+	ctx context.Context, id string, input SearchDocumentSectionInput,
+) (*types.ToolResult, error) {
+	if !t.upstream.admits(ctx, id) {
+		msg := fmt.Sprintf("knowledge_id %s is not a document in the current scope", id)
+		return &types.ToolResult{Success: false, Error: msg}, fmt.Errorf("%s", msg)
+	}
+	section := strings.TrimSpace(input.Section)
+	if section == "" {
+		return &types.ToolResult{Success: false, Error: "section is required (e.g. \"khoản 2 Điều 17\")"},
+			fmt.Errorf("missing section")
+	}
+	return t.upstream.read(ctx, ToolSearchDocumentSection, id, types.FederationReadParams{Section: section}), nil
+}
+
+// withoutUpstreamIDs drops upstream ids from a list of knowledge base ids.
+func withoutUpstreamIDs(ids []string) (kept []string, dropped int) {
+	for _, id := range ids {
+		if _, ok := NormalizeUpstreamID(id); ok {
+			dropped++
+			continue
+		}
+		kept = append(kept, id)
+	}
+	return kept, dropped
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/application/access"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -97,6 +98,39 @@ func (s *sessionService) resolveKnowledgeBases(
 		return nil, nil, err
 	}
 	return kbIDs, knowledgeIDs, nil
+}
+
+// coversPlatformPublicClass reports whether a turn's knowledge scope
+// covers the platform public knowledge bases as a class: the selection
+// modes in which the central server itself would search all its public
+// bases. That is KBSelectionMode "public" without request knowledge base
+// ids (they only narrow the public scope), and "all" without any @mention
+// (bases, documents or tags) and without RetrieveKBOnlyWhenMentioned.
+// Hand-picked scopes ("selected", mentions, a KB-restricted API key) never
+// do, nor does a caller who may not read public bases
+// (access.CanReadUpstreamCorpus). On a federated server this is the rule
+// for asking the upstream (AgentConfig.PublicClassScope); it must be
+// computed before resolveKnowledgeBases rewrites the request. Reusable by
+// the non-agent chat pipeline.
+func coversPlatformPublicClass(ctx context.Context, req *types.QARequest) bool {
+	if req == nil || req.CustomAgent == nil || types.NoUpstreamFanOut(ctx) {
+		return false
+	}
+	if scope, ok := types.TenantAPIKeyScopeFromContext(ctx); ok && scope.IsKnowledgeBaseRestricted() {
+		return false
+	}
+	if !access.CanReadUpstreamCorpus(ctx, types.CallerFromContext(ctx)) {
+		return false
+	}
+	cfg := req.CustomAgent.Config
+	switch cfg.KBSelectionMode {
+	case types.KBSelectionModePublic:
+		return len(req.KnowledgeBaseIDs) == 0
+	case "all":
+		return len(req.KnowledgeBaseIDs) == 0 && len(req.KnowledgeIDs) == 0 && len(req.TagScopes) == 0 &&
+			!cfg.RetrieveKBOnlyWhenMentioned
+	}
+	return false
 }
 
 // questionOriginAnchor returns the knowledge base a picked suggested question

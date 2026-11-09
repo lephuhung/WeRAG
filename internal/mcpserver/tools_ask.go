@@ -341,6 +341,10 @@ func (s *Server) runQA(
 			WebSearchEnabled: false,
 		}
 		var runErr error
+		// The MCP endpoint never fans out to an upstream server
+		// (federation): its callers are machines, and a server answering
+		// one must not become a relay to its own upstream.
+		ctx := types.WithNoUpstreamFanOut(ctx)
 		if useAgent {
 			runErr = s.sessionService.AgentQA(ctx, req, bus)
 		} else {

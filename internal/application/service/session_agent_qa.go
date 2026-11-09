@@ -666,6 +666,10 @@ func (s *sessionService) buildAgentConfig(
 			skillConfigID, len(tenantSkills))
 	}
 
+	// Read before resolveKnowledgeBases, which clears the request's tag
+	// scopes in public mode.
+	agentConfig.PublicClassScope = coversPlatformPublicClass(ctx, req)
+
 	// Resolve knowledge bases using shared helper
 	kbIDs, knowledgeIDs, err := s.resolveKnowledgeBases(ctx, req)
 	if err != nil {

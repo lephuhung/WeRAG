@@ -726,6 +726,17 @@ func chunkRowsAsReferences(data map[string]interface{}) []*types.SearchResult {
 		if idx, ok := row["chunk_index"].(int); ok {
 			ref.ChunkIndex = idx
 		}
+		if origin := str("origin"); origin != "" {
+			// a passage of the upstream server: the UI labels it and opens
+			// it through this server (GET /api/v1/upstream/documents/:id)
+			ref.KnowledgeSource = origin
+			ref.Metadata = map[string]string{"origin": origin}
+			for _, k := range []string{"origin_label", "knowledge_base_name", "legal_document_id", "legal_cite", "source_url"} {
+				if v := str(k); v != "" {
+					ref.Metadata[k] = v
+				}
+			}
+		}
 		refs = append(refs, ref)
 	}
 	return refs

@@ -76,6 +76,14 @@ func agentHasKnowledgeScope(config *types.AgentConfig) bool {
 	)
 }
 
+// upstreamInScope reports whether this turn asks the upstream (central)
+// server: its scope covers the platform public bases as a class
+// (AgentConfig.PublicClassScope) and an upstream is configured. The tools
+// re-check Enabled on every call (settings are live).
+func (s *agentService) upstreamInScope(ctx context.Context, config *types.AgentConfig) bool {
+	return config != nil && config.PublicClassScope && s.upstream != nil && s.upstream.Enabled(ctx)
+}
+
 // knowledgeBaseScopesForPrompt returns the KB IDs to show in runtime_context
 // metadata, together with the tenant each KB should be queried under.
 //
@@ -140,6 +148,10 @@ type agentService struct {
 	// legalSettings holds the switch of the legal amendment resolver
 	// (SetLegalWordingSettings); nil leaves it at its default (off).
 	legalSettings interfaces.SystemSettingService
+	// upstream is the federation client (province side): with an upstream
+	// configured, a turn whose scope covers the platform public bases as a
+	// class also searches and reads the central legal store.
+	upstream interfaces.FederationUpstream
 }
 
 // NewAgentService creates a new agent service
@@ -174,8 +186,10 @@ func NewAgentService(
 	documentWorkspaces interfaces.DocumentWorkspaceService,
 	legalCatalog interfaces.LegalCatalogService,
 	graphRepo interfaces.RetrieveGraphRepository,
+	upstream interfaces.FederationUpstream,
 ) interfaces.AgentService {
 	return &agentService{
+		upstream:             upstream,
 		browserSkill:         browserSkill,
 		userRepo:             userRepo,
 		cfg:                  cfg,
@@ -1070,8 +1084,16 @@ func (s *agentService) registerTools(
 		allowedTools = withoutWikiWriteTools(allowedTools)
 	}
 
+	// The upstream (central) legal store counts as a searchable,
+	// chunk-indexed scope of its own: a province may hold no public base
+	// and still answer from it.
+	upstreamOn := s.upstreamInScope(ctx, config)
+	if upstreamOn {
+		hasVectorKB = true
+	}
+
 	// Filter out knowledge base tools if no knowledge scope is configured for this turn.
-	hasKnowledge := agentHasKnowledgeScope(config)
+	hasKnowledge := agentHasKnowledgeScope(config) || upstreamOn
 	if !hasKnowledge {
 		filteredTools := make([]string, 0)
 		// shared with the domain-pack save check (tools.KnowledgeScopedTools)
@@ -1259,10 +1281,12 @@ func (s *agentService) registerTools(
 				rerankModel,
 				s.cfg,
 			).WithAbbreviationService(s.abbreviationService).WithLegalCatalog(s.legalCatalog).
-				WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets)))
+				WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets))).
+				WithUpstream(s.upstream, upstreamOn)
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets).
-				WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets)))
+				WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets))).
+				WithUpstream(s.upstream, upstreamOn)
 		case tools.ToolListDocuments:
 			toolToRegister = tools.NewListDocumentsTool(s.knowledgeService, config.SearchTargets)
 		case tools.ToolQueryKnowledgeGraph:
@@ -1419,7 +1443,8 @@ func (s *agentService) registerTools(
 	if _, err := registry.GetTool(tools.ToolReadDocument); err == nil {
 		registry.RegisterTool(tools.NewSearchDocumentSectionTool(
 			s.knowledgeService, s.chunkService, config.SearchTargets).
-			WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets))))
+			WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets))).
+			WithUpstream(s.upstream, upstreamOn))
 	}
 	// resolve_abbreviation rides on every agent: the dictionary is global,
 	// expansion is read-only, and suggestions stay inactive until an admin
