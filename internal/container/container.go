@@ -41,6 +41,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/database"
 	"github.com/Tencent/WeKnora/internal/event"
+	"github.com/Tencent/WeKnora/internal/federation"
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/handler/session"
 	imPkg "github.com/Tencent/WeKnora/internal/im"
@@ -232,6 +233,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewLegalPushService))
 	// read-only API for provincial servers (search, read, catalogue snapshots)
 	must(container.Provide(service.NewFederationService))
+	// province side: client of the upstream server's federation API
+	must(container.Provide(federation.NewUpstream))
 	// a scanned PDF is OCRed into a draft the SuperAdmin reviews before ingest
 	must(container.Provide(service.NewLegalDraftService))
 	must(container.Provide(service.NewLegalDraftServiceInterface))
