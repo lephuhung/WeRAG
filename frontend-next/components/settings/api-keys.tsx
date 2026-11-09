@@ -16,6 +16,7 @@ import {
   type TenantAPIKeyActingUser,
   type TenantAPIKeyCapability,
   type CreatedTenantAPIKey,
+  PLATFORM_TENANT_ID,
 } from "@/lib/api/tenants";
 import { useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
@@ -110,6 +111,8 @@ export function ApiKeysSection() {
                 <span className="truncate text-[14px] font-medium text-ink">{k.name}</span>
                 {k.full_access ? (
                   <span className="badge-pill text-error">{t("apiKeys.fullAccess")}</span>
+                ) : (k.capabilities ?? []).includes("federation") ? (
+                  <span className="badge-pill badge-info">{t("apiKeys.cap.federation")}</span>
                 ) : (
                   <span className="badge-pill">
                   {t("apiKeys.capsCount").replace("{n}", String((k.capabilities ?? []).length))}
@@ -185,6 +188,12 @@ function CreateKeyModal({ onClose, onCreated }: {
   const [caps, setCaps] = useState<Set<TenantAPIKeyCapability>>(new Set(["retrieve"]));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const tenantId = Number(localStorage.getItem("weknora_selected_tenant_id") ?? "0");
+  /* federation is a downstream server's peer key: only the platform
+   * organization may hold it, and never together with another capability
+   * (the server refuses both; the UI mirrors it). */
+  const federationOffered = tenantId === PLATFORM_TENANT_ID;
+  const federation = caps.has("federation");
 
   const toggleCap = (id: TenantAPIKeyCapability) => {
     setCaps((prev) => {
@@ -195,9 +204,13 @@ function CreateKeyModal({ onClose, onCreated }: {
     });
   };
 
+  const toggleFederation = () => {
+    setCaps(federation ? new Set<TenantAPIKeyCapability>(["retrieve"]) : new Set<TenantAPIKeyCapability>(["federation"]));
+    if (!federation) setFullAccess(false);
+  };
+
   const submit = async () => {
     if (!name.trim()) return;
-    const tenantId = Number(localStorage.getItem("weknora_selected_tenant_id") ?? "0");
     setSaving(true);
     setError("");
     try {
@@ -224,7 +237,7 @@ function CreateKeyModal({ onClose, onCreated }: {
           <input className="input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </label>
         <div className="flex items-center gap-3">
-          <Toggle checked={fullAccess} onChange={setFullAccess} label={t("apiKeys.fullAccess")} />
+          <Toggle checked={fullAccess} onChange={setFullAccess} label={t("apiKeys.fullAccess")} disabled={federation} />
           <span className="title-sm">{t("apiKeys.fullAccess")}</span>
           <span className="caption text-muted">{t("apiKeys.fullAccessDesc")}</span>
         </div>
@@ -238,14 +251,29 @@ function CreateKeyModal({ onClose, onCreated }: {
                     type="checkbox"
                     className="h-4 w-4 accent-[var(--color-primary)]"
                     checked={caps.has(c.id)}
+                    disabled={federation}
                     onChange={() => toggleCap(c.id)}
                   />
-                  <span className="text-[14px] text-body">
+                  <span className={`text-[14px] ${federation ? "text-muted-soft" : "text-body"}`}>
                     {locale === "vi" ? c.labelVi : c.labelEn}
                   </span>
                 </label>
               ))}
             </div>
+            {federationOffered && (
+              <label className="mt-3 flex items-start gap-2.5 rounded-[10px] border border-hairline px-3 py-2.5">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 h-4 w-4 accent-[var(--color-primary)]"
+                  checked={federation}
+                  onChange={toggleFederation}
+                />
+                <span className="min-w-0">
+                  <span className="block text-[14px] text-body">{t("apiKeys.cap.federation")}</span>
+                  <span className="caption block text-muted">{t("apiKeys.cap.federationDesc")}</span>
+                </span>
+              </label>
+            )}
           </div>
         )}
       </div>
@@ -254,7 +282,7 @@ function CreateKeyModal({ onClose, onCreated }: {
         <button className="btn btn-outline btn-sm" onClick={onClose} disabled={saving}>
           {t("common.cancel")}
         </button>
-        <button className="btn btn-primary btn-sm" disabled={saving || !name.trim()} onClick={() => void submit()}>
+        <button className="btn btn-primary btn-sm" disabled={saving || !name.trim() || (!fullAccess && caps.size === 0)} onClick={() => void submit()}>
           {saving ? "…" : t("common.save")}
         </button>
       </div>

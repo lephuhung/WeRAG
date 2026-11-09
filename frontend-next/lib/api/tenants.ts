@@ -70,7 +70,11 @@ export interface APIPrincipalTestToken {
  *  - 'run_evaluations': run/read evaluation jobs
  *  - 'manage_members': manage tenant members and invitations
  *  - 'manage_spaces': manage organization/space collaboration
- *  - 'manage_tenant_settings': read/update tenant integration settings */
+ *  - 'manage_tenant_settings': read/update tenant integration settings
+ *  - 'federation': a downstream server's peer key — read-only access to the
+ *    public legal knowledge bases and the legal catalogue
+ *    (/api/v1/federation/...). Exclusive (never combined with another
+ *    capability) and only for the platform organization (PLATFORM_TENANT_ID). */
 export type TenantAPIKeyCapability =
   | "retrieve"
   | "chat"
@@ -96,7 +100,11 @@ export type TenantAPIKeyCapability =
   | "system_runtime_read"
   | "system_runtime_manage"
   | "system_audit_read"
-  | "system_models_manage";
+  | "system_models_manage"
+  | "federation";
+
+/** The platform organization ("SuperAdmin", types.PlatformTenantID). */
+export const PLATFORM_TENANT_ID = 10000;
 
 export interface TenantAPIKey {
   id: number;
