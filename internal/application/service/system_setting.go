@@ -610,6 +610,29 @@ var registry = map[string]settingSpec{
 		Type: "string", EnvName: "", Default: "", Category: "federation",
 		Description: "ID mô hình xếp hạng lại dùng để xếp các đoạn văn trả cho máy chủ cấp dưới khi tìm kiếm. Để trống = mô hình xếp hạng lại đầu tiên của tổ chức nền tảng. Có hiệu lực ngay.",
 	},
+	// federation.upstream_* point this (provincial) server at its upstream
+	// (central) server: empty URL = standalone, behaves as before. Read
+	// live on every call by internal/federation.
+	types.FederationUpstreamURLSetting: {
+		Type: "string", EnvName: "", Default: "", Category: "federation",
+		Description: "Địa chỉ gốc của máy chủ cấp trên (máy chủ chính giữ pháp luật trung ương), ví dụ https://10.0.0.5:8080. " +
+			"Để trống = máy chủ độc lập, không hỏi lên và không đồng bộ danh mục. Có hiệu lực ngay.",
+	},
+	types.FederationUpstreamKeySetting: {
+		Type: "string", EnvName: "", Default: "", Category: "federation", Secret: true,
+		Description: "Khoá API liên máy chủ do máy chủ cấp trên cấp cho máy chủ này (quyền federation). " +
+			"Chỉ hiện 4 ký tự cuối sau khi lưu. Có hiệu lực ngay.",
+	},
+	types.FederationUpstreamTimeoutSetting: {
+		Type: "int", EnvName: "", Default: int64(types.FederationUpstreamTimeoutDefaultMS), Category: "federation",
+		Description: "Thời gian chờ tối đa (mili giây) cho một lượt tìm kiếm, đọc văn bản hay báo thiếu văn bản gửi lên máy chủ cấp trên; " +
+			"quá thời gian thì lượt hỏi chạy tiếp với kho tại chỗ và có cảnh báo. Có hiệu lực ngay.",
+	},
+	types.FederationSyncTimeSetting: {
+		Type: "string", EnvName: "", Default: types.FederationSyncTimeDefault, Category: "federation",
+		Description: "Giờ đồng bộ danh mục pháp lý từ máy chủ cấp trên hằng đêm (giờ Việt Nam, HH:MM). " +
+			"Nên sau giờ máy chủ cấp trên nhập vbpl.vn (02:30). Có hiệu lực từ lượt kế tiếp.",
+	},
 	// legal.current_wording.editor_source adds the vbpl editors' provision
 	// tags (legal_provision_links, cmd/legal-provision-links) to the
 	// resolver as the second source: a parser edge they agree with becomes
@@ -1109,6 +1132,12 @@ func (s *systemSettingService) GetJSON(ctx context.Context, key string) (raw typ
 //     organization; new accounts are always tenantless.
 var retiredSettingKeys = []string{"asynq.concurrency", "auth.default_tenant_mode"}
 
+// internalSettingKeys are rows of system_settings a service owns as
+// durable state shared by all replicas (federation.sync_state: the last
+// catalogue sync runs). Not settings: never listed, never writable via
+// the settings API.
+var internalSettingKeys = []string{types.FederationSyncStateKey}
+
 func (s *systemSettingService) List(ctx context.Context) ([]*types.SystemSetting, error) {
 	rows, err := s.repo.List(ctx)
 	if err != nil {
@@ -1123,6 +1152,11 @@ func (s *systemSettingService) List(ctx context.Context) ([]*types.SystemSetting
 	// controls something, so hide them explicitly while preserving all
 	// genuinely unknown rows for diagnostics.
 	for _, key := range retiredSettingKeys {
+		delete(byKey, key)
+	}
+	// Internal rows the server writes itself (not registry keys, so the
+	// API cannot write them either): hidden from the page.
+	for _, key := range internalSettingKeys {
 		delete(byKey, key)
 	}
 
@@ -1788,6 +1822,35 @@ func validateRegistryEntry(key string, rawValue any) error {
 			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
 				return errors.New("the webhook secret may only contain letters, digits, '-' and '_'")
 			}
+		}
+	case types.FederationUpstreamURLSetting:
+		v, _ := rawValue.(string)
+		if strings.TrimSpace(v) == "" {
+			return nil
+		}
+		if _, err := types.ParseFederationUpstreamURL(v); err != nil {
+			return err
+		}
+	case types.FederationUpstreamKeySetting:
+		v, _ := rawValue.(string)
+		if strings.Contains(v, "••••") {
+			return errors.New("nhập lại khoá API; không lưu được giá trị đã che")
+		}
+		if len(v) > 512 || strings.ContainsAny(v, " \t\r\n") {
+			return errors.New("khoá API là một chuỗi liền, không quá 512 ký tự")
+		}
+	case types.FederationUpstreamTimeoutSetting:
+		n, err := coerceToPositiveInt64(rawValue)
+		if err != nil {
+			return err
+		}
+		if n < 500 || n > 60000 {
+			return errors.New("thời gian chờ phải từ 500 đến 60000 mili giây")
+		}
+	case types.FederationSyncTimeSetting:
+		v, _ := rawValue.(string)
+		if _, _, err := types.ParseFederationSyncTime(v); err != nil {
+			return err
 		}
 	case types.SMTPPasswordSettingKey:
 		v, _ := rawValue.(string)

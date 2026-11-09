@@ -111,6 +111,7 @@ type RouterParams struct {
 	LegalPushHandler            *handler.LegalPushHandler
 	LegalDraftHandler           *handler.LegalDraftHandler
 	FederationHandler           *handler.FederationHandler
+	FederationAdminHandler      *handler.FederationAdminHandler `optional:"true"`
 	DomainPackReconcileHandler  *handler.DomainPackReconcileHandler
 	KnowledgeGraphViewHandler   *handler.KnowledgeGraphViewHandler
 }
@@ -366,6 +367,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterLegalPushRoutes(v1, params.LegalPushHandler, rbacGuards)
 		RegisterLegalDraftRoutes(v1, params.LegalDraftHandler, rbacGuards)
 		RegisterFederationRoutes(v1, params.FederationHandler, rbacGuards)
+		RegisterFederationAdminRoutes(v1, params.FederationAdminHandler, rbacGuards)
 		RegisterDomainPackReconcileRoutes(v1, params.DomainPackReconcileHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

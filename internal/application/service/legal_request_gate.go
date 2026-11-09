@@ -118,6 +118,8 @@ func (s *sessionService) legalMissingDocumentGate(
 		if row.Status == types.LegalRequestRequested {
 			ctx = types.WithLegalRequestRecorded(ctx, number)
 		}
+		// unknown here: maybe a national document the upstream knows
+		s.federationForwarder.Forward(ctx, number, nil, []*types.LegalDocumentRequest{row})
 		return ctx, false, nil
 	}
 
@@ -144,6 +146,13 @@ func (s *sessionService) legalMissingDocumentGate(
 	if len(ingested) > 0 {
 		return ctx, false, nil
 	}
+	// a national document the upstream (central) server holds: the turn's
+	// search reaches it there (federation); Lookup filled the copies
+	for _, r := range reports {
+		if len(r.UpstreamKnowledge) > 0 {
+			return ctx, false, nil
+		}
+	}
 
 	card := &tools.LegalRequestCard{Reference: number, DocType: docType}
 	for _, r := range reports {
@@ -161,6 +170,8 @@ func (s *sessionService) legalMissingDocumentGate(
 
 	var rejected *types.LegalDocumentRequest
 	open := 0
+	var recorded []*types.LegalDocumentRequest
+	defer func() { s.federationForwarder.Forward(ctx, number, card.Documents, recorded) }()
 	for _, r := range reports {
 		d := r.Document
 		item := base
@@ -184,6 +195,7 @@ func (s *sessionService) legalMissingDocumentGate(
 			continue
 		}
 		open++
+		recorded = append(recorded, row)
 		if row.RequestCount > card.RequestCount {
 			card.RequestCount = row.RequestCount
 		}

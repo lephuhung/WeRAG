@@ -224,7 +224,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// Global Vietnamese abbreviation dictionary (AIRAG port) — feeds both the
 	// /abbreviations API and the resolve_abbreviation agent tool.
 	must(container.Provide(service.NewAbbreviationService))
-	must(container.Provide(service.NewLegalCatalogService))
+	// the catalogue also reports the upstream server's copies of documents
+	// copied from its catalogue (federation); same answers without an upstream
+	must(container.Provide(service.NewFederatedLegalCatalogService))
 	must(container.Provide(service.NewLegalGraphFocusService))
 	must(container.Provide(service.NewLegalReviewService))
 	// vbpl.vn ingest shared by the MCP feed and the SuperAdmin request queue
@@ -235,6 +237,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewFederationService))
 	// province side: client of the upstream server's federation API
 	must(container.Provide(federation.NewUpstream))
+	must(container.Provide(service.NewLegalUpstreamHoldings))
+	must(container.Provide(service.NewFederationSyncService))
+	must(container.Provide(service.NewFederationRequestForwarder))
 	// a scanned PDF is OCRed into a draft the SuperAdmin reviews before ingest
 	must(container.Provide(service.NewLegalDraftService))
 	must(container.Provide(service.NewLegalDraftServiceInterface))
@@ -652,6 +657,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewLegalPushHandler))
 	must(container.Provide(handler.NewLegalDraftHandler))
 	must(container.Provide(handler.NewFederationHandler))
+	must(container.Provide(handler.NewFederationAdminHandler))
 	must(container.Provide(handler.NewKnowledgeGraphViewHandler))
 	must(container.Provide(handler.NewStatsHandler))
 
@@ -719,7 +725,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// request; the MCP feed lists the queue and closes it when it ingests
 	must(container.Invoke(func(sessions interfaces.SessionService, requests interfaces.LegalRequestRepository,
 		reviews interfaces.LegalReviewRepository, feed *service.LegalFeedService, mcpServer *mcpserver.Server,
-		drafts interfaces.LegalDraftService,
+		drafts interfaces.LegalDraftService, forwarder *service.FederationRequestForwarder,
+		packs *service.DomainPackReconciler, holdings *service.LegalUpstreamHoldings,
 	) {
 		type legalRequestUser interface {
 			SetLegalRequests(interfaces.LegalRequestRepository, interfaces.LegalReviewRepository)
@@ -727,11 +734,23 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		if u, ok := sessions.(legalRequestUser); ok {
 			u.SetLegalRequests(requests, reviews)
 		}
+		// national documents missing here are reported to the upstream
+		// server (no-op without one)
+		if u, ok := sessions.(interface {
+			SetFederationRequestForwarder(*service.FederationRequestForwarder)
+		}); ok {
+			u.SetFederationRequestForwarder(forwarder)
+		}
 		// an ingest links the document to its catalogue row at once
 		feed.Reviews = reviews
 		mcpServer.SetLegalFeed(feed, requests)
 		mcpServer.SetLegalDrafts(drafts)
+		// a pack's catalogue document held by the upstream server is held
+		packs.SetUpstreamHoldings(holdings)
 	}))
+	// nightly / after-boot catalogue sync from the upstream server (idle
+	// without one)
+	must(container.Invoke(startFederationSync))
 	// users' verdicts on the format check reports
 	must(container.Invoke(func(precheck *service.DocumentFormatPrecheck, feedback interfaces.DocumentFormatFeedbackRepository) {
 		precheck.SetFormatFeedback(feedback)
@@ -1691,6 +1710,16 @@ func startEmailExpiryReminders(n *service.EmailNotifier, cleaner interfaces.Reso
 	cleaner.RegisterWithName("EmailExpiryReminders", func() error {
 		stop()
 		n.Wait()
+		return nil
+	})
+}
+
+// startFederationSync starts the catalogue sync scheduler; it only works
+// while an upstream server is configured.
+func startFederationSync(svc interfaces.FederationSyncService, cleaner interfaces.ResourceCleaner) {
+	stop := svc.StartScheduler()
+	cleaner.RegisterWithName("FederationSync", func() error {
+		stop()
 		return nil
 	})
 }

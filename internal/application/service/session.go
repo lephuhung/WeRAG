@@ -172,6 +172,9 @@ type sessionService struct {
 	// (SetLegalRequests); nil turns it off.
 	legalRequests interfaces.LegalRequestRepository
 	legalReviews  interfaces.LegalReviewRepository
+	// federationForwarder files the gate's requests for national documents
+	// with the upstream server (SetFederationRequestForwarder); nil = never.
+	federationForwarder *FederationRequestForwarder
 	// domainPacks are the packs shipped in this build (SetDomainPacks); an
 	// agent's pack names are resolved against them once per turn.
 	domainPacks *domainpacks.Registry

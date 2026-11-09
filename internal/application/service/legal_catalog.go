@@ -33,6 +33,9 @@ var (
 type legalCatalogService struct {
 	repo    interfaces.LegalCatalogRepository
 	reviews interfaces.LegalReviewRepository
+	// upstream adds the upstream server's copies of upstream documents
+	// (federation); nil on a server built without it.
+	upstream *LegalUpstreamHoldings
 }
 
 // NewLegalCatalogService creates the legal catalogue service.
@@ -40,6 +43,17 @@ func NewLegalCatalogService(
 	repo interfaces.LegalCatalogRepository, reviews interfaces.LegalReviewRepository,
 ) interfaces.LegalCatalogService {
 	return &legalCatalogService{repo: repo, reviews: reviews}
+}
+
+// NewFederatedLegalCatalogService is NewLegalCatalogService that also
+// reports the upstream server's copies of documents copied from its
+// catalogue (LegalKnowledgeRef.Upstream, LegalStatusReport.UpstreamKnowledge).
+// Without an upstream configured it answers exactly as NewLegalCatalogService.
+func NewFederatedLegalCatalogService(
+	repo interfaces.LegalCatalogRepository, reviews interfaces.LegalReviewRepository,
+	upstream interfaces.FederationUpstream,
+) interfaces.LegalCatalogService {
+	return &legalCatalogService{repo: repo, reviews: reviews, upstream: NewLegalUpstreamHoldings(repo, upstream)}
 }
 
 // find resolves a document reference: by số ký hiệu first, else by title
@@ -113,6 +127,13 @@ func (s *legalCatalogService) Lookup(
 			return nil, err
 		}
 		reports = append(reports, &types.LegalStatusReport{Document: doc, Links: links})
+	}
+	if refs, err := s.upstream.Refs(ctx, docs); err != nil {
+		return nil, err
+	} else if len(refs) > 0 {
+		for _, r := range reports {
+			r.UpstreamKnowledge = refs[r.Document.ID]
+		}
 	}
 	return reports, nil
 }

@@ -209,6 +209,10 @@ type LegalRelationLink struct {
 type LegalStatusReport struct {
 	Document *LegalDocument      `json:"document"`
 	Links    []LegalRelationLink `json:"links"`
+	// UpstreamKnowledge are the upstream server's copies of an upstream
+	// document (federation; ids carry FederationUpstreamIDPrefix). Empty on
+	// a server without an upstream.
+	UpstreamKnowledge []LegalKnowledgeRef `json:"upstream_knowledge,omitempty"`
 }
 
 // LegalRelatedMode names a walk over the relation graph from one document.
@@ -229,13 +233,20 @@ const (
 )
 
 // LegalKnowledgeRef is a copy of a catalogue document in a public KB, with
-// an approved legal link.
+// an approved legal link. Upstream marks a copy held by the upstream
+// (central) server — "Kho pháp luật trung ương": its knowledge and KB ids
+// carry FederationUpstreamIDPrefix and are read through the federation API.
 type LegalKnowledgeRef struct {
 	KnowledgeID       string `json:"knowledge_id"`
 	KnowledgeBaseID   string `json:"knowledge_base_id"`
 	KnowledgeBaseName string `json:"knowledge_base_name"`
 	Title             string `json:"title"`
+	Upstream          bool   `json:"upstream,omitempty"`
 }
+
+// FederationUpstreamStoreName is how a copy held by the upstream server is
+// named to users and the model.
+const FederationUpstreamStoreName = "Kho pháp luật trung ương"
 
 // LegalRelatedDocument is a document reached by a relation walk: Relation
 // and Incoming describe the edge from ParentID (Incoming = this document

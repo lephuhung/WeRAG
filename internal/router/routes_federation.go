@@ -37,3 +37,16 @@ func RegisterFederationRoutes(r *gin.RouterGroup, h *handler.FederationHandler, 
 	g.apiKeyRoute(r, http.MethodGet, "/federation/health", policy, guard, h.Health)
 	g.apiKeyRoute(r, http.MethodPost, "/federation/requests", policy, guard, h.FileRequest)
 }
+
+// RegisterFederationAdminRoutes wires the SuperAdmin side of this server's
+// link to its upstream server: status, connection test, catalogue sync.
+// Human SuperAdmin only, never an API key (PlatformSuperAdmin).
+func RegisterFederationAdminRoutes(r *gin.RouterGroup, h *handler.FederationAdminHandler, g *rbacGuards) {
+	if h == nil {
+		return
+	}
+	fed := r.Group("/system/admin/federation", g.PlatformSuperAdmin())
+	fed.GET("/status", h.Status)
+	fed.POST("/test", h.Test)
+	fed.POST("/sync", h.Sync)
+}

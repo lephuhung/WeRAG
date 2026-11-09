@@ -44,7 +44,14 @@ type DomainPackReconciler struct {
 	// serialises reload and save, logs stale edits once
 	formulaEdits *formulaEditState
 	now          func() time.Time
+	// upstreamHoldings: a document the upstream server holds counts as
+	// held (federation); nil holds nothing
+	upstreamHoldings *LegalUpstreamHoldings
 }
+
+// SetUpstreamHoldings makes documents held by the upstream server count as
+// held (DomainPackReconcileDocument.HeldInKB).
+func (r *DomainPackReconciler) SetUpstreamHoldings(h *LegalUpstreamHoldings) { r.upstreamHoldings = h }
 
 // NewDomainPackReconciler creates the reconciler.
 func NewDomainPackReconciler(packs *domainpacks.Registry, catalog interfaces.LegalCatalogRepository,
@@ -222,8 +229,18 @@ func (r *DomainPackReconciler) markHeld(ctx context.Context, docs []types.Domain
 	if err != nil {
 		return fmt.Errorf("public copies: %w", err)
 	}
+	var upstream map[string]bool
+	if r.upstreamHoldings.Active(ctx) {
+		rows, err := r.catalog.GetByIDs(ctx, ids)
+		if err != nil {
+			return fmt.Errorf("catalogue rows: %w", err)
+		}
+		if upstream, err = r.upstreamHoldings.Held(ctx, rows); err != nil {
+			return fmt.Errorf("upstream holdings: %w", err)
+		}
+	}
 	for i := range docs {
-		docs[i].HeldInKB = approved[docs[i].ID] || ingested[docs[i].ID]
+		docs[i].HeldInKB = approved[docs[i].ID] || ingested[docs[i].ID] || upstream[docs[i].ID]
 	}
 	return nil
 }
