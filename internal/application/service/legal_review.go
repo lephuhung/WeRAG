@@ -40,6 +40,54 @@ type legalReviewService struct {
 	// kbRepo and models serve Spellcheck only.
 	kbRepo interfaces.KnowledgeBaseRepository
 	models interfaces.ModelService
+	// upstream: a newer document held by the upstream server counts as held
+	// (federation; nil or inactive on a standalone server).
+	upstream *LegalUpstreamHoldings
+}
+
+// SetUpstreamHoldings makes documents whose full text the upstream server
+// holds count as held in the review payload and the validity notes.
+func (s *legalReviewService) SetUpstreamHoldings(h *LegalUpstreamHoldings) { s.upstream = h }
+
+// supersedingHeld returns which of the documents acting on a linked one
+// have an approved copy here (local) and which only the upstream server
+// holds (upstream; never a document already in local). Upstream holdings
+// are advisory: a failed read is logged and counts as not held.
+func (s *legalReviewService) supersedingHeld(
+	ctx context.Context, links []types.LegalRelationLink,
+) (local, upstream map[string]bool, err error) {
+	ids := make([]string, 0, len(links))
+	for _, l := range links {
+		ids = append(ids, l.Other.ID)
+	}
+	local, err = s.reviews.ApprovedDocumentIDs(ctx, ids)
+	if err != nil || !s.upstream.Active(ctx) {
+		return local, nil, err
+	}
+	var docs []*types.LegalDocument
+	for _, l := range links {
+		if !local[l.Other.ID] {
+			docs = append(docs, l.Other)
+		}
+	}
+	if len(docs) == 0 {
+		return local, nil, nil
+	}
+	held, uerr := s.upstream.Held(ctx, docs)
+	if uerr != nil {
+		logger.Warnf(ctx, "Legal review: upstream holdings skipped: %v", uerr)
+		return local, nil, nil
+	}
+	return local, held, nil
+}
+
+// legalSupersession builds the payload row of a document acting on a
+// linked one.
+func legalSupersession(l types.LegalRelationLink, local, upstream map[string]bool) types.LegalSupersession {
+	up := !local[l.Other.ID] && upstream[l.Other.ID]
+	return types.LegalSupersession{
+		Relation: l.Relation, Document: l.Other, InKB: local[l.Other.ID] || up, InUpstream: up,
+	}
 }
 
 // NewLegalReviewService creates the legal review service.
@@ -273,18 +321,12 @@ func (s *legalReviewService) buildItem(ctx context.Context, row interfaces.Legal
 	if err != nil || len(links) == 0 {
 		return item, err
 	}
-	otherIDs := make([]string, 0, len(links))
-	for _, l := range links {
-		otherIDs = append(otherIDs, l.Other.ID)
-	}
-	inKB, err := s.reviews.ApprovedDocumentIDs(ctx, otherIDs)
+	inKB, inUpstream, err := s.supersedingHeld(ctx, links)
 	if err != nil {
 		return nil, err
 	}
 	for _, l := range links {
-		item.SupersededBy = append(item.SupersededBy, types.LegalSupersession{
-			Relation: l.Relation, Document: l.Other, InKB: inKB[l.Other.ID],
-		})
+		item.SupersededBy = append(item.SupersededBy, legalSupersession(l, inKB, inUpstream))
 	}
 	return item, nil
 }
@@ -505,11 +547,7 @@ func (s *legalReviewService) legalNote(ctx context.Context, doc *types.LegalDocu
 	if len(links) == 0 {
 		return b.String(), superseded, nil
 	}
-	otherIDs := make([]string, 0, len(links))
-	for _, l := range links {
-		otherIDs = append(otherIDs, l.Other.ID)
-	}
-	inKB, err := s.reviews.ApprovedDocumentIDs(ctx, otherIDs)
+	inKB, inUpstream, err := s.supersedingHeld(ctx, links)
 	if err != nil {
 		return "", false, err
 	}
@@ -522,6 +560,9 @@ func (s *legalReviewService) legalNote(ctx context.Context, doc *types.LegalDocu
 		}
 		if inKB[o.ID] {
 			b.WriteString(" — văn bản này có trong kho tài liệu.")
+		} else if inUpstream[o.ID] {
+			b.WriteString(" — văn bản này có toàn văn trong " + types.FederationUpstreamStoreName +
+				" (đọc được từ máy chủ này).")
 		} else {
 			b.WriteString(" — văn bản này CHƯA có trong kho tài liệu: hãy nói rõ với người dùng " +
 				"rằng nội dung trên có thể đã bị thay đổi.")

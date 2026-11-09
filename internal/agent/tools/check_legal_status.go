@@ -42,6 +42,16 @@ var checkLegalStatusTool = BaseTool{
 type CheckLegalStatusTool struct {
 	BaseTool
 	svc interfaces.LegalCatalogService
+	// upstreamUnreadable: the caller cannot open "tw-" ids (MCP endpoint),
+	// so upstream copies are named without the read_document hint.
+	upstreamUnreadable bool
+}
+
+// WithUpstreamReadable says whether the caller can open upstream ("tw-")
+// copies with read_document / search_document_section (default true).
+func (t *CheckLegalStatusTool) WithUpstreamReadable(readable bool) *CheckLegalStatusTool {
+	t.upstreamUnreadable = !readable
+	return t
 }
 
 // NewCheckLegalStatusTool creates the tool.
@@ -108,7 +118,7 @@ func (t *CheckLegalStatusTool) Execute(ctx context.Context, args json.RawMessage
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		writeLegalStatusReport(&b, rep)
+		writeLegalStatusReport(&b, rep, !t.upstreamUnreadable)
 		if by, on := derivedExpiry(rep, legalNow()); by != nil && rep.Document != nil {
 			derived = append(derived, map[string]interface{}{
 				"document_id":        rep.Document.ID,
@@ -121,6 +131,18 @@ func (t *CheckLegalStatusTool) Execute(ctx context.Context, args json.RawMessage
 	}
 	if len(derived) > 0 {
 		data["derived_status"] = derived
+	}
+	var upstream []map[string]interface{}
+	for _, rep := range reports {
+		if rep.Document == nil {
+			continue
+		}
+		for _, k := range rep.UpstreamKnowledge {
+			upstream = append(upstream, legalCopyRow(rep.Document.ID, k))
+		}
+	}
+	if len(upstream) > 0 {
+		data["upstream_knowledge"] = upstream
 	}
 	return &types.ToolResult{
 		Success: true,
@@ -157,7 +179,7 @@ var legalLinkGroups = []struct {
 	{types.LegalRelationBasedOn, false, "Căn cứ"},
 }
 
-func writeLegalStatusReport(b *strings.Builder, rep *types.LegalStatusReport) {
+func writeLegalStatusReport(b *strings.Builder, rep *types.LegalStatusReport, upstreamReadable bool) {
 	doc := rep.Document
 	fmt.Fprintf(b, "## %s\n", legalDocLabel(doc))
 	if doc.Issuer != "" {
@@ -193,6 +215,10 @@ func writeLegalStatusReport(b *strings.Builder, rep *types.LegalStatusReport) {
 	}
 	if doc.Unverified() {
 		fmt.Fprintf(b, "- LƯU Ý: %s\n", types.LegalUnverifiedNote(doc))
+	}
+	for _, k := range rep.UpstreamKnowledge {
+		fmt.Fprintf(b, "- Toàn văn có trong %s: knowledge_id=\"%s\"%s\n",
+			legalUpstreamStoreLabel(k), k.KnowledgeID, legalUpstreamReadHint(upstreamReadable))
 	}
 	for _, g := range legalLinkGroups {
 		var others []*types.LegalDocument

@@ -334,11 +334,16 @@ type LegalReviewItem struct {
 	ExpiredBases []LegalExpiredBasis `json:"expired_bases,omitempty"`
 }
 
-// LegalSupersession is a newer document acting on a linked one.
+// LegalSupersession is a newer document acting on a linked one. InKB means
+// its full text is readable from this server: an approved copy in a public
+// KB here, or (federation) a copy held by the upstream server. InUpstream
+// marks the second case only — no copy here, the upstream server's
+// "Kho pháp luật trung ương" holds it.
 type LegalSupersession struct {
-	Relation LegalRelation  `json:"relation"`
-	Document *LegalDocument `json:"document"`
-	InKB     bool           `json:"in_kb"`
+	Relation   LegalRelation  `json:"relation"`
+	Document   *LegalDocument `json:"document"`
+	InKB       bool           `json:"in_kb"`
+	InUpstream bool           `json:"in_upstream,omitempty"`
 }
 
 // LegalReviewDecision is the SuperAdmin's answer for one knowledge.
