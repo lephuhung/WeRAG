@@ -1,7 +1,7 @@
 # Nhiều máy chủ kết nối nhau: máy chủ chính giữ pháp luật trung ương, máy chủ tỉnh hỏi lên
 
 - Ngày: 2026-11-09.
-- Trạng thái: thiết kế đã chốt hướng, **chưa sửa mã, chưa tạo migration**.
+- Trạng thái (2026-11-09): mã các khối A–E đã xong trên nhánh `feat/federation`, đã thử trên cặp hai máy (mục 10). Chưa merge vào nhánh dev, chưa push. Giao diện chưa mở thử trên trình duyệt.
 - Đối chiếu mã nguồn: nhánh `feat/legal-upload-permission` tại `7e249c36`, schema 192.
 - Mọi đường dẫn tính từ gốc repo `WeRAG`.
 
@@ -251,8 +251,8 @@ Migration bắt đầu từ `000193`.
 | E1 | Chuyển yêu cầu bổ sung văn bản trung ương lên cấp trên | tỉnh | xong, đã review (gộp b753af26) |
 | E2 | Danh sách "văn bản của tỉnh có căn cứ trung ương đã hết hiệu lực" cho SuperAdmin tỉnh | tỉnh | xong, đã review (96c51f2a) |
 | E3 | Đóng gói `deploy/vbpl-sync` theo phạm vi tỉnh (`--province`, `-merge`) | tỉnh | xong, đã review (9dee4118) |
-| F1 | Thử hai máy trên dev: stack thứ hai (compose project, DB, Redis riêng) trỏ cấp trên về dev; đo độ trễ | cả hai | đang chạy: hai bản backend thử (werag_central :18083, werag_province :18082) |
-| F2 | Chạy bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy, so với mốc một máy; thử rút kết nối | cả hai | chưa làm |
+| F1 | Thử hai máy trên dev: stack thứ hai (compose project, DB, Redis riêng) trỏ cấp trên về dev; đo độ trễ | cả hai | xong 2026-11-09: hai bản backend thử trên máy dev, kết quả ở mục 10 |
+| F2 | Chạy bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy, so với mốc một máy; thử rút kết nối | cả hai | một phần: thử rút kết nối xong (mục 10); **chưa chạy** hai bộ đánh giá trên cặp hai máy |
 
 Ngoài bảng: các công cụ pháp lý và ghi chú duyệt nhận biết toàn văn ở cấp trên — xong, đã review (b7b7f761).
 
@@ -260,3 +260,63 @@ GitNexus `detect_changes` so với `7e249c36`: 315 symbol thay đổi trong 155 
 
 Thứ tự: A → B → C → D → E → F. Mỗi khối xong khi: `go build ./...` và
 kiểm thử liên quan qua, Fable review không còn phát hiện mức cao.
+
+## 10. Kết quả thử trên cặp hai máy (2026-11-09)
+
+Hai bản backend dựng từ nhánh `feat/federation` (`13af6c12`) trên máy dev,
+cơ sở dữ liệu và Redis riêng (`werag_central` :18083, `werag_province`
+:18082; chi tiết và lệnh dọn ở `/home/orca/werag-fed/STATE.md`). Máy chủ
+chính thử có toàn bộ danh mục (47.541 văn bản, 131.781 quan hệ) và 10 văn
+bản luật thật trong một KB công khai.
+
+| Việc thử | Kết quả |
+|---|---|
+| Khoá `federation`: chỉ gọi được `/federation/*`; không trộn quyền; tổ chức khác bị từ chối; giới hạn tần suất | đạt |
+| Tìm kiếm, đọc văn bản (id tài liệu, id chunk, `section`, `query`), bản chụp danh mục, sức khoẻ, yêu cầu bổ sung | đạt |
+| Đồng bộ lần đầu tự chạy sau khi cấu hình; mọi cột của 47.541 dòng khớp (kể cả cột ngày); chạy lại không ghi dòng nào | đạt (6 giây; chạy lại 3 giây) |
+| Dòng và quan hệ `local` của tỉnh còn nguyên sau đồng bộ lại | đạt |
+| Trợ lý trên máy tỉnh trả lời từ luật chỉ có ở máy chủ chính, trích dẫn `tw-…`, lời văn hiện hành | đạt |
+| `read_document` qua máy chủ tỉnh; `/upstream/documents`, `/upstream/status` | đạt |
+| Đường hỏi đáp thường: hỏi lên, gộp, trích dẫn | đạt |
+| Tắt máy chủ chính: lượt vẫn xong, có câu cảnh báo (đúng một lần), ngắt mạch sau 3 lỗi, bật lại thì hết cảnh báo | đạt trên cả hai đường |
+| Trạng thái kết nối tự phục hồi sau khi máy chủ chính trở lại | đạt (sau khi sửa) |
+| Yêu cầu bổ sung văn bản chuyển lên trên, không kèm danh tính người dùng | đạt |
+| Nhật ký máy chủ chính không chứa câu truy vấn của tỉnh | đạt (sau khi sửa: bộ ghi nhật ký HTTP từng in cả thân yêu cầu) |
+
+Thời gian (cùng một máy, chưa qua VPN): một lượt `/federation/search`
+1,0–1,5 giây; lượt chat gộp 7–8 giây; chờ 4,8 giây khi máy chủ chính treo,
+sau đó ngắt mạch.
+
+Chưa thử: giao diện trên trình duyệt; hai bộ đánh giá (pháp lý, trợ lý văn
+bản) trên cặp hai máy; đường truyền VPN thật; nhiều tỉnh cùng lúc;
+`vbpl-sync` chế độ tỉnh trong container.
+
+## 11. Dựng một máy chủ tỉnh mới
+
+Máy chủ tỉnh là một bản cài mới. Những thứ dưới đây trên dev có sẵn do lịch
+sử, bản cài mới phải làm tay:
+
+1. **Migration**: chạy đủ đến `000194`. Bản này sửa lỗi cài mới: trước đó
+   hồ sơ cấu hình chiếm id 10000 và tổ chức nền tảng không được tạo.
+2. **SuperAdmin đầu tiên**: đặt `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL`, đăng
+   ký tài khoản đó, khởi động lại; tài khoản thành quản trị của tổ chức
+   nền tảng 10000.
+3. **Mô hình**: khai báo LLM, embedding và rerank (tệp
+   `config/builtin_models.yaml` hoặc `BUILTIN_MODELS_CONFIG`).
+4. **Trợ lý có sẵn chưa có mô hình chat**: gán `model_id` và
+   `rerank_model_id` cho `builtin-smart-reasoning` (trợ lý tra cứu công
+   khai lấy theo nó). Thiếu bước này mọi lượt chat báo "chat model is not
+   configured".
+5. **Phía máy chủ chính**: tạo cho tỉnh một khoá API **trong tổ chức nền
+   tảng** với quyền "Liên máy chủ" (khoá phạm vi nền tảng bị từ chối); cần
+   ít nhất một mô hình rerank ở tổ chức nền tảng hoặc đặt
+   `federation.rerank_model_id`.
+6. **Phía tỉnh**: trang "Liên máy chủ" → nhập địa chỉ máy chủ chính và
+   khoá, bấm kiểm tra kết nối; lần đồng bộ danh mục đầu tự chạy trong
+   khoảng một phút.
+7. **Văn bản của tỉnh**: đặt `VBPL_PROVINCE_IDS` cho container `vbpl-sync`
+   (crawl `--province`, nhập `-merge -province-mode`); tạo KB công khai của
+   tỉnh và nạp như ở máy chủ chính.
+8. **Thứ tự nâng cấp**: máy chủ chính trước, tỉnh sau. Trình nhập danh mục
+   bản mới đọc cột `origin`, nên phải chạy migration `000193` trước lần
+   `vbpl-sync` kế tiếp.
