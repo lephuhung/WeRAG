@@ -232,25 +232,25 @@ Migration bắt đầu từ `000193`.
 
 | Khối | Việc | Phía | Trạng thái |
 |---|---|---|---|
-| A1 | Kiểu dữ liệu hợp đồng dùng chung (`internal/types/federation.go`), capability khoá API `federation`, giới hạn tần suất và nhật ký theo khoá | chính | chưa làm |
-| A2 | `POST /federation/search`: `SearchKnowledgeTool` trên KB công khai, có danh mục pháp lý và lời văn hiện hành, không chặn viết tắt | chính | chưa làm |
-| A3 | `GET /federation/documents/{id}`: đọc theo trang và nhảy tới Điều/Khoản | chính | chưa làm |
-| A4 | `GET /federation/catalogue/{documents,relations,holdings}` và `GET /federation/health` | chính | chưa làm |
-| A5 | `POST /federation/requests`: số hiệu còn thiếu vào hàng `legal_document_requests`, ghi mã tỉnh | chính | chưa làm |
-| B1 | Cài đặt `federation.upstream_url`, `federation.upstream_key` (che), `federation.timeout_ms`; client gọi cấp trên có thời gian chờ và ngắt mạch | tỉnh | chưa làm |
-| B2 | Migration `000193`: cột `origin` trên `legal_documents`, `legal_document_relations`; bảng văn bản cấp trên có toàn văn | tỉnh | chưa làm |
-| B3 | Dịch vụ đồng bộ danh mục (hằng đêm + chạy tay), bảo vệ dòng `local`; trình nhập `legal-catalog-import` chỉ thay/xoá dòng `local` | tỉnh | chưa làm |
-| B4 | API trạng thái cho SuperAdmin: kết nối gần nhất, tuổi danh mục, số dòng; `Related`/`ExpandRelated` biết văn bản cấp trên có toàn văn | tỉnh | chưa làm |
-| C1 | Thành phần tìm kiếm gộp dùng chung; gắn vào `SearchKnowledgeTool` (song song, bỏ trùng, rerank chung) | tỉnh | chưa làm |
+| A1 | Kiểu dữ liệu hợp đồng dùng chung (`internal/types/federation.go`), capability khoá API `federation`, giới hạn tần suất và nhật ký theo khoá | chính | xong, đã review (517f7e23) |
+| A2 | `POST /federation/search`: `SearchKnowledgeTool` trên KB công khai, có danh mục pháp lý và lời văn hiện hành, không chặn viết tắt | chính | xong, đã review (517f7e23) |
+| A3 | `GET /federation/documents/{id}`: đọc theo trang và nhảy tới Điều/Khoản | chính | xong, đã review (517f7e23) |
+| A4 | `GET /federation/catalogue/{documents,relations,holdings}` và `GET /federation/health` | chính | xong, đã review (517f7e23) |
+| A5 | `POST /federation/requests`: số hiệu còn thiếu vào hàng `legal_document_requests`, ghi mã tỉnh | chính | xong, đã review (517f7e23) |
+| B1 | Cài đặt `federation.upstream_url`, `federation.upstream_key` (che), `federation.timeout_ms`; client gọi cấp trên có thời gian chờ và ngắt mạch | tỉnh | đang làm (nhánh feat/federation-b) |
+| B2 | Migration `000193`: cột `origin` trên `legal_documents`, `legal_document_relations`; bảng văn bản cấp trên có toàn văn | tỉnh | xong, đã review (9dee4118) |
+| B3 | Dịch vụ đồng bộ danh mục (hằng đêm + chạy tay), bảo vệ dòng `local`; trình nhập `legal-catalog-import` chỉ thay/xoá dòng `local` | tỉnh | nửa trình nhập xong (9dee4118); dịch vụ đồng bộ đang làm |
+| B4 | API trạng thái cho SuperAdmin: kết nối gần nhất, tuổi danh mục, số dòng; `Related`/`ExpandRelated` biết văn bản cấp trên có toàn văn | tỉnh | đang làm (nhánh feat/federation-b) |
+| C1 | Thành phần tìm kiếm gộp dùng chung; gắn vào `SearchKnowledgeTool` (song song, bỏ trùng, rerank chung) | tỉnh | đang làm (nhánh feat/federation-c) |
 | C2 | Gắn vào đường hỏi đáp thường (`chat_pipeline/search.go`) | tỉnh | chưa làm |
-| C3 | Id có tiền tố nguồn; `read_document`, `search_document_section` gọi lên cấp trên; lưu đệm | tỉnh | chưa làm |
-| C4 | Cờ `upstream_unavailable`, câu cảnh báo do mã chèn, cổng căn cứ phân biệt hai trường hợp | tỉnh | chưa làm |
+| C3 | Id có tiền tố nguồn; `read_document`, `search_document_section` gọi lên cấp trên; lưu đệm | tỉnh | đang làm (nhánh feat/federation-c) |
+| C4 | Cờ `upstream_unavailable`, câu cảnh báo do mã chèn, cổng căn cứ phân biệt hai trường hợp | tỉnh | đang làm (nhánh feat/federation-c) |
 | D1 | Giao diện SuperAdmin: cấu hình và trạng thái liên máy chủ, nút đồng bộ ngay (en + vi) | tỉnh | chưa làm |
 | D2 | Giao diện chat: nhãn "Kho pháp luật trung ương" trên trích dẫn, mở văn bản qua máy chủ tỉnh, dải cảnh báo mất kết nối | tỉnh | chưa làm |
-| D3 | Trang duyệt pháp lý: dòng `upstream` chỉ đọc | tỉnh | chưa làm |
-| E1 | Chuyển yêu cầu bổ sung văn bản trung ương lên cấp trên | tỉnh | chưa làm |
-| E2 | Danh sách "văn bản của tỉnh có căn cứ trung ương đã hết hiệu lực" cho SuperAdmin tỉnh | tỉnh | chưa làm |
-| E3 | Đóng gói `deploy/vbpl-sync` theo phạm vi tỉnh (`--province`, `-merge`) | tỉnh | chưa làm |
+| D3 | Trang duyệt pháp lý: dòng `upstream` chỉ đọc | tỉnh | phần backend đang làm (nhánh feat/federation-e) |
+| E1 | Chuyển yêu cầu bổ sung văn bản trung ương lên cấp trên | tỉnh | đang làm (nhánh feat/federation-b) |
+| E2 | Danh sách "văn bản của tỉnh có căn cứ trung ương đã hết hiệu lực" cho SuperAdmin tỉnh | tỉnh | phần backend đang làm (nhánh feat/federation-e) |
+| E3 | Đóng gói `deploy/vbpl-sync` theo phạm vi tỉnh (`--province`, `-merge`) | tỉnh | xong, đã review (9dee4118) |
 | F1 | Thử hai máy trên dev: stack thứ hai (compose project, DB, Redis riêng) trỏ cấp trên về dev; đo độ trễ | cả hai | chưa làm |
 | F2 | Chạy bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy, so với mốc một máy; thử rút kết nối | cả hai | chưa làm |
 
