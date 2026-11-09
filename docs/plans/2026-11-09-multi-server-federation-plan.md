@@ -376,10 +376,8 @@ chạy và kết quả thô: `/home/orca/werag-fed/eval/` (báo cáo
   gần gấp đôi (truy vấn BM25 ≈1,4 giây mỗi lần trên cơ sở dữ liệu). Nhiều
   tỉnh cùng hỏi thì Postgres của máy chủ chính là điểm nghẽn; cần đo trước
   khi triển khai rộng.
-- **LLM lỗi → câu trả lời rỗng** (lỗi có sẵn): khi LLM trả 500, lượt kết
-  thúc HTTP 200 với câu trả lời rỗng, không có sự kiện lỗi
-  (`internal/agent/finalize.go` gửi sự kiện hoàn tất trước khi lỗi được phát).
-  Chưa sửa.
+- **LLM lỗi → câu trả lời rỗng** (lỗi có sẵn): đã sửa trên nhánh này theo
+  yêu cầu trước khi merge, xem mục 13.
 - **Danh mục**: 24/2018/QH14 còn ghi "Còn hiệu lực" dù 116/2025/QH15 đã thay
   thế; 109/2026/TT-BCA ghi "Còn hiệu lực" nhưng 01/7/2027 mới có hiệu lực.
 - **Crawler chế độ tỉnh**: đã kiểm lệnh `sync.sh` dựng ra (crawl
@@ -389,3 +387,30 @@ chạy và kết quả thô: `/home/orca/werag-fed/eval/` (báo cáo
 - **Trình duyệt**: trang "Liên máy chủ", quyền khoá API, trang duyệt, chat
   (nhãn, ngăn tham chiếu, bảng đọc văn bản, cảnh báo) đã thử trên 1440×900 và
   390×844; ảnh ở `/home/orca/werag-fed/ui/shots/`.
+
+## 13. LLM lỗi không còn thành câu trả lời rỗng (2026-11-09)
+
+Lỗi có sẵn, lộ ra khi LLM dùng chung trả 500 giữa đợt đánh giá: lượt kết
+thúc HTTP 200 với câu trả lời rỗng, lưu như một câu trả lời bình thường.
+
+- **Nguyên nhân**: đường trợ lý luôn phát sự kiện hoàn tất trước sự kiện
+  lỗi, luồng SSE đóng ở hoàn tất; đường hỏi đáp thường không lưu trạng thái
+  lượt lỗi nên tải lại trang cố nối lại và phát lỗi thô.
+- **Sau khi sửa**: lượt kết thúc bằng thông báo do mã viết, gửi trước sự
+  kiện hoàn tất (`types/turn_failure.go`): "Mô hình ngôn ngữ đang gặp sự
+  cố…", hoặc "Đã tìm được kết quả tra cứu nhưng…" khi công cụ đã trả kết
+  quả, hoặc giữ phần đã hiện kèm ghi chú bị gián đoạn. Tin nhắn mang dấu
+  `execution_context.turn_failure`; lượt lỗi không vào ngữ cảnh lượt sau,
+  không lập chỉ mục, không sinh gợi ý, không ghi bộ nhớ. Nguyên nhân kỹ
+  thuật chỉ vào nhật ký. Hạn mức không đổi (lượt hỏi vẫn đếm lúc gửi).
+- **Giao diện**: thông báo theo ngôn ngữ giao diện; lượt lỗi chỉ còn nút
+  tạo lại; tạo lại thay thế cặp câu hỏi + thông báo cũ (xoá hai tin nhắn rồi
+  gửi lại), trừ khi câu hỏi có tệp/đoạn chọn/@ thì gửi lại như cũ.
+- **Đã thử**: máy tỉnh thử với LLM trỏ vào cổng đóng — API (cả hai đường,
+  dấu trong cơ sở dữ liệu, không lộ địa chỉ, lượt sau không mang lượt hỏng)
+  và trình duyệt (hiển thị, tải lại, tiếng Anh, thử lại tại chỗ, bấm đúp);
+  khôi phục LLM thì lượt hỏi chạy bình thường. Trường hợp đứt giữa chừng mới
+  qua kiểm thử tự động.
+- **Lưu ý khi gộp nhánh `fix/degenerate-final-answer`**: xung đột một khối
+  trong `internal/agent/engine.go` (nhánh xử lý phản hồi rỗng); giữ bản của
+  nhánh này và giữ `emitFixedAnswer` của nhánh kia.
