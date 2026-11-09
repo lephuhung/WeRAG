@@ -139,6 +139,89 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
   const shownText = useDeferredValue(contentText, "");
   const contentPending = shownText !== contentText;
 
+  const scorePill =
+    currentRef?.score !== undefined ? (
+      <span className="shrink-0 rounded-md2 bg-success-surface px-2 py-0.5 text-[11.5px] font-semibold text-success">
+        {(currentRef.score * 100).toFixed(0)}%
+      </span>
+    ) : null;
+
+  // The copy / open buttons, shared by the local and upstream meta bars.
+  const actionButtons = currentRef ? (
+    <>
+      {contentText && (
+        <button
+          type="button"
+          onClick={() => handleCopy(contentText)}
+          className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
+          title={t("ui.ref.copyContent")}
+        >
+          {copied ? (
+            <>
+              <span className="text-success">✓</span>
+              <span className="text-success font-medium">{t("ui.copied")}</span>
+            </>
+          ) : (
+            <>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-3.5 w-3.5">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <span>{t("common.copy")}</span>
+            </>
+          )}
+        </button>
+      )}
+
+      {isWeb && webUrl && (
+        <a
+          href={webUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink transition-colors"
+          title={t("ui.ref.openWebTitle")}
+        >
+          <span>{t("ui.ref.openWeb")}</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3 w-3">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </a>
+      )}
+
+      {upstream && onOpenUpstream && (
+        <button
+          type="button"
+          onClick={() => onOpenUpstream(currentRef)}
+          className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
+          title={t("upstream.ref.openDocTitle")}
+        >
+          <span>{t("upstream.ref.openDoc")}</span>
+        </button>
+      )}
+
+      {!isWeb && !upstream && currentRef.knowledge_base_id && !isUpstreamId(currentRef.knowledge_base_id) && (
+        <a
+          href={`/platform/knowledge-bases/${currentRef.knowledge_base_id}${
+            currentRef.knowledge_id ? `?knowledge_id=${currentRef.knowledge_id}` : ""
+          }`}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink transition-colors"
+          title={t("ui.ref.openInKbTitle")}
+        >
+          <span>{t("ui.ref.viewFile")}</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3 w-3">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+            <polyline points="15 3 21 3 21 9" />
+            <line x1="10" y1="14" x2="21" y2="3" />
+          </svg>
+        </a>
+      )}
+    </>
+  ) : null;
+
   return (
     <SlidePanel
       open={open}
@@ -161,98 +244,48 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
         ) : (
           <div className="flex flex-col gap-4">
             {/* Meta bar: Tên văn bản + Độ khớp (%) + Nút Copy / Link */}
+            {upstream ? (
+              // An upstream passage carries a badge and an extra button, so its
+              // title gets a row of its own and the badge, score and buttons
+              // move to a second row.
+              <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-hairline bg-surface-strong/35 px-3.5 py-2.5">
+                <div className="flex min-w-0 items-start gap-2">
+                  <IconDoc className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  <span
+                    className="min-w-0 line-clamp-2 break-words text-[13.5px] font-medium text-ink"
+                    title={title}
+                  >
+                    {title}
+                  </span>
+                </div>
+                <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <UpstreamOriginBadge />
+                    {scorePill}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {actionButtons}
+                  </div>
+                </div>
+              </div>
+            ) : (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-hairline bg-surface-strong/35 px-3.5 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <IconDoc className="h-4 w-4 shrink-0 text-primary" />
-                {/* an upstream passage carries a badge and an extra button: its
-                    title gets two lines instead of one cut short */}
                 <span
-                  className={`${upstream ? "line-clamp-2 break-words" : "truncate"} text-[13.5px] font-medium text-ink`}
+                  className="truncate text-[13.5px] font-medium text-ink"
                   title={title}
                 >
                   {title}
                 </span>
-                {upstream && <UpstreamOriginBadge />}
-                {currentRef.score !== undefined && (
-                  <span className="shrink-0 rounded-md2 bg-success-surface px-2 py-0.5 text-[11.5px] font-semibold text-success">
-                    {(currentRef.score * 100).toFixed(0)}%
-                  </span>
-                )}
+                {scorePill}
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
-                {contentText && (
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(contentText)}
-                    className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
-                    title={t("ui.ref.copyContent")}
-                  >
-                    {copied ? (
-                      <>
-                        <span className="text-success">✓</span>
-                        <span className="text-success font-medium">{t("ui.copied")}</span>
-                      </>
-                    ) : (
-                      <>
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-3.5 w-3.5">
-                          <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                        </svg>
-                        <span>{t("common.copy")}</span>
-                      </>
-                    )}
-                  </button>
-                )}
-
-                {isWeb && webUrl && (
-                  <a
-                    href={webUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink transition-colors"
-                    title={t("ui.ref.openWebTitle")}
-                  >
-                    <span>{t("ui.ref.openWeb")}</span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3 w-3">
-                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                      <polyline points="15 3 21 3 21 9" />
-                      <line x1="10" y1="14" x2="21" y2="3" />
-                    </svg>
-                  </a>
-                )}
-
-                {upstream && onOpenUpstream && (
-                  <button
-                    type="button"
-                    onClick={() => onOpenUpstream(currentRef)}
-                    className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
-                    title={t("upstream.ref.openDocTitle")}
-                  >
-                    <span>{t("upstream.ref.openDoc")}</span>
-                  </button>
-                )}
-
-                {!isWeb && !upstream && currentRef.knowledge_base_id && !isUpstreamId(currentRef.knowledge_base_id) && (
-                  <a
-                    href={`/platform/knowledge-bases/${currentRef.knowledge_base_id}${
-                      currentRef.knowledge_id ? `?knowledge_id=${currentRef.knowledge_id}` : ""
-                    }`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink transition-colors"
-                    title={t("ui.ref.openInKbTitle")}
-                  >
-                    <span>{t("ui.ref.viewFile")}</span>
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="h-3 w-3">
-                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                      <polyline points="15 3 21 3 21 9" />
-                      <line x1="10" y1="14" x2="21" y2="3" />
-                    </svg>
-                  </a>
-                )}
+                {actionButtons}
               </div>
             </div>
+            )}
 
             {upstream && (kbName || legalCite || upstreamSourceUrl) && (
               <div className="-mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-muted">
