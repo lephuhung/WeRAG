@@ -242,19 +242,21 @@ Migration bắt đầu từ `000193`.
 | B3 | Dịch vụ đồng bộ danh mục (hằng đêm + chạy tay), bảo vệ dòng `local`; trình nhập `legal-catalog-import` chỉ thay/xoá dòng `local` | tỉnh | xong, đã review (gộp b753af26) |
 | B4 | API trạng thái cho SuperAdmin: kết nối gần nhất, tuổi danh mục, số dòng; `Related`/`ExpandRelated` biết văn bản cấp trên có toàn văn | tỉnh | xong, đã review (gộp b753af26) |
 | C1 | Thành phần tìm kiếm gộp dùng chung; gắn vào `SearchKnowledgeTool` (song song, bỏ trùng, rerank chung) | tỉnh | xong, đã review (gộp 5fe2b9ab) |
-| C2 | Gắn vào đường hỏi đáp thường (`chat_pipeline/search.go`) | tỉnh | đang làm (nhánh feat/federation-c), kèm cổng khách |
+| C2 | Gắn vào đường hỏi đáp thường (`chat_pipeline/search.go`) | tỉnh | xong, đã review (gộp f7759d8c), kèm cổng khách |
 | C3 | Id có tiền tố nguồn; `read_document`, `search_document_section` gọi lên cấp trên; lưu đệm | tỉnh | xong, đã review (gộp 5fe2b9ab) |
 | C4 | Cờ `upstream_unavailable`, câu cảnh báo do mã chèn, cổng căn cứ phân biệt hai trường hợp | tỉnh | xong, đã review (gộp 5fe2b9ab) |
-| D1 | Giao diện SuperAdmin: cấu hình và trạng thái liên máy chủ, nút đồng bộ ngay (en + vi) | tỉnh | đang làm (nhánh feat/federation-e) |
-| D2 | Giao diện chat: nhãn "Kho pháp luật trung ương" trên trích dẫn, mở văn bản qua máy chủ tỉnh, dải cảnh báo mất kết nối | tỉnh | chưa làm |
+| D1 | Giao diện SuperAdmin: cấu hình và trạng thái liên máy chủ, nút đồng bộ ngay (en + vi) | tỉnh | xong, đã review (gộp 3b46a330); chưa mở thử trên trình duyệt |
+| D2 | Giao diện chat: nhãn "Kho pháp luật trung ương" trên trích dẫn, mở văn bản qua máy chủ tỉnh, dải cảnh báo mất kết nối | tỉnh | xong, đã review (gộp fe5c731b); chưa mở thử trên trình duyệt |
 | D3 | Trang duyệt pháp lý: dòng `upstream` chỉ đọc | tỉnh | xong, đã review (backend 96c51f2a, giao diện 9b336bab); chưa mở thử trên trình duyệt |
 | E1 | Chuyển yêu cầu bổ sung văn bản trung ương lên cấp trên | tỉnh | xong, đã review (gộp b753af26) |
 | E2 | Danh sách "văn bản của tỉnh có căn cứ trung ương đã hết hiệu lực" cho SuperAdmin tỉnh | tỉnh | xong, đã review (96c51f2a) |
 | E3 | Đóng gói `deploy/vbpl-sync` theo phạm vi tỉnh (`--province`, `-merge`) | tỉnh | xong, đã review (9dee4118) |
-| F1 | Thử hai máy trên dev: stack thứ hai (compose project, DB, Redis riêng) trỏ cấp trên về dev; đo độ trễ | cả hai | chưa làm |
+| F1 | Thử hai máy trên dev: stack thứ hai (compose project, DB, Redis riêng) trỏ cấp trên về dev; đo độ trễ | cả hai | đang chạy: hai bản backend thử (werag_central :18083, werag_province :18082) |
 | F2 | Chạy bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy, so với mốc một máy; thử rút kết nối | cả hai | chưa làm |
 
-Ngoài bảng: các công cụ pháp lý và ghi chú duyệt nhận biết toàn văn ở cấp trên — đang làm (nhánh feat/federation-b).
+Ngoài bảng: các công cụ pháp lý và ghi chú duyệt nhận biết toàn văn ở cấp trên — xong, đã review (b7b7f761).
+
+GitNexus `detect_changes` so với `7e249c36`: 315 symbol thay đổi trong 155 tệp, 11 luồng bị ảnh hưởng, mức rủi ro **high** (do `NormalizeAPIKeyCapability` thêm một nhánh và `NewRouter` thêm đăng ký route).
 
 Thứ tự: A → B → C → D → E → F. Mỗi khối xong khi: `go build ./...` và
 kiểm thử liên quan qua, Fable review không còn phát hiện mức cao.
