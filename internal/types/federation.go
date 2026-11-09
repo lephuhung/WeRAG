@@ -24,8 +24,10 @@ const FederationContractVersion = 1
 
 // Limits of the federation API.
 const (
-	// FederationSearchMaxLimit mirrors search_knowledge's own cap: the
-	// central server returns at most this many passages per search.
+	// FederationSearchMaxLimit mirrors search_knowledge's own cap on ranked
+	// passages per search. Legal expansion then appends up to 4 passages of
+	// related documents (replacing, guiding, amending the hits), so a
+	// response may hold up to FederationSearchMaxLimit + 4 results.
 	FederationSearchMaxLimit = 10
 	// FederationCatalogueDefaultLimit / FederationCatalogueMaxLimit page
 	// the catalogue snapshots.
@@ -57,8 +59,9 @@ type FederationSearchRequest struct {
 	Query string `json:"query"`
 	// Mode is hybrid (default), semantic or keyword.
 	Mode string `json:"mode,omitempty"`
-	// Limit is the number of passages wanted, 1..FederationSearchMaxLimit
-	// (default and cap 10).
+	// Limit is the number of ranked passages wanted,
+	// 1..FederationSearchMaxLimit (default and cap 10); up to 4 passages of
+	// related documents may follow them.
 	Limit int `json:"limit,omitempty"`
 }
 
@@ -111,8 +114,9 @@ type FederationSearchResponse struct {
 	// when every base fell back to its only index).
 	RequestedMode string `json:"requested_mode"`
 	Mode          string `json:"mode"`
-	// Results are ranked best first; legal-expansion passages come after
-	// the hits, as in the agent tool.
+	// Results are the ranked passages (at most Limit), best first, plus up
+	// to 4 passages of related documents (legal expansion) after them, as
+	// in the agent tool.
 	Results []FederationSearchResult `json:"results"`
 	Count   int                      `json:"count"`
 	// LegalRelatedNote names related documents (replacing, guiding,

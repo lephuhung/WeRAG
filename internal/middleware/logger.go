@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -85,6 +86,29 @@ func sanitizeQuery(raw string) string {
 		}
 	}
 	return values.Encode()
+}
+
+// federationPathPrefix is the peer API of internal/router/routes_federation.go.
+const federationPathPrefix = "/api/v1/federation"
+
+// isFederationPath reports whether path belongs to the peer federation API.
+func isFederationPath(path string) bool {
+	return path == federationPathPrefix || strings.HasPrefix(path, federationPathPrefix+"/")
+}
+
+// queryParamNamesOnly keeps the parameter names of a query string and drops
+// every value ("query=…&section=…"), for routes whose values are private.
+func queryParamNamesOnly(raw string) string {
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return "[invalid query omitted]"
+	}
+	names := make([]string, 0, len(values))
+	for key := range values {
+		names = append(names, url.QueryEscape(key)+"=…")
+	}
+	sort.Strings(names)
+	return strings.Join(names, "&")
 }
 
 // readRequestBody đọc request body (giới hạn kích thước cho log, nhưng đọc đầy đủ để đặt lại)
@@ -179,9 +203,15 @@ func Logger() gin.HandlerFunc {
 
 		// Browser traffic contains credentials, page content and screenshots.
 		// Keep access metadata, but never read or buffer these request/response bodies.
+		// Federation traffic (a provincial server asking this one) carries the
+		// citizen's question and legal text echoing it; the plan allows that
+		// only at debug level, so the access line keeps metadata only. Decided
+		// here by prefix, before any handler runs, so a future federation
+		// route cannot forget it.
+		federationTraffic := isFederationPath(path)
 		browserTraffic := strings.HasPrefix(path, "/api/v1/local-browser/") ||
 			path == "/api/v1/me/browser" || strings.HasSuffix(path, "/local-browser") ||
-			onlyOfficeCallback
+			onlyOfficeCallback || federationTraffic
 		// Đọc request body (trước Next, vì Next sẽ tiêu thụ body)
 		var requestBody string
 		if !browserTraffic && (c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH") {
@@ -220,7 +250,11 @@ func Logger() gin.HandlerFunc {
 		method := c.Request.Method
 
 		if raw != "" {
-			path = path + "?" + sanitizeQuery(raw)
+			if federationTraffic {
+				path = path + "?" + queryParamNamesOnly(raw)
+			} else {
+				path = path + "?" + sanitizeQuery(raw)
+			}
 		}
 
 		// Đọc response body
