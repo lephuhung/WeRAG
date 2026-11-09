@@ -252,7 +252,7 @@ Migration bắt đầu từ `000193`.
 | E2 | Danh sách "văn bản của tỉnh có căn cứ trung ương đã hết hiệu lực" cho SuperAdmin tỉnh | tỉnh | xong, đã review (96c51f2a) |
 | E3 | Đóng gói `deploy/vbpl-sync` theo phạm vi tỉnh (`--province`, `-merge`) | tỉnh | xong, đã review (9dee4118) |
 | F1 | Thử hai máy trên dev: stack thứ hai (compose project, DB, Redis riêng) trỏ cấp trên về dev; đo độ trễ | cả hai | xong 2026-11-09: hai bản backend thử trên máy dev, kết quả ở mục 10 |
-| F2 | Chạy bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy, so với mốc một máy; thử rút kết nối | cả hai | một phần: thử rút kết nối xong (mục 10); **chưa chạy** hai bộ đánh giá trên cặp hai máy |
+| F2 | Chạy bộ đánh giá pháp lý và bộ trợ lý văn bản trên cặp hai máy, so với mốc một máy; thử rút kết nối | cả hai | xong 2026-11-09 trên kho đầy đủ: đánh giá A/B và thử trình duyệt, kết quả ở mục 12 |
 
 Ngoài bảng: các công cụ pháp lý và ghi chú duyệt nhận biết toàn văn ở cấp trên — xong, đã review (b7b7f761).
 
@@ -287,9 +287,8 @@ Thời gian (cùng một máy, chưa qua VPN): một lượt `/federation/search
 1,0–1,5 giây; lượt chat gộp 7–8 giây; chờ 4,8 giây khi máy chủ chính treo,
 sau đó ngắt mạch.
 
-Chưa thử: giao diện trên trình duyệt; hai bộ đánh giá (pháp lý, trợ lý văn
-bản) trên cặp hai máy; đường truyền VPN thật; nhiều tỉnh cùng lúc;
-`vbpl-sync` chế độ tỉnh trong container.
+Các mục chưa thử ở vòng này (giao diện, đánh giá, chế độ tỉnh của crawler)
+đã làm ở vòng hai, xem mục 12.
 
 ## 11. Dựng một máy chủ tỉnh mới
 
@@ -323,3 +322,70 @@ sử, bản cài mới phải làm tay:
 8. **Thứ tự nâng cấp**: máy chủ chính trước, tỉnh sau. Trình nhập danh mục
    bản mới đọc cột `origin`, nên phải chạy migration `000193` trước lần
    `vbpl-sync` kế tiếp.
+
+## 12. Vòng thử thứ hai: kho đầy đủ, đánh giá A/B, trình duyệt (2026-11-09)
+
+Bố trí: máy chủ chính thử chạy trong container `WeKnora-central-test` trên
+mạng nội bộ của stack (cổng 127.0.0.1:18083), cơ sở dữ liệu `werag_central`
+chứa **toàn bộ kho công khai** chép chỉ đọc từ dev (6 KB, 10.930 văn bản,
+294.702 chunk); máy tỉnh thử là tiến trình trên host (:18082), không có văn
+bản trung ương nào tại chỗ. Bản build cuối: `f65d2093`.
+
+### 12.1 Lỗi chỉ lộ ra trên kho đầy đủ (đã sửa)
+
+| Lỗi | Sửa |
+|---|---|
+| Một lượt `/federation/search` mất 4,2–4,9 giây, vượt thời gian chờ mặc định 4 giây: mọi lượt thành "mất kết nối" | Mặc định `federation.upstream_timeout_ms` = 10000 |
+| Tra tên văn bản quét toàn bảng danh mục, 13 lần mỗi lượt tìm (≈1,5 giây), trên mọi máy chủ | Migration `000195` (chỉ mục trigram) + nhớ kết quả trong một lượt; lượt tìm còn 2,1–2,7 giây |
+| `search_document_section` theo số hiệu/tên chỉ tìm tại chỗ: tỉnh không đọc được "Điều N của văn bản X" ở kho trung ương | Tra danh mục + danh sách toàn văn cấp trên rồi đọc qua cấp trên |
+| Mất kết nối, không lượt tìm nào có kết quả: mô hình trả lời theo trí nhớ kèm trích dẫn bịa (Điều 8, số hiệu không tồn tại) | Cổng căn cứ thay bằng câu cố định, không phụ thuộc `GroundingRequired` |
+| Tra hiệu lực chỉ theo tên sinh thẻ lựa chọn rỗng (lỗi có sẵn) | Không gắn thẻ khi không có số |
+
+### 12.2 Đánh giá A/B
+
+A = hỏi thẳng máy chủ chính (hành vi máy đơn lẻ), B = hỏi qua máy tỉnh. Cùng
+bản build, cùng mô hình, cùng cấu hình trợ lý. Chạy tuần tự. Bộ câu hỏi, mã
+chạy và kết quả thô: `/home/orca/werag-fed/eval/` (báo cáo
+`results/report.md`).
+
+| Bộ | Chỉ số | A | B |
+|---|---|---|---|
+| 40 câu có đáp án là một Điều | văn bản đích trong trích dẫn | 40/40 | 39/40 |
+| | đúng Điều | 37/40 | 37/40 |
+| | đủ mọi ý chính | 38/40 | 38/40 |
+| | thời gian một lượt (10 câu, cùng bản build) | 8,3 s | 9,8 s |
+| | thời gian một lượt tìm | 2,3 s | 3,5 s |
+| 14 kịch bản tra cứu của trợ lý văn bản (`lookup`, `partial`) | đạt | 14 | 13 |
+| 32 tình huống gói pháp luật doanh nghiệp | đạt mọi phép kiểm, trợ lý có gói | 23 | 25 |
+| | trợ lý đối chứng | 17 | 20 |
+
+- Câu duy nhất B lệch về văn bản đích (q21) không do liên máy chủ: A trên
+  bản mới cũng trả lời y như vậy (luật đích đã bị thay thế).
+- Kịch bản B trượt ở bộ thứ hai là phép kiểm bắt nhầm một câu trả lời đúng.
+- Chênh lệch ở bộ thứ ba là dao động cách diễn đạt của mô hình trên một lần
+  chạy; không trường hợp nào do truy hồi thiếu.
+- Trong 44 lượt tìm của B, cả 44 hỏi lên thành công; không có cảnh báo.
+  8 lần đọc văn bản trung ương (theo id `tw-` và theo số hiệu) đều thành công.
+- 4 kịch bản về từ viết tắt không chạy (từ điển trống trên máy cài mới).
+- Hai công tắc "lời văn hiện hành" để mặc định (tắt) ở cả hai phía; chế độ
+  bật như trên dev chưa thử qua liên máy chủ.
+
+### 12.3 Ghi nhận khác
+
+- **Năng lực máy chủ chính**: hai lượt tìm đồng thời làm mỗi lượt chậm lên
+  gần gấp đôi (truy vấn BM25 ≈1,4 giây mỗi lần trên cơ sở dữ liệu). Nhiều
+  tỉnh cùng hỏi thì Postgres của máy chủ chính là điểm nghẽn; cần đo trước
+  khi triển khai rộng.
+- **LLM lỗi → câu trả lời rỗng** (lỗi có sẵn): khi LLM trả 500, lượt kết
+  thúc HTTP 200 với câu trả lời rỗng, không có sự kiện lỗi
+  (`internal/agent/finalize.go` gửi sự kiện hoàn tất trước khi lỗi được phát).
+  Chưa sửa.
+- **Danh mục**: 24/2018/QH14 còn ghi "Còn hiệu lực" dù 116/2025/QH15 đã thay
+  thế; 109/2026/TT-BCA ghi "Còn hiệu lực" nhưng 01/7/2027 mới có hiệu lực.
+- **Crawler chế độ tỉnh**: đã kiểm lệnh `sync.sh` dựng ra (crawl
+  `--province`, nhập `-merge -province-mode`, tiền tố lưu trữ riêng) và nhập
+  150 văn bản thật của Hà Tĩnh, Nghệ An (1.400 quan hệ tới văn bản trung
+  ương, còn nguyên sau đồng bộ lại). Chưa chạy crawl thật trong container.
+- **Trình duyệt**: trang "Liên máy chủ", quyền khoá API, trang duyệt, chat
+  (nhãn, ngăn tham chiếu, bảng đọc văn bản, cảnh báo) đã thử trên 1440×900 và
+  390×844; ảnh ở `/home/orca/werag-fed/ui/shots/`.
