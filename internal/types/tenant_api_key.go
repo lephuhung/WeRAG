@@ -158,7 +158,31 @@ const (
 	// Tenant-scoped keys never carry it; NormalizeAPIKeyScopeType keeps
 	// scope enforcement in the gate.
 	APIKeyCapabilitySystemModelsManage APIKeyCapability = "system_models_manage"
+	// APIKeyCapabilityFederation lets a peer server (a provincial WeRAG)
+	// call the read-only federation API (/api/v1/federation/...): search
+	// and read the platform public knowledge bases, snapshot the legal
+	// catalogue, and file missing-document requests. It is exclusive: a key
+	// carrying it holds no other capability and is admitted on no route
+	// that does not list it (APIKeyRouteAuthorizer), and it only works for
+	// the platform organization (types.PlatformTenantID).
+	APIKeyCapabilityFederation APIKeyCapability = "federation"
 )
+
+// FederationCapabilityMixed reports whether caps carry the federation
+// capability together with another one: a federation key is a peer
+// credential and must hold federation alone.
+func FederationCapabilityMixed(caps StringArray) bool {
+	caps = NormalizeAPIKeyCapabilities(caps)
+	if len(caps) < 2 {
+		return false
+	}
+	for _, c := range caps {
+		if c == string(APIKeyCapabilityFederation) {
+			return true
+		}
+	}
+	return false
+}
 
 // NormalizeAPIKeyCapability maps an input capability string to a known
 // capability, returning "" for anything unrecognised so callers can drop it.
@@ -212,6 +236,8 @@ func NormalizeAPIKeyCapability(c APIKeyCapability) APIKeyCapability {
 		return APIKeyCapabilitySystemAuditRead
 	case APIKeyCapabilitySystemModelsManage:
 		return APIKeyCapabilitySystemModelsManage
+	case APIKeyCapabilityFederation:
+		return APIKeyCapabilityFederation
 	default:
 		return ""
 	}

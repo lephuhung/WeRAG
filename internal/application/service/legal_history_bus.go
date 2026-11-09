@@ -7,6 +7,8 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // legalHistorySource is implemented by the agent service, which holds the
@@ -43,11 +45,18 @@ func (s *agentService) legalHistoryFunc(
 // LegalWordingResolverSetting is off or the resolver fails), or nil when
 // the database cannot serve it. The switch is read on every call.
 func (s *agentService) legalWordingFunc(kbIDs []string) func(ctx context.Context, chunkIDs []string) map[string]string {
-	if s.db == nil || s.db.Dialector.Name() != "postgres" || len(kbIDs) == 0 {
+	return newLegalWordingFunc(s.db, s.legalSettings, kbIDs)
+}
+
+// newLegalWordingFunc is legalWordingFunc over an explicit database and
+// settings, shared by the agent service and the federation API so both
+// serve the same current wording.
+func newLegalWordingFunc(
+	db *gorm.DB, settings interfaces.SystemSettingService, kbIDs []string,
+) func(ctx context.Context, chunkIDs []string) map[string]string {
+	if db == nil || db.Dialector.Name() != "postgres" || len(kbIDs) == 0 {
 		return nil
 	}
-	db := s.db
-	settings := s.legalSettings
 	return func(ctx context.Context, chunkIDs []string) map[string]string {
 		now := types.PromptNow()
 		return legalWordingChoice(ctx, legalResolverOn(ctx, settings),

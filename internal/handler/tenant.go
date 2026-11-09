@@ -872,6 +872,14 @@ func validateTenantAPIKeyRequest(
 		if strings.HasPrefix(string(normalized), "system_") {
 			return errors.NewValidationError("system_* capabilities require a platform API key")
 		}
+		// federation serves the platform public KBs and legal catalogue to
+		// peer servers; the federation routes refuse any other organization.
+		if normalized == types.APIKeyCapabilityFederation && tenantID != types.PlatformTenantID {
+			return errors.NewValidationError("the federation capability requires the platform organization")
+		}
+	}
+	if types.FederationCapabilityMixed(caps) {
+		return errors.NewValidationError("the federation capability cannot be combined with other capabilities")
 	}
 	return validateTenantAPIKeyKnowledgeBaseIDs(ctx, kbService, tenantID, req.KnowledgeBaseIDs)
 }

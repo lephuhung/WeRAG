@@ -179,7 +179,9 @@ func (t *SearchKnowledgeTool) expandLegalRelations(
 				continue
 			}
 			held[r.KnowledgeID] = true // best chunk per related document
-			note := "Văn bản liên quan: " + legalExpansionRelation(e)
+			relation := legalExpansionRelation(e)
+			r.LegalExpansionRelation = relation
+			note := "Văn bản liên quan: " + relation
 			if r.KnowledgeCustomMetadata != "" {
 				note += "\n" + r.KnowledgeCustomMetadata
 			}

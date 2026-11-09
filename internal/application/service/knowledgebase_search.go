@@ -140,7 +140,7 @@ func (s *knowledgeBaseService) HybridSearch(ctx context.Context,
 	// CR/LF/tab log injection. Matches the handler-layer sanitization at
 	// handler/knowledgebase.go.
 	logger.Infof(ctx, "Hybrid search parameters, knowledge base IDs: %v, query text: %s",
-		searchKBIDs, secutils.SanitizeForLog(params.QueryText))
+		searchKBIDs, secutils.SanitizeForLog(types.LoggableQuery(ctx, params.QueryText)))
 
 	tenantInfo, _ := types.TenantInfoFromContext(ctx)
 
@@ -507,7 +507,7 @@ func (s *knowledgeBaseService) resolveQueryEmbedding(
 	logger.Info(ctx, "Starting to generate query embedding")
 	queryEmbedding, err := embeddingModel.Embed(ctx, params.QueryText)
 	if err != nil {
-		logger.Errorf(ctx, "Failed to embed query text, query text: %s, error: %v", params.QueryText, err)
+		logger.Errorf(ctx, "Failed to embed query text, query text: %s, error: %v", types.LoggableQuery(ctx, params.QueryText), err)
 		return nil, err
 	}
 	if err := validateQueryEmbeddingDimension(embeddingModel, len(queryEmbedding)); err != nil {

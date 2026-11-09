@@ -159,6 +159,10 @@ func (h *SystemHandler) CreatePlatformAPIKey(c *gin.Context) {
 		c.Error(apperrors.NewValidationError("valid capabilities are required"))
 		return
 	}
+	if types.FederationCapabilityMixed(capabilities) {
+		c.Error(apperrors.NewValidationError("the federation capability cannot be combined with other capabilities"))
+		return
+	}
 	var expiresAt *time.Time
 	if req.ExpiresAt != nil {
 		value := time.Unix(*req.ExpiresAt, 0).UTC()

@@ -53,6 +53,16 @@ func (p APIKeyRoutePolicy) WithCapability(c types.APIKeyCapability) APIKeyRouteP
 	return p
 }
 
+// allows reports whether the policy lists capability c.
+func (p APIKeyRoutePolicy) allows(c types.APIKeyCapability) bool {
+	for _, existing := range p.Capabilities {
+		if existing == c {
+			return true
+		}
+	}
+	return false
+}
+
 // APIKeyRouteAuthorizer is the registry of per-route API-key policies. It is
 // populated at router-construction time (single-threaded) and only read at
 // request time, so it needs no locking.
@@ -140,6 +150,11 @@ func (a *APIKeyRouteAuthorizer) authorize(scope types.TenantAPIKeyScope, method,
 	}
 	if scope.FullAccess {
 		return nil
+	}
+	// federation is exclusive: a peer-server key reaches the federation
+	// routes and nothing else, not even routes open to any key (/auth/me).
+	if scope.HasCapability(types.APIKeyCapabilityFederation) && !policy.allows(types.APIKeyCapabilityFederation) {
+		return errTenantAPIKeyScopeForbidden
 	}
 	for _, cap := range policy.Capabilities {
 		if cap != "" && scope.HasCapability(cap) {

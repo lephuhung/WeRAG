@@ -113,6 +113,19 @@ type searchResultWithMeta struct {
 	QueryType         string // retrieval path that produced the row
 	KnowledgeBaseID   string // ID of the knowledge base this result came from
 	KnowledgeBaseType string // Type of the knowledge base (document, faq, etc.)
+	// LegalExpansionRelation is set on a row expandLegalRelations appended
+	// after the ranked hits: how its document relates to a hit.
+	LegalExpansionRelation string
+}
+
+// SearchHit is one final row of a search as SearchResults returns it.
+type SearchHit struct {
+	Result *types.SearchResult
+	// LegalExpansion marks a passage of a related document added after the
+	// relevance-ranked hits by legal expansion; LegalExpansionRelation says
+	// how it relates ("quy định chi tiết, hướng dẫn Luật …").
+	LegalExpansion         bool
+	LegalExpansionRelation string
 }
 
 // SearchKnowledgeTool searches chunk-indexed knowledge bases in semantic,
@@ -138,6 +151,20 @@ type SearchKnowledgeTool struct {
 	fullContentTop int
 	// history holds the turn's completed searches for the repeat guard.
 	history searchHistory
+	// queryResolved skips the abbreviation gate: the caller already
+	// resolved the query (a federation peer ran ResolveToolQuery before
+	// asking), so it is searched literally and never answered with a card.
+	queryResolved bool
+}
+
+// WithResolvedQuery searches every query literally, without the abbreviation
+// gate. Only for callers that resolved abbreviations themselves (the
+// federation API: the asking server ran ResolveToolQuery); the agent and MCP
+// paths never set it. abbreviation_meaning_ids / literal_abbreviations are
+// then ignored.
+func (t *SearchKnowledgeTool) WithResolvedQuery() *SearchKnowledgeTool {
+	t.queryResolved = true
+	return t
 }
 
 // WithFullContentTop sets how many top-ranked results carry their full text
@@ -256,18 +283,56 @@ func clampSearchLimit(limit int) int {
 
 // Execute executes the search.
 func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage) (*types.ToolResult, error) {
+	result, _, err := t.run(ctx, args)
+	return result, err
+}
+
+// SearchResults runs the same pipeline as Execute and also returns the final
+// rows behind result.Data["results"], in the same order (one per row; the
+// legal-expansion rows, marked, after the relevance-ranked ones). The
+// federation API serves them as structured candidates the caller merges and
+// reranks with its own results. The slice is nil when the search did not run
+// (bad input, repeat guard, abbreviation gate).
+func (t *SearchKnowledgeTool) SearchResults(
+	ctx context.Context, args json.RawMessage,
+) (*types.ToolResult, []SearchHit, error) {
+	result, final, err := t.run(ctx, args)
+	var out []SearchHit
+	if len(final) > 0 {
+		out = make([]SearchHit, 0, len(final))
+		for _, r := range final {
+			out = append(out, SearchHit{
+				Result:                 r.SearchResult,
+				LegalExpansion:         r.LegalExpansionRelation != "",
+				LegalExpansionRelation: r.LegalExpansionRelation,
+			})
+		}
+	}
+	return result, out, err
+}
+
+// run is Execute's pipeline; it also returns the final ranked results.
+func (t *SearchKnowledgeTool) run(
+	ctx context.Context, args json.RawMessage,
+) (*types.ToolResult, []*searchResultWithMeta, error) {
 	var input SearchKnowledgeInput
 	if err := json.Unmarshal(args, &input); err != nil {
-		return &types.ToolResult{Success: false, Error: fmt.Sprintf("Failed to parse args: %v", err)}, err
+		return &types.ToolResult{Success: false, Error: fmt.Sprintf("Failed to parse args: %v", err)}, nil, err
+	}
+	if t.queryResolved {
+		// a federation peer's query: its text is logged at debug level only,
+		// here and down the retrieval stack (types.LoggableQuery)
+		ctx = types.WithQueryLogRedacted(ctx)
+		logger.Debugf(ctx, "[Tool][SearchKnowledge] federation query=%q", input.Query)
 	}
 
 	query := strings.TrimSpace(input.Query)
 	if query == "" {
-		return &types.ToolResult{Success: false, Error: "query is required"}, fmt.Errorf("no query provided")
+		return &types.ToolResult{Success: false, Error: "query is required"}, nil, fmt.Errorf("no query provided")
 	}
 	mode, err := normalizeSearchMode(input.Mode)
 	if err != nil {
-		return &types.ToolResult{Success: false, Error: err.Error()}, err
+		return &types.ToolResult{Success: false, Error: err.Error()}, nil, err
 	}
 	limit := clampSearchLimit(input.Limit)
 
@@ -281,7 +346,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	if inTurn {
 		if prev, repeat := t.history.findRepeat(turnMessageID, turnRound, repeatKey, query); repeat {
 			logger.Infof(ctx, "[Tool][SearchKnowledge] query=%q mode=%s repeats round %d; not run",
-				query, mode, prev.round)
+				types.LoggableQuery(ctx, query), mode, prev.round)
 			return &types.ToolResult{
 				Success: true,
 				Output:  searchRepeatOutput(query, mode, prev),
@@ -290,18 +355,20 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 					"query":           query,
 					"mode":            mode,
 				},
-			}, nil
+			}, nil, nil
 		}
 	}
 
 	originalQuery := query
-	resolved, blocked, resolveErr := ResolveToolQuery(ctx, query, t.abbreviationService,
-		input.AbbreviationMeaningIDs, input.LiteralAbbreviations)
-	if blocked != nil {
-		logger.Warnf(ctx, "[Tool][SearchKnowledge] Abbreviation gate blocked retrieval: %v", resolveErr)
-		return blocked, resolveErr
+	if !t.queryResolved {
+		resolved, blocked, resolveErr := ResolveToolQuery(ctx, query, t.abbreviationService,
+			input.AbbreviationMeaningIDs, input.LiteralAbbreviations)
+		if blocked != nil {
+			logger.Warnf(ctx, "[Tool][SearchKnowledge] Abbreviation gate blocked retrieval: %v", resolveErr)
+			return blocked, nil, resolveErr
+		}
+		query = resolved
 	}
-	query = resolved
 
 	// The whole scope, always: the model guessing a base from its profile
 	// missed the newer law held by another one. The bases share one query
@@ -311,7 +378,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 		return &types.ToolResult{
 			Success: false,
 			Error:   "no knowledge base is in scope for this search",
-		}, fmt.Errorf("no search targets available")
+		}, nil, fmt.Errorf("no search targets available")
 	}
 
 	kbIDs := searchTargets.GetAllKnowledgeBaseIDs()
@@ -321,7 +388,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	}
 	kbModes, msg := resolveKBSearchModes(mode, kbList)
 	if msg != "" {
-		return &types.ToolResult{Success: false, Error: msg}, fmt.Errorf("%s", msg)
+		return &types.ToolResult{Success: false, Error: msg}, nil, fmt.Errorf("%s", msg)
 	}
 	kbTypeMap := make(map[string]string, len(kbList))
 	for _, kb := range kbList {
@@ -337,7 +404,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	topK, vectorThreshold, keywordThreshold := t.retrievalParams(retrievalLimit)
 	logger.Infof(ctx,
 		"[Tool][SearchKnowledge] query=%q mode=%s limit=%d top_k=%d targets=%d kbs=%d",
-		query, mode, limit, topK, len(searchTargets), len(kbIDs))
+		types.LoggableQuery(ctx, query), mode, limit, topK, len(searchTargets), len(kbIDs))
 
 	allResults := t.concurrentSearchByTargets(ctx, query, mode, kbModes, searchTargets, kbList,
 		topK, vectorThreshold, keywordThreshold, kbTypeMap)
@@ -424,7 +491,7 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	if inTurn {
 		t.history.record(turnMessageID, turnRound, repeatKey, originalQuery, len(final))
 	}
-	return result, nil
+	return result, final, nil
 }
 
 // annotateAbbreviationResolution records the raw query the model supplied

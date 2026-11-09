@@ -167,6 +167,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewLegalRequestRepository))
 	// OCR drafts of documents vbpl.vn has only as a scanned PDF
 	must(container.Provide(repository.NewLegalDraftRepository))
+	// keyset snapshots of the legal catalogue for provincial servers
+	must(container.Provide(repository.NewFederationRepository))
 	must(container.Provide(repository.NewAbbreviationTurnRepository))
 
 	// MCP manager for managing MCP client connections
@@ -228,6 +230,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewLegalFeedService))
 	must(container.Provide(service.NewLegalRequestService))
 	must(container.Provide(service.NewLegalPushService))
+	// read-only API for provincial servers (search, read, catalogue snapshots)
+	must(container.Provide(service.NewFederationService))
 	// a scanned PDF is OCRed into a draft the SuperAdmin reviews before ingest
 	must(container.Provide(service.NewLegalDraftService))
 	must(container.Provide(service.NewLegalDraftServiceInterface))
@@ -644,6 +648,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewLegalRequestHandler))
 	must(container.Provide(handler.NewLegalPushHandler))
 	must(container.Provide(handler.NewLegalDraftHandler))
+	must(container.Provide(handler.NewFederationHandler))
 	must(container.Provide(handler.NewKnowledgeGraphViewHandler))
 	must(container.Provide(handler.NewStatsHandler))
 

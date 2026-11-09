@@ -600,6 +600,16 @@ var registry = map[string]settingSpec{
 		Description: "Đọc lời văn hiện hành của điều khoản pháp luật qua bộ giải sửa đổi (trạng thái từng khoản, điểm; lời văn sửa đổi chưa xác minh được đánh dấu). " +
 			"Khi tắt, dùng lại cách cũ (chỉ thay cụm từ). Có hiệu lực ngay sau khi thay đổi.",
 	},
+	// federation.* tune the read-only API this server offers to provincial
+	// servers (/api/v1/federation/...). Read live on every request.
+	types.FederationRateLimitSetting: {
+		Type: "int", EnvName: "", Default: int64(types.FederationRateLimitDefault), Category: "federation",
+		Description: "Số yêu cầu tối đa mỗi phút của một máy chủ cấp dưới (tính theo khoá API liên máy chủ, gộp mọi đường /federation). 0 = không giới hạn. Có hiệu lực ngay.",
+	},
+	types.FederationRerankModelSetting: {
+		Type: "string", EnvName: "", Default: "", Category: "federation",
+		Description: "ID mô hình xếp hạng lại dùng để xếp các đoạn văn trả cho máy chủ cấp dưới khi tìm kiếm. Để trống = mô hình xếp hạng lại đầu tiên của tổ chức nền tảng. Có hiệu lực ngay.",
+	},
 	// legal.current_wording.editor_source adds the vbpl editors' provision
 	// tags (legal_provision_links, cmd/legal-provision-links) to the
 	// resolver as the second source: a parser edge they agree with becomes

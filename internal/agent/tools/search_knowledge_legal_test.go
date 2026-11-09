@@ -200,3 +200,64 @@ func TestSearchKnowledgeAppliesCurrentWording(t *testing.T) {
 		t.Fatalf("other row: %+v", other)
 	}
 }
+
+// WithResolvedQuery (the federation API) searches the query as given: an
+// abbreviation the dictionary does not know never blocks it, and
+// SearchResults returns one structured result per Data row, in order.
+func TestSearchKnowledgeResolvedQuerySkipsGateAndReturnsResults(t *testing.T) {
+	law := &types.LegalDocument{ID: "law", DocType: "Luật", DocumentNumber: "109/2025/QH15",
+		Title: "Luật Thuế thu nhập cá nhân số 109/2025/QH15", Status: "Còn hiệu lực"}
+	catalog := &fakeLegalCatalog{expansions: []types.LegalExpansion{{
+		Anchor: law, AnchorKnowledgeID: "k-law", Related: types.LegalRelatedDocument{
+			Document: &types.LegalDocument{ID: "nd", DocType: "Nghị định", DocumentNumber: "12/2026/NĐ-CP",
+				Title: "Nghị định 12/2026/NĐ-CP", Status: "Còn hiệu lực"},
+			Depth: 1, ParentID: "law", Relation: types.LegalRelationGuides, Incoming: true,
+			Knowledge: []types.LegalKnowledgeRef{{KnowledgeID: "k-nd", KnowledgeBaseID: "kb-1"}},
+		},
+	}}}
+	kb := &fakeKBServiceForLegal{}
+	tool := NewSearchKnowledgeTool(kb, nil, nil, types.SearchTargets{{
+		Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "kb-1", TenantID: 1,
+	}}, nil, nil).WithAbbreviationService(&searchStubAbbreviationService{}).
+		WithLegalCatalog(catalog).WithResolvedQuery()
+
+	res, results, err := tool.SearchResults(context.Background(), json.RawMessage(`{"query":"ATTT giảm trừ gia cảnh"}`))
+	if err != nil || res == nil || !res.Success {
+		t.Fatalf("resolved query must run: res=%+v err=%v", res, err)
+	}
+	if _, card := res.Data["abbreviation_resolution"]; card {
+		t.Fatalf("no abbreviation data expected: %v", res.Data)
+	}
+	for _, p := range kb.searchParams {
+		if p.QueryText != "ATTT giảm trừ gia cảnh" {
+			t.Fatalf("query rewritten to %q", p.QueryText)
+		}
+	}
+	rows, _ := res.Data["results"].([]map[string]interface{})
+	if len(results) != 2 || len(rows) != len(results) {
+		t.Fatalf("results=%d rows=%d", len(results), len(rows))
+	}
+	for i, h := range results {
+		if rows[i]["chunk_id"] != h.Result.ID {
+			t.Fatalf("row %d chunk %v, result %s", i, rows[i]["chunk_id"], h.Result.ID)
+		}
+	}
+	if results[0].LegalExpansion || results[0].LegalExpansionRelation != "" {
+		t.Fatalf("ranked hit marked as expansion: %+v", results[0])
+	}
+	exp := results[1]
+	if exp.Result.KnowledgeID != "k-nd" || !exp.LegalExpansion ||
+		exp.LegalExpansionRelation != "quy định chi tiết, hướng dẫn Luật Thuế thu nhập cá nhân số 109/2025/QH15" ||
+		!strings.Contains(exp.Result.KnowledgeCustomMetadata, "Văn bản liên quan: "+exp.LegalExpansionRelation) {
+		t.Fatalf("expansion result = %+v", exp)
+	}
+
+	// Without WithResolvedQuery the same query is blocked (agent path unchanged).
+	blocked := NewSearchKnowledgeTool(&fakeKBServiceForLegal{}, nil, nil, types.SearchTargets{{
+		Type: types.SearchTargetTypeKnowledgeBase, KnowledgeBaseID: "kb-1", TenantID: 1,
+	}}, nil, nil).WithAbbreviationService(&searchStubAbbreviationService{})
+	res2, results2, err2 := blocked.SearchResults(context.Background(), json.RawMessage(`{"query":"ATTT giảm trừ gia cảnh"}`))
+	if err2 == nil || res2.Success || results2 != nil {
+		t.Fatalf("agent path must still block: res=%+v err=%v", res2, err2)
+	}
+}
