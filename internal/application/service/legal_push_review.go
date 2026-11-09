@@ -28,6 +28,8 @@ type LegalLinkCandidateDoc struct {
 	Title          string `json:"title"`
 	DocType        string `json:"doc_type"`
 	Status         string `json:"status"`
+	// Origin is the catalogue row's owner (local / upstream).
+	Origin string `json:"origin"`
 }
 
 // LegalLinkCandidateItem is a candidate with its documents and, when one
@@ -125,7 +127,7 @@ func (s *LegalPushService) decorate(ctx context.Context, list []*types.LegalProv
 			return nil, err
 		}
 		for _, d := range rows {
-			docs[d.ID] = &LegalLinkCandidateDoc{ID: d.ID, DocumentNumber: d.DocumentNumber, Title: d.Title, DocType: d.DocType, Status: d.Status}
+			docs[d.ID] = &LegalLinkCandidateDoc{ID: d.ID, DocumentNumber: d.DocumentNumber, Title: d.Title, DocType: d.DocType, Status: d.Status, Origin: d.Origin}
 		}
 	}
 	held := map[string][]types.LegalProvisionLink{}

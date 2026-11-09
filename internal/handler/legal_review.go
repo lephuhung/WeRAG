@@ -26,11 +26,15 @@ func NewLegalReviewHandler(svc interfaces.LegalReviewService) *LegalReviewHandle
 // @Summary      List legal identity reviews
 // @Description  Pages the review queue of public-KB documents. status is
 // @Description  pending, approved, rejected, alerts (approved documents a
-// @Description  newer one supersedes) or empty for all.
+// @Description  newer one supersedes), source_changed, basis_expired (local
+// @Description  documents in force whose upstream basis no longer applies;
+// @Description  items carry expired_bases) or empty for all. origin keeps
+// @Description  links whose catalogue row is local or upstream.
 // @Tags         Rà soát pháp lý
 // @Produce      json
 // @Param        status    query  string  false  "Review status or alerts"
 // @Param        knowledge_base_id query string false "Only this KB"
+// @Param        origin    query  string  false  "local or upstream"
 // @Param        page      query  int     false  "Page"
 // @Param        page_size query  int     false  "Page size"
 // @Success      200       {object} map[string]interface{} "Items + total"
@@ -46,7 +50,9 @@ func (h *LegalReviewHandler) ListLegalReviews(c *gin.Context) {
 	if size <= 0 {
 		size = 50
 	}
-	items, total, err := h.svc.List(ctx, c.Query("status"), c.Query("knowledge_base_id"), (page.GetPage()-1)*size, size)
+	items, total, err := h.svc.ListFiltered(ctx, types.LegalReviewListFilter{
+		Status: c.Query("status"), KnowledgeBaseID: c.Query("knowledge_base_id"), Origin: c.Query("origin"),
+	}, (page.GetPage()-1)*size, size)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
 		c.Error(err)

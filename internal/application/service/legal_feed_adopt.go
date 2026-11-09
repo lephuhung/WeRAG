@@ -88,6 +88,12 @@ func (s *LegalFeedService) adoptFeedTwin(ctx context.Context, vbplID, documentNu
 			strings.Join(ids, ", "), vbplID)
 	}
 	f := same[0]
+	if row.IsUpstream() {
+		// adoption writes the feed row's review onto the portal row and
+		// moves relations to it: an upstream row is read-only here
+		return refuse("%s: không gộp dòng %s (nguồn %s) vào dòng %s — liên kết bản toàn văn với dòng cấp trên "+
+			"ở trang rà soát thay vì nạp lại", types.LegalUpstreamReadOnlyMessage, f.ID, f.Source, vbplID)
+	}
 	heldPortal, err := s.heldPublic(ctx, vbplID)
 	if err != nil {
 		return err

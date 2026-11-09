@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -133,33 +135,110 @@ func (r *legalReviewRepository) liveLinks(ctx context.Context, kbID string) *gor
 func (r *legalReviewRepository) ListLinks(
 	ctx context.Context, status types.LegalReviewStatus, kbID string, offset, limit int,
 ) ([]interfaces.LegalLinkRow, int64, error) {
-	q := r.liveLinks(ctx, kbID)
-	if status != "" {
-		q = q.Where("l.review_status = ?", status)
-	}
-	return r.linkRows(q, offset, limit)
+	return r.ListLinksBy(ctx, interfaces.LegalLinkQuery{Status: status, KnowledgeBaseID: kbID}, offset, limit)
 }
 
 func (r *legalReviewRepository) ListSupersededLinks(
 	ctx context.Context, kbID string, offset, limit int,
 ) ([]interfaces.LegalLinkRow, int64, error) {
-	q := r.liveLinks(ctx, kbID).
-		Joins("JOIN legal_documents d ON d.id = l.legal_document_id").
-		Where("l.review_status = ?", types.LegalReviewApproved).
-		Where("(d.status LIKE ? OR EXISTS (SELECT 1 FROM legal_document_relations r WHERE r.to_id = d.id AND r.relation IN ?))",
-			"Hết hiệu lực%", []types.LegalRelation{
-				types.LegalRelationReplaces, types.LegalRelationRepeals, types.LegalRelationExpires,
-			})
-	return r.linkRows(q, offset, limit)
+	return r.ListLinksBy(ctx, interfaces.LegalLinkQuery{List: interfaces.LegalLinkListSuperseded, KnowledgeBaseID: kbID},
+		offset, limit)
 }
 
 func (r *legalReviewRepository) ListSourceChangedLinks(
 	ctx context.Context, kbID string, offset, limit int,
 ) ([]interfaces.LegalLinkRow, int64, error) {
-	q := r.liveLinks(ctx, kbID).
-		Joins("JOIN legal_documents d ON d.id = l.legal_document_id").
-		Where("l.review_status = ?", types.LegalReviewApproved).
-		Where("d.source_pending IS NOT NULL")
+	return r.ListLinksBy(ctx, interfaces.LegalLinkQuery{List: interfaces.LegalLinkListSourceChanged, KnowledgeBaseID: kbID},
+		offset, limit)
+}
+
+// legalExpiredStatusLike matches the catalogue status of a fully expired
+// document (service.LegalExpiredStatusPrefix, "Hết hiệu lực toàn bộ").
+const legalExpiredStatusLike = "Hết hiệu lực toàn bộ%"
+
+// legalEndedSQL is the SQL form of the review service's "no longer
+// applies" (legalReviewService.legalNote / legalDocumentEnded) for the
+// catalogue row aliased alias: its status says fully expired, or a document
+// already in effect (no effective date, or one not after now) replaces or
+// ends it. A repeal alone does not count: vbpl.vn's "Bãi bỏ" may be partial.
+// Arguments: legalEndedArgs(now).
+func legalEndedSQL(alias string) string {
+	er, en := "er_"+alias, "en_"+alias
+	return "(" + alias + ".status LIKE ? OR EXISTS (SELECT 1 FROM legal_document_relations " + er +
+		" JOIN legal_documents " + en + " ON " + en + ".id = " + er + ".from_id" +
+		" WHERE " + er + ".to_id = " + alias + ".id AND " + er + ".relation IN ?" +
+		" AND (" + en + ".effective_on IS NULL OR " + en + ".effective_on <= ?)))"
+}
+
+func legalEndedArgs(now time.Time) []any {
+	return []any{legalExpiredStatusLike,
+		[]types.LegalRelation{types.LegalRelationReplaces, types.LegalRelationExpires}, now}
+}
+
+// LegalBasisRelations are the edges "from is based on / details / guides
+// to" that the basis_expired list follows from a local document.
+var LegalBasisRelations = []types.LegalRelation{types.LegalRelationBasedOn, types.LegalRelationGuides}
+
+// hasUpstreamDocuments reports whether any catalogue row came from the
+// upstream server (an indexed probe; false on every server without one).
+func (r *legalReviewRepository) hasUpstreamDocuments(ctx context.Context) (bool, error) {
+	var ids []string
+	err := r.db.WithContext(ctx).Model(&types.LegalDocument{}).
+		Where("origin = ?", types.LegalOriginUpstream).Limit(1).Pluck("id", &ids).Error
+	return len(ids) > 0, err
+}
+
+func (r *legalReviewRepository) ListLinksBy(
+	ctx context.Context, lq interfaces.LegalLinkQuery, offset, limit int,
+) ([]interfaces.LegalLinkRow, int64, error) {
+	q := r.liveLinks(ctx, lq.KnowledgeBaseID)
+	switch lq.List {
+	case interfaces.LegalLinkListStatus:
+		if lq.Status != "" {
+			q = q.Where("l.review_status = ?", lq.Status)
+		}
+		if lq.Origin != "" {
+			q = q.Where("EXISTS (SELECT 1 FROM legal_documents od WHERE od.id = l.legal_document_id AND od.origin = ?)", lq.Origin)
+		}
+	case interfaces.LegalLinkListSuperseded:
+		q = q.Joins("JOIN legal_documents d ON d.id = l.legal_document_id").
+			Where("l.review_status = ?", types.LegalReviewApproved).
+			Where("(d.status LIKE ? OR EXISTS (SELECT 1 FROM legal_document_relations r WHERE r.to_id = d.id AND r.relation IN ?))",
+				"Hết hiệu lực%", []types.LegalRelation{
+					types.LegalRelationReplaces, types.LegalRelationRepeals, types.LegalRelationExpires,
+				})
+		if lq.Origin != "" {
+			q = q.Where("d.origin = ?", lq.Origin)
+		}
+	case interfaces.LegalLinkListSourceChanged:
+		q = q.Joins("JOIN legal_documents d ON d.id = l.legal_document_id").
+			Where("l.review_status = ?", types.LegalReviewApproved).
+			Where("d.source_pending IS NOT NULL")
+		if lq.Origin != "" {
+			q = q.Where("d.origin = ?", lq.Origin)
+		}
+	case interfaces.LegalLinkListBasisExpired:
+		// local documents only: an upstream origin filter selects nothing
+		if lq.Origin != "" && lq.Origin != types.LegalOriginLocal {
+			return []interfaces.LegalLinkRow{}, 0, nil
+		}
+		has, err := r.hasUpstreamDocuments(ctx)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !has {
+			return []interfaces.LegalLinkRow{}, 0, nil
+		}
+		now := time.Now()
+		q = q.Joins("JOIN legal_documents d ON d.id = l.legal_document_id AND d.origin = ?", types.LegalOriginLocal).
+			Where("l.review_status = ?", types.LegalReviewApproved).
+			Where("NOT "+legalEndedSQL("d"), legalEndedArgs(now)...).
+			Where("EXISTS (SELECT 1 FROM legal_document_relations br JOIN legal_documents b ON b.id = br.to_id"+
+				" WHERE br.from_id = d.id AND br.relation IN ? AND b.origin = ? AND "+legalEndedSQL("b")+")",
+				append([]any{LegalBasisRelations, types.LegalOriginUpstream}, legalEndedArgs(now)...)...)
+	default:
+		return nil, 0, fmt.Errorf("unknown legal link list %q", lq.List)
+	}
 	return r.linkRows(q, offset, limit)
 }
 

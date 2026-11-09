@@ -189,22 +189,34 @@ func suggestedIssuer(line string) string {
 func (s *legalReviewService) List(
 	ctx context.Context, status, kbID string, offset, limit int,
 ) ([]*types.LegalReviewItem, int64, error) {
+	return s.ListFiltered(ctx, types.LegalReviewListFilter{Status: status, KnowledgeBaseID: kbID}, offset, limit)
+}
+
+func (s *legalReviewService) ListFiltered(
+	ctx context.Context, f types.LegalReviewListFilter, offset, limit int,
+) ([]*types.LegalReviewItem, int64, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	var rows []interfaces.LegalLinkRow
-	var total int64
-	var err error
-	switch status {
-	case LegalReviewStatusAlerts:
-		rows, total, err = s.reviews.ListSupersededLinks(ctx, kbID, offset, limit)
-	case LegalReviewStatusSourceChanged:
-		rows, total, err = s.reviews.ListSourceChangedLinks(ctx, kbID, offset, limit)
-	case "", string(types.LegalReviewPending), string(types.LegalReviewApproved), string(types.LegalReviewRejected):
-		rows, total, err = s.reviews.ListLinks(ctx, types.LegalReviewStatus(status), kbID, offset, limit)
+	switch f.Origin {
+	case "", types.LegalOriginLocal, types.LegalOriginUpstream:
 	default:
-		return nil, 0, errors.NewBadRequestError("unknown review status " + status)
+		return nil, 0, errors.NewBadRequestError(`origin must be "local" or "upstream"`)
 	}
+	q := interfaces.LegalLinkQuery{KnowledgeBaseID: f.KnowledgeBaseID, Origin: f.Origin}
+	switch f.Status {
+	case LegalReviewStatusAlerts:
+		q.List = interfaces.LegalLinkListSuperseded
+	case LegalReviewStatusSourceChanged:
+		q.List = interfaces.LegalLinkListSourceChanged
+	case LegalReviewStatusBasisExpired:
+		q.List = interfaces.LegalLinkListBasisExpired
+	case "", string(types.LegalReviewPending), string(types.LegalReviewApproved), string(types.LegalReviewRejected):
+		q.Status = types.LegalReviewStatus(f.Status)
+	default:
+		return nil, 0, errors.NewBadRequestError("unknown review status " + f.Status)
+	}
+	rows, total, err := s.reviews.ListLinksBy(ctx, q, offset, limit)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -213,6 +225,11 @@ func (s *legalReviewService) List(
 		item, err := s.buildItem(ctx, row)
 		if err != nil {
 			return nil, 0, err
+		}
+		if q.List == interfaces.LegalLinkListBasisExpired {
+			if err := s.addExpiredBases(ctx, item); err != nil {
+				return nil, 0, err
+			}
 		}
 		items = append(items, item)
 	}
@@ -292,11 +309,16 @@ func (s *legalReviewService) Decide(
 		if err != nil {
 			return nil, err
 		}
-		doc.ReviewedBy, doc.ReviewedAt = reviewer, &now
-		// The reviewer saw (and settled) any portal values parked earlier.
-		doc.SourcePending = nil
-		if err := s.catalog.SaveDocument(ctx, doc); err != nil {
-			return nil, err
+		// An upstream row is the upstream reviewer's: approving only links
+		// this server's knowledge to it (legal_document_links), the row and
+		// its review state stay as the sync wrote them.
+		if !doc.IsUpstream() {
+			doc.ReviewedBy, doc.ReviewedAt = reviewer, &now
+			// The reviewer saw (and settled) any portal values parked earlier.
+			doc.SourcePending = nil
+			if err := s.catalog.SaveDocument(ctx, doc); err != nil {
+				return nil, err
+			}
 		}
 		link.LegalDocumentID = doc.ID
 		link.ReviewStatus = types.LegalReviewApproved
@@ -325,6 +347,13 @@ func (s *legalReviewService) reviewedDocument(
 			return nil, errors.NewNotFoundError("catalogue document not found")
 		}
 		doc = docs[0]
+		if doc.IsUpstream() {
+			// read-only here: the reviewer may link to it as it is, not edit it
+			if d.Document != nil && legalFieldsChange(doc, d.Document) {
+				return nil, legalUpstreamReadOnly(doc.ID)
+			}
+			return doc, nil
+		}
 	} else {
 		if d.Document == nil || strings.TrimSpace(d.Document.DocumentNumber) == "" && strings.TrimSpace(d.Document.Title) == "" {
 			return nil, errors.NewBadRequestError("pick a catalogue document or give at least a number or title")
@@ -467,7 +496,7 @@ func (s *legalReviewService) legalNote(ctx context.Context, doc *types.LegalDocu
 		fmt.Fprintf(&b, "; tình trạng: %s", doc.Status)
 	}
 	b.WriteString(".")
-	superseded := strings.HasPrefix(doc.Status, "Hết hiệu lực toàn bộ")
+	superseded := legalStatusFullyExpired(doc.Status)
 
 	links, err := s.catalog.ListLinks(ctx, doc.ID, nil, legalSupersedingRelations)
 	if err != nil {
@@ -497,8 +526,7 @@ func (s *legalReviewService) legalNote(ctx context.Context, doc *types.LegalDocu
 			b.WriteString(" — văn bản này CHƯA có trong kho tài liệu: hãy nói rõ với người dùng " +
 				"rằng nội dung trên có thể đã bị thay đổi.")
 		}
-		inForce := o.EffectiveOn == nil || !o.EffectiveOn.After(now)
-		if inForce && l.Relation != types.LegalRelationRepeals {
+		if legalLinkEnds(l, now) {
 			superseded = true
 		}
 	}
