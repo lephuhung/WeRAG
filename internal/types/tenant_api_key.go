@@ -164,7 +164,10 @@ const (
 	// catalogue, and file missing-document requests. It is exclusive: a key
 	// carrying it holds no other capability and is admitted on no route
 	// that does not list it (APIKeyRouteAuthorizer), and it only works for
-	// the platform organization (types.PlatformTenantID).
+	// the platform organization (types.PlatformTenantID). It is granted on a
+	// tenant key of that organization only: a platform-scope key (POST
+	// /system/admin/api-keys) refuses it at creation, because such a key acts
+	// in no organization without X-Tenant-ID, which a peer never sends.
 	APIKeyCapabilityFederation APIKeyCapability = "federation"
 )
 
@@ -177,6 +180,16 @@ func FederationCapabilityMixed(caps StringArray) bool {
 		return false
 	}
 	for _, c := range caps {
+		if c == string(APIKeyCapabilityFederation) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasFederationCapability reports whether caps carry the federation capability.
+func HasFederationCapability(caps StringArray) bool {
+	for _, c := range NormalizeAPIKeyCapabilities(caps) {
 		if c == string(APIKeyCapabilityFederation) {
 			return true
 		}

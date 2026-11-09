@@ -1,6 +1,8 @@
 package handler
 
 import (
+	stderrors "errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -42,8 +44,9 @@ func NewFederationHandler(svc interfaces.FederationService, redisClient *redis.C
 }
 
 // federationCallerAllowed: only a machine peer — an API key acting in the
-// platform organization (a key of tenant types.PlatformTenantID, or a
-// platform key sending X-Tenant-ID of it) that carries the federation
+// platform organization (a tenant key of types.PlatformTenantID; platform-
+// scope keys cannot carry the federation capability, see
+// SystemHandler.CreatePlatformAPIKey) that carries the federation
 // capability or full access. The route policy already required one of the
 // two; it is checked again here so the rule does not hang on one table.
 func federationCallerAllowed(c *gin.Context) (types.TenantAPIKeyScope, bool, string) {
@@ -91,11 +94,25 @@ func (h *FederationHandler) Guard() gin.HandlerFunc {
 		}
 		outcome := "ok"
 		if len(c.Errors) > 0 {
-			outcome = "error: " + c.Errors.Last().Error()
+			outcome = federationErrorOutcome(c.Errors.Last().Err)
 		}
 		logger.Infof(ctx, "[Federation] key=%d name=%q route=%s latency_ms=%d results=%d %s",
 			scope.KeyID, scope.Name, route, time.Since(start).Milliseconds(), results, outcome)
 	}
+}
+
+// federationErrorOutcome names a failed call in the Guard's line: the app
+// error's HTTP status, code and message — never its details, which may
+// carry the request's own text or a lower layer's error.
+func federationErrorOutcome(err error) string {
+	var appErr *errors.AppError
+	if stderrors.As(err, &appErr) {
+		return fmt.Sprintf("failed status=%d code=%d message=%q", appErr.HTTPCode, appErr.Code, appErr.Message)
+	}
+	if err == nil {
+		return "failed"
+	}
+	return "failed: " + err.Error()
 }
 
 func federationPeer(c *gin.Context) types.FederationPeer {
@@ -112,7 +129,9 @@ func federationPeer(c *gin.Context) types.FederationPeer {
 // @Description  Máy chủ cấp dưới tìm trong các kho tri thức công khai của nền tảng bằng chính công cụ
 // @Description  search_knowledge của trợ lý (có mở rộng quan hệ pháp lý và lời văn hiện hành, không chặn
 // @Description  viết tắt: câu truy vấn đã được giải viết tắt ở máy gửi). Trả các đoạn văn có cấu trúc để máy
-// @Description  gửi gộp và xếp hạng lại. Khoá API của tổ chức nền tảng có quyền federation.
+// @Description  gửi gộp và xếp hạng lại: tối đa limit đoạn đã xếp hạng (mặc định và trần 10), sau đó thêm tối đa
+// @Description  4 đoạn của văn bản liên quan (thay thế, hướng dẫn, sửa đổi). Khoá API của tổ chức nền tảng có
+// @Description  quyền federation.
 // @Tags         Liên máy chủ
 // @Accept       json
 // @Produce      json

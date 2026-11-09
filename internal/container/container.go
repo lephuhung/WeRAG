@@ -23,6 +23,7 @@ import (
 	"go.uber.org/dig"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	domainpackassets "github.com/Tencent/WeKnora/domain-packs"
 	"github.com/Tencent/WeKnora/internal/agent/approval"
@@ -1098,6 +1099,8 @@ func initDatabase(cfg *config.Config) (*gorm.DB, error) {
 		return nil, fmt.Errorf("unsupported database driver: %s", os.Getenv("DB_DRIVER"))
 	}
 	db, err := gorm.Open(dialector, &gorm.Config{
+		// federation peers' queries stay out of SQL log lines
+		Logger: database.NewQueryRedactingLogger(gormlogger.Default),
 		NowFunc: func() time.Time {
 			return time.Now().UTC()
 		},

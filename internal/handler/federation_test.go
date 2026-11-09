@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -163,5 +164,19 @@ func TestValidateTenantAPIKeyRequestFederation(t *testing.T) {
 	mixed := tenantAPIKeyCreateRequest{Name: "tỉnh", Capabilities: []string{"federation", "retrieve"}}
 	if err := validateTenantAPIKeyRequest(ctx, nil, types.PlatformTenantID, mixed); err == nil {
 		t.Fatal("federation combined with another capability must be refused")
+	}
+}
+
+// The Guard's line names a failed call by status, code and message; the
+// app error's details (often the request's own text) stay out.
+func TestFederationErrorOutcome(t *testing.T) {
+	err := apperrors.NewNotFoundError("không tìm thấy văn bản").WithDetails("query=bí-mật")
+	got := federationErrorOutcome(err)
+	if !strings.Contains(got, "status=404") || !strings.Contains(got, "không tìm thấy văn bản") ||
+		strings.Contains(got, "bí-mật") || strings.Contains(got, "error: error") {
+		t.Fatalf("outcome = %q", got)
+	}
+	if got := federationErrorOutcome(nil); got != "failed" {
+		t.Fatalf("nil outcome = %q", got)
 	}
 }

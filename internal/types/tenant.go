@@ -106,11 +106,13 @@ type Tenant struct {
 
 // Tenant kinds.
 // PlatformTenantID is the id of the platform tenant, named "SuperAdmin"
-// and seeded by migrations/versioned/000150_platform_tenant_seed. It is
+// and seeded by migrations/versioned/000194_platform_tenant_repair (000150
+// meant to, but on a fresh database 000131 had already given id 10000 to
+// the configuration profile; 000194 moves the profile away). It is
 // where SuperAdmins create and feed the platform-wide public knowledge
 // bases (laws, decrees, ...) before promoting them to visibility 'public',
 // and where the shared built-in model catalog is stored
-// (DefaultBuiltinModelTenantID). The tenants_id_seq starts right after it.
+// (DefaultBuiltinModelTenantID).
 // Membership in it grants nothing beyond ordinary tenant rights; platform
 // authority still comes from users.is_system_admin alone.
 const PlatformTenantID uint64 = 10000

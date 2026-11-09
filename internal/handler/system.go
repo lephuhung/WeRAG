@@ -134,6 +134,12 @@ func (h *SystemHandler) ListPlatformAPIKeys(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": response})
 }
 
+// platformKeyFederationRefused explains why a platform key cannot carry the
+// federation capability and where to create the peer key instead.
+const platformKeyFederationRefused = "Khoá API nền tảng không được mang quyền federation: hãy tạo khoá trong tổ chức nền tảng " +
+	"(Cài đặt → Khoá API của tổ chức SuperAdmin). / A platform API key cannot carry the federation capability: " +
+	"create the key in the platform organization (its own API keys page) instead."
+
 // CreatePlatformAPIKey godoc
 // @Summary      Create a platform API key
 // @Description  Creates a capability-scoped key that may target any organization through X-Tenant-ID. The plaintext token is returned once. Human SystemAdmin only.
@@ -159,8 +165,11 @@ func (h *SystemHandler) CreatePlatformAPIKey(c *gin.Context) {
 		c.Error(apperrors.NewValidationError("valid capabilities are required"))
 		return
 	}
-	if types.FederationCapabilityMixed(capabilities) {
-		c.Error(apperrors.NewValidationError("the federation capability cannot be combined with other capabilities"))
+	if types.HasFederationCapability(capabilities) {
+		// a platform key acts in no organization without X-Tenant-ID, which a
+		// peer server never sends: federation keys belong to the platform
+		// organization (Settings → API keys of that organization)
+		c.Error(apperrors.NewValidationError(platformKeyFederationRefused))
 		return
 	}
 	var expiresAt *time.Time

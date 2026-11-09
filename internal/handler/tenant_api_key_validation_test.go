@@ -2,8 +2,15 @@ package handler
 
 import (
 	"context"
+	stderrors "errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
+	"github.com/gin-gonic/gin"
+
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -58,5 +65,32 @@ func TestValidateTenantAPIKeyKnowledgeBaseOwnership(t *testing.T) {
 	}
 	if err := validateTenantAPIKeyKnowledgeBaseIDsWithLookup(context.Background(), 42, []string{"kb-missing"}, lookup); err == nil {
 		t.Fatal("expected missing knowledge base to be rejected")
+	}
+}
+
+// A platform-scope key acts in no organization without X-Tenant-ID, which a
+// peer server never sends: the federation capability is refused at creation
+// (alone or mixed) and the message points to the platform organization.
+func TestCreatePlatformAPIKeyRefusesFederation(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &SystemHandler{} // refused before the key service is reached
+	for _, body := range []string{
+		`{"name":"province","capabilities":["federation"]}`,
+		`{"name":"province","capabilities":["federation","system_runtime_read"]}`,
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/system/admin/api-keys", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		h.CreatePlatformAPIKey(c)
+		last := c.Errors.Last()
+		if last == nil {
+			t.Fatalf("%s: expected a validation error", body)
+		}
+		var appErr *apperrors.AppError
+		if !stderrors.As(last.Err, &appErr) || appErr.HTTPCode != http.StatusBadRequest ||
+			!strings.Contains(appErr.Message, "tổ chức nền tảng") {
+			t.Fatalf("%s: error = %v", body, last.Err)
+		}
 	}
 }

@@ -36,7 +36,7 @@ const (
 // Circuit breaker parameters.
 const (
 	breakerThreshold = 3
-	breakerOpenFor   = 30 * time.Second
+	breakerOpenFor   = types.FederationUpstreamBreakerWindow
 )
 
 type bypassKey struct{}

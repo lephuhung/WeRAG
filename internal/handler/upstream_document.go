@@ -1,8 +1,11 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -21,11 +24,20 @@ import (
 // (no API-key policy is declared for these routes).
 type UpstreamDocumentHandler struct {
 	upstream interfaces.FederationUpstream
+	now      func() time.Time
+
+	// probeMu guards lastProbe: the start of the last background health
+	// probe launched by GetUpstreamStatus (one per breaker window at most,
+	// across concurrent requests).
+	probeMu   sync.Mutex
+	lastProbe time.Time
+	// probeDone, when set (tests), is called after a probe returns.
+	probeDone func()
 }
 
 // NewUpstreamDocumentHandler creates the handler.
 func NewUpstreamDocumentHandler(upstream interfaces.FederationUpstream) *UpstreamDocumentHandler {
-	return &UpstreamDocumentHandler{upstream: upstream}
+	return &UpstreamDocumentHandler{upstream: upstream, now: time.Now}
 }
 
 // UpstreamDocumentView is the data of GET /upstream/documents/:id: the
@@ -42,7 +54,8 @@ type UpstreamStatusView struct {
 	Enabled bool `json:"enabled"`
 	// Available: the link is believed up (no open circuit, the last call
 	// did not fail after the last success). Read from the client's state;
-	// the upstream is not called.
+	// the response never waits for the upstream (a stale failure starts one
+	// background probe, see maybeProbe).
 	Available bool `json:"available"`
 }
 
@@ -105,7 +118,9 @@ func (h *UpstreamDocumentHandler) GetUpstreamDocument(c *gin.Context) {
 
 // GetUpstreamStatus godoc
 // @Summary      Trạng thái kết nối Kho pháp luật trung ương
-// @Description  Cho dải cảnh báo trên giao diện chat; không gọi máy chủ cấp trên.
+// @Description  Cho dải cảnh báo trên giao diện chat; trả lời ngay từ trạng thái đã biết. Khi kết nối bị coi là
+// @Description  mất và lỗi cuối đã cũ hơn 30 giây, máy chủ thử kết nối lại một lần ở nền (tối đa một lần mỗi
+// @Description  30 giây); lần gọi trạng thái sau sẽ thấy kết quả.
 // @Tags         Liên máy chủ
 // @Produce      json
 // @Success      200 {object} UpstreamStatusView
@@ -115,9 +130,50 @@ func (h *UpstreamDocumentHandler) GetUpstreamStatus(c *gin.Context) {
 	view := UpstreamStatusView{}
 	if h.upstream != nil && h.upstream.Enabled(ctx) {
 		view.Enabled = true
-		view.Available = upstreamAvailable(h.upstream.Status(ctx))
+		st := h.upstream.Status(ctx)
+		view.Available = upstreamAvailable(st)
+		if !view.Available {
+			h.maybeProbe(ctx, st)
+		}
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": view})
+}
+
+// maybeProbe starts ONE background health call when the link is believed
+// down only because nobody has called the upstream since its last failure:
+// that failure is older than the breaker window and no probe started within
+// the window. The status answer does not wait; the next status call sees
+// the probe's outcome. The call goes through the client's breaker like any
+// other (after the window it is the half-open trial), so nothing bypasses
+// it.
+func (h *UpstreamDocumentHandler) maybeProbe(ctx context.Context, st types.FederationUpstreamStatus) {
+	if st.LastErrorAt == nil || st.CircuitOpen {
+		return
+	}
+	now := h.now()
+	window := types.FederationUpstreamBreakerWindow
+	if now.Sub(*st.LastErrorAt) < window {
+		return
+	}
+	h.probeMu.Lock()
+	if !h.lastProbe.IsZero() && now.Sub(h.lastProbe) < window {
+		h.probeMu.Unlock()
+		return
+	}
+	h.lastProbe = now
+	h.probeMu.Unlock()
+
+	probeCtx := context.WithoutCancel(ctx) // outlives the status response
+	go func() {
+		if h.probeDone != nil {
+			defer h.probeDone()
+		}
+		if _, err := h.upstream.Health(probeCtx); err != nil {
+			logger.Infof(probeCtx, "[Upstream] background health probe: still unavailable: %v", err)
+			return
+		}
+		logger.Infof(probeCtx, "[Upstream] background health probe: upstream is back")
+	}()
 }
 
 // upstreamAvailable reads the link state: up unless the circuit is open or

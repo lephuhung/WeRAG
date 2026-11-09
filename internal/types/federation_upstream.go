@@ -65,6 +65,11 @@ var (
 	ErrFederationUpstreamUnavailable = errors.New("federation: upstream server unavailable")
 )
 
+// FederationUpstreamBreakerWindow is how long the upstream client's circuit
+// stays open after repeated failures; GET /upstream/status also waits this
+// long after a failure before it starts a background health probe.
+const FederationUpstreamBreakerWindow = 30 * time.Second
+
 // FederationUpstreamStatus is what this server knows about its link to the
 // upstream, for the SuperAdmin status page and the chat banner.
 type FederationUpstreamStatus struct {

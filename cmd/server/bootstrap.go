@@ -135,8 +135,8 @@ func bootstrapSystemAdmin(ctx context.Context, userSvc interfaces.UserService, e
 }
 
 // attachPlatformTenant gives a bootstrapped SuperAdmin an Admin membership
-// in the platform tenant (types.PlatformTenantID, seeded by migration
-// 000150). The platform tenant is where public knowledge bases are created and fed, so
+// in the platform tenant (types.PlatformTenantID, seeded by migrations
+// 000150/000194). The platform tenant is where public knowledge bases are created and fed, so
 // a fresh install's first SuperAdmin lands there instead of in a personal
 // workspace. Idempotent and best-effort: a missing tenant row (migration
 // not yet applied) or any error only warns.
