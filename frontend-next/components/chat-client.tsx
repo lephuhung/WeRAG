@@ -2,14 +2,14 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { listMessages, stopSession, forkSession, createSession, deleteSession, getSession, type SessionRow, type ChatMessage, type ArtifactMeta, autoCorrectionsOf } from "@/lib/api/chat";
+import { listMessages, stopSession, forkSession, createSession, deleteSession, deleteMessage, getSession, type SessionRow, type ChatMessage, type ArtifactMeta, autoCorrectionsOf } from "@/lib/api/chat";
 import { streamChat, continueStream, type StreamChunk } from "@/lib/api/stream";
 import { uploadTemporaryAttachment } from "@/lib/api/attachments";
 import { withArtifactIndexes } from "@/lib/artifact-images";
 import { BUILTIN_DOCUMENT_ASSISTANT_ID, ChatProvider, useChatContext, type MentionRequestItem } from "@/lib/chat-context";
 import { useT, type LocaleKey } from "@/lib/i18n";
 import { dayStarts } from "@/lib/message-time";
-import { turnFailureView } from "@/lib/turn-failure";
+import { failedTurnRetryPlan, isTurnFailure, turnFailureView } from "@/lib/turn-failure";
 import { chatErrorKey, chatErrorText, isSessionLimitError, type ChatErrorAction, type ChatErrorKey } from "@/lib/api/chat-errors";
 import { shouldRefreshAccount } from "@/lib/guest-chat";
 import { sessionUsageFromComplete, type SessionUsage } from "@/lib/session-limits";
@@ -1025,6 +1025,8 @@ function ChatBody({ id }: { id: string }) {
               isCompleted: m.is_completed === true,
               // a turn the model failed to answer reloads as it streamed
               ...(m.role === "assistant" ? (turnFailureView<LocaleKey>(m.failure, tr) ?? {}) : {}),
+              failure: m.role === "assistant" && isTurnFailure(m.failure) ? m.failure : undefined,
+              messageId: m.role === "user" ? (m.id ?? undefined) : undefined,
               peopleData:
                 m.role === "assistant" ? peopleDataFromHistory(m) : undefined,
               attachments:
@@ -1233,6 +1235,7 @@ function ChatBody({ id }: { id: string }) {
                         ...msg,
                         errorText,
                         isError: true,
+                        failure: isTurnFailure(c.data?.error_code) ? c.data.error_code : undefined,
                         streaming: false,
                       }
                     : msg,
@@ -1341,7 +1344,7 @@ function ChatBody({ id }: { id: string }) {
   const send = async (s: ComposerSend) => {
     if (ctx.documentReadOnly || (ctx.isMobile && id !== "new" && session?.id !== id)) return;
     const t = s.query.trim();
-    if (!t || busy || docPaneBusyRef.current) return;
+    if (!t || busyRef.current || docPaneBusyRef.current) return;
     // "bỏ qua" under the template offer, no type picked: the document stays
     // blank and the offer goes away; nothing is sent to the assistant
     if (
@@ -1598,12 +1601,17 @@ function ChatBody({ id }: { id: string }) {
         return;
       }
       if (kind === "agent_query") {
-        if (incomingAsstId) {
-          setMessages((m) =>
-            m.map((msg) =>
-              msg.id === asstId ? { ...msg, assistantMessageId: incomingAsstId } : msg,
-            ),
-          );
+        const userRowId = typeof c.data?.user_message_id === "string" ? c.data.user_message_id : "";
+        if (incomingAsstId || userRowId) {
+          setMessages((m) => {
+            const i = m.findIndex((x) => x.id === asstId);
+            if (i < 0) return m;
+            const next = m.slice();
+            if (incomingAsstId) next[i] = { ...next[i], assistantMessageId: incomingAsstId };
+            // the question's stored row: lets a failed turn be retried in place
+            if (userRowId && i > 0 && next[i - 1].role === "user") next[i - 1] = { ...next[i - 1], messageId: userRowId };
+            return next;
+          });
         }
         return;
       }
@@ -1636,7 +1644,9 @@ function ChatBody({ id }: { id: string }) {
         const errorText = failure
           ? failure.errorText
           : c.content || (c.data?.error as string) || tr("chat.err.generic");
-        console.error("[applyChunk] Error event received:", c.content || errorText, c);
+        // an expected model failure is shown in the bubble — no red dev badge
+        if (failure) console.warn("[applyChunk] Turn failed:", c.data?.error_code);
+        else console.error("[applyChunk] Error event received:", c.content || errorText, c);
         setMessages((m) =>
           m.map((msg) =>
             matchAssistant(msg)
@@ -1644,6 +1654,7 @@ function ChatBody({ id }: { id: string }) {
                   ...msg,
                   errorText,
                   isError: true,
+                  failure: isTurnFailure(c.data?.error_code) ? c.data.error_code : undefined,
                   streaming: false,
                   assistantMessageId: incomingAsstId ?? msg.assistantMessageId,
                 }
@@ -2216,21 +2227,48 @@ function ChatBody({ id }: { id: string }) {
     [id, router],
   );
 
-  const handleRegenerate = useCallback((index: number) => {
+  const handleRegenerate = useCallback(async (index: number) => {
+    if (busyRef.current) return;
+    const blank = { attachments: [], imageFiles: [], mentionedItems: [], modelId: "" };
+    // A failed turn is retried in place: its stored question and answer go
+    // (answer first — a lone failed answer must not outlive its question),
+    // then the question is sent again, so it shows (and reloads) only once.
+    // Any deletion failure falls back to the plain re-send below.
+    const plan = id !== "new" ? failedTurnRetryPlan(messagesRef.current, index) : null;
+    if (plan) {
+      const sessionId = id;
+      setBusy(true); // no other send or retry while the rows are removed
+      let removed: "none" | "answer" | "both" = "none";
+      try {
+        await deleteMessage(sessionId, plan.assistantRowId);
+        removed = "answer";
+        await deleteMessage(sessionId, plan.userRowId);
+        removed = "both";
+      } catch (e) {
+        console.warn("[regenerate] could not remove the failed turn, re-sending:", e);
+      }
+      setBusy(false);
+      if (idRef.current !== sessionId) return; // the user moved to another chat
+      if (removed !== "none") {
+        setMessages((m) =>
+          m.filter(
+            (x) =>
+              !(x.role === "assistant" && x.assistantMessageId === plan.assistantRowId) &&
+              !(removed === "both" && x.role === "user" && x.messageId === plan.userRowId),
+          ),
+        );
+      }
+      void sendRef.current({ query: plan.query, ...blank });
+      return;
+    }
     const prevUser = messagesRef.current
       .slice(0, index)
       .reverse()
       .find((msg) => msg.role === "user");
     if (prevUser) {
-      void sendRef.current({
-        query: prevUser.content,
-        attachments: [],
-        imageFiles: [],
-        mentionedItems: [],
-        modelId: "",
-      });
+      void sendRef.current({ query: prevUser.content, ...blank });
     }
-  }, []);
+  }, [id]);
 
   const handleAskFollowUp = useCallback(
     (text: string, attribution: { setId: string; questionId: string }, kbIds: string[]) => {

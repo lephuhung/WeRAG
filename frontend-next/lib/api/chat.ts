@@ -223,6 +223,13 @@ export function listMessages(sessionId: string, limit = 30, beforeTime = "") {
   return apiGet<{ success: boolean; data?: ChatMessage[] }>(`/api/v1/messages/${sessionId}/load${qs}`);
 }
 
+// ---- message deletion -------------------------------------------------------
+
+/** Soft-deletes one stored message (question or answer — no cascade). */
+export function deleteMessage(sessionId: string, messageId: string) {
+  return apiDel<{ success: boolean }>(`/api/v1/messages/${sessionId}/${messageId}`);
+}
+
 // ---- answer feedback --------------------------------------------------------
 
 /** 1 = helpful, -1 = not helpful, 0 = no rating. */
