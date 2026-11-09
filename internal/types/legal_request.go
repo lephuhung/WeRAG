@@ -118,6 +118,9 @@ type LegalRequestDocument struct {
 	Status         string `json:"status"`
 	IssuedOn       string `json:"issued_on"` // YYYY-MM-DD
 	URL            string `json:"url"`
+	// Upstream: the catalogue row was copied from the upstream server
+	// (federation); the upstream's SuperAdmin adds its full text.
+	Upstream bool `json:"upstream,omitempty"`
 }
 
 // LegalRequestDecision is the SuperAdmin's answer for one request.

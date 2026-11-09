@@ -158,21 +158,33 @@ func (s *legalCatalogService) walk(
 	return rep, nil
 }
 
-// markKnowledge attaches the public-KB copies of every related document.
+// markKnowledge attaches the public-KB copies of every related document:
+// this server's first, then the upstream server's copies of upstream
+// documents (federation).
 func (s *legalCatalogService) markKnowledge(ctx context.Context, rep *types.LegalRelatedReport) error {
 	if s.reviews == nil || len(rep.Related) == 0 {
 		return nil
 	}
 	ids := make([]string, 0, len(rep.Related))
+	docs := make([]*types.LegalDocument, 0, len(rep.Related))
 	for _, r := range rep.Related {
 		ids = append(ids, r.Document.ID)
+		docs = append(docs, r.Document)
 	}
 	refs, err := s.reviews.KnowledgeForDocuments(ctx, ids)
 	if err != nil {
 		return err
 	}
+	upstream, err := s.upstream.Refs(ctx, docs)
+	if err != nil {
+		return err
+	}
 	for i := range rep.Related {
-		rep.Related[i].Knowledge = refs[rep.Related[i].Document.ID]
+		id := rep.Related[i].Document.ID
+		rep.Related[i].Knowledge = refs[id]
+		if up := upstream[id]; len(up) > 0 {
+			rep.Related[i].Knowledge = append(append([]types.LegalKnowledgeRef(nil), refs[id]...), up...)
+		}
 	}
 	return nil
 }

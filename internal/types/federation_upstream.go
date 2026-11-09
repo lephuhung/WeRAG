@@ -75,6 +75,8 @@ type FederationUpstreamStatus struct {
 	LastOKAt    *time.Time `json:"last_ok_at,omitempty"`
 	LastErrorAt *time.Time `json:"last_error_at,omitempty"`
 	LastError   string     `json:"last_error,omitempty"`
+	// LastErrorKind classifies LastError (FederationErrKeyRejected, …).
+	LastErrorKind string `json:"last_error_kind,omitempty"`
 	// CircuitOpen: recent calls failed in a row; calls are skipped until
 	// RetryAt.
 	CircuitOpen bool       `json:"circuit_open"`

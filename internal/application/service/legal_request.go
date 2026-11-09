@@ -135,6 +135,7 @@ func (s *legalRequestService) items(ctx context.Context, rows []*types.LegalDocu
 			item.Document = &types.LegalRequestDocument{
 				ID: d.ID, DocumentNumber: d.DocumentNumber, Title: d.Title, DocType: d.DocType,
 				Issuer: d.Issuer, Status: d.Status, URL: vietnamese_legal.VBPLDocumentURL + d.ID,
+				Upstream: d.IsUpstream(),
 			}
 			if d.IssuedOn != nil {
 				item.Document.IssuedOn = d.IssuedOn.Format("2006-01-02")

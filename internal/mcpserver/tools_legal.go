@@ -516,10 +516,12 @@ func (s *Server) handleLegalListMissing(ctx context.Context, req mcp.CallToolReq
 	}
 	limit := clampInt(req.GetInt("limit", defaultLegalMissingLimit), 1, maxLegalMissingLimit, defaultLegalMissingLimit)
 
+	// rows copied from the upstream server (federation) are its business:
+	// its SuperAdmin ingests them; this server only feeds its own documents
 	query := `SELECT d.id AS vbpl_id, d.document_number, d.title, d.doc_type, d.issuer, d.issued_on, d.effective_on,
 		d.status, (d.signer = '' AND d.field = '') AS metadata_only
 		FROM legal_documents d
-		WHERE d.source = 'vbpl' AND d.doc_type IN ? AND d.issued_on >= ?
+		WHERE d.source = 'vbpl' AND d.origin <> 'upstream' AND d.doc_type IN ? AND d.issued_on >= ?
 		  AND d.status NOT LIKE ? AND COALESCE(d.source_pending->>'status', '') NOT LIKE ?
 		  AND NOT EXISTS (SELECT 1 FROM knowledges k
 		      JOIN knowledge_bases kb ON kb.id = k.knowledge_base_id AND kb.owner_tenant_id = 0 AND kb.deleted_at IS NULL
