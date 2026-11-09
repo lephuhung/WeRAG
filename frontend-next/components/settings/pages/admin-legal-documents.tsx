@@ -24,15 +24,19 @@ import { getCurrentUser } from "@/lib/api/auth";
 import { ApiError } from "@/lib/api-client";
 import {
   decideLegalReview,
+  isUpstreamReadOnlyError,
   listLegalReviews,
   scanLegalReviews,
   searchLegalCatalog,
   type LegalDocument,
   type LegalDocumentFields,
+  type LegalOrigin,
   type LegalRelation,
   type LegalReviewFilter,
   type LegalReviewItem,
 } from "@/lib/api/legal-review";
+import { formatDate } from "@/lib/datetime";
+import { isUpstream, UpstreamBadge } from "@/components/settings/pages/legal-origin-badge";
 import { LegalContentTab, LegalDisplayTab } from "@/components/settings/pages/legal-review-edit";
 import { useSearchParams } from "next/navigation";
 import LegalRequestsSection from "@/components/settings/pages/admin-legal-requests";
@@ -72,6 +76,7 @@ const FILTERS: { key: LegalReviewFilter; labelKey: LocaleKey }[] = [
   { key: "approved", labelKey: "lrev.filter.approved" },
   { key: "alerts", labelKey: "lrev.filter.alerts" },
   { key: "source_changed", labelKey: "lrev.filter.sourceChanged" },
+  { key: "basis_expired", labelKey: "lrev.filter.basisExpired" },
   { key: "rejected", labelKey: "lrev.filter.rejected" },
 ];
 
@@ -84,6 +89,29 @@ const STATUS_OPTIONS = [
   "Ngưng hiệu lực",
   "Chưa xác định",
 ];
+
+/* The origin filter: every row, this server's rows, the central server's. */
+const ORIGIN_FILTERS: { key: LegalOrigin | ""; labelKey: LocaleKey }[] = [
+  { key: "", labelKey: "lrev.origin.all" },
+  { key: "local", labelKey: "lrev.origin.local" },
+  { key: "upstream", labelKey: "lrev.origin.upstream" },
+];
+
+/* Whether a review item shows any upstream catalogue row. */
+function hasUpstream(it: LegalReviewItem): boolean {
+  return (
+    isUpstream(it.document) ||
+    (it.candidates ?? []).some(isUpstream) ||
+    (it.superseded_by ?? []).some((s) => isUpstream(s.document)) ||
+    (it.expired_bases ?? []).length > 0
+  );
+}
+
+/* The user-facing text of a failed review call. */
+function reviewErrorText(e: unknown, t: (k: LocaleKey) => string): string {
+  if (isUpstreamReadOnlyError(e)) return t("lrev.upstream.readOnly");
+  return e instanceof Error ? e.message : t("lrev.loadFailed");
+}
 
 const RELATION_KEYS: Partial<Record<LegalRelation, LocaleKey>> = {
   replaces: "lrev.rel.replaces",
@@ -191,6 +219,12 @@ export default function AdminLegalDocuments() {
   const toast = useToast();
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [filter, setFilter] = useState<LegalReviewFilter>("pending");
+  const [origin, setOrigin] = useState<LegalOrigin | "">("");
+  /* Rows of the central basis-expired list (any origin filter). */
+  const [basisTotal, setBasisTotal] = useState(0);
+  /* An upstream catalogue row has been seen: the server has an upstream,
+   * so the central tab and the origin filter are worth showing. */
+  const [seenUpstream, setSeenUpstream] = useState(false);
   const [items, setItems] = useState<LegalReviewItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -222,16 +256,22 @@ export default function AdminLegalDocuments() {
     setLoading(true);
     setError("");
     try {
-      const res = await listLegalReviews({ status: filter, page, pageSize: PAGE_SIZE });
+      const [res, basis] = await Promise.all([
+        listLegalReviews({ status: filter, origin: origin || undefined, page, pageSize: PAGE_SIZE }),
+        /* the count on the central tab; optional, never fails the list */
+        listLegalReviews({ status: "basis_expired", page: 1, pageSize: 1 }).catch(() => null),
+      ]);
       setItems(res.data ?? []);
       setTotal(res.total ?? 0);
+      if (basis) setBasisTotal(basis.total ?? 0);
+      if ((res.data ?? []).some(hasUpstream)) setSeenUpstream(true);
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) setAllowed(false);
       else setError(e instanceof Error ? e.message : t("lrev.loadFailed"));
     } finally {
       setLoading(false);
     }
-  }, [filter, page, t]);
+  }, [filter, origin, page, t]);
 
   useEffect(() => {
     if (allowed && view === "review") void load();
@@ -281,6 +321,11 @@ export default function AdminLegalDocuments() {
 
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const alerts = filter === "alerts";
+  const basisMode = filter === "basis_expired";
+  const wideLast = alerts || basisMode;
+  /* hidden on a server without upstream rows, which looks as before */
+  const showBasis = basisTotal > 0 || seenUpstream || basisMode;
+  const showOrigin = seenUpstream || origin !== "";
 
   return (
     <ConsolePage size="wide">
@@ -344,45 +389,71 @@ export default function AdminLegalDocuments() {
               </Notice>
             )}
 
-            <PillGroup ariaLabel={t("common.filters")} className="mb-5 flex-wrap">
-              {FILTERS.map((f) => (
-                <Pill
-                  key={f.key}
-                  active={filter === f.key}
-                  onClick={() => {
-                    setFilter(f.key);
-                    setPage(1);
-                  }}
-                >
-                  {t(f.labelKey)}
-                </Pill>
-              ))}
-            </PillGroup>
+            <div className="mb-5 flex flex-wrap items-center gap-3">
+              <PillGroup ariaLabel={t("common.filters")} className="flex-wrap">
+                {FILTERS.filter((f) => f.key !== "basis_expired" || showBasis).map((f) => (
+                  <Pill
+                    key={f.key}
+                    active={filter === f.key}
+                    onClick={() => {
+                      setFilter(f.key);
+                      setPage(1);
+                    }}
+                  >
+                    {t(f.labelKey)}
+                    {f.key === "basis_expired" && basisTotal > 0 && (
+                      <span className="ml-1 tabular-nums">({basisTotal})</span>
+                    )}
+                  </Pill>
+                ))}
+              </PillGroup>
+              {showOrigin && (
+                <PillGroup ariaLabel={t("lrev.origin.label")} className="flex-wrap">
+                  {ORIGIN_FILTERS.map((o) => (
+                    <Pill
+                      key={o.key || "all"}
+                      active={origin === o.key}
+                      onClick={() => {
+                        setOrigin(o.key);
+                        setPage(1);
+                      }}
+                    >
+                      {t(o.labelKey)}
+                    </Pill>
+                  ))}
+                </PillGroup>
+              )}
+            </div>
+            {basisMode && <p className="caption -mt-2 mb-4 text-muted">{t("lrev.basis.desc")}</p>}
 
             <DataTable<LegalReviewItem>
               columns={[
                 {
                   key: "document",
                   header: t("lrev.col.document"),
-                  className: alerts ? "w-[28%]" : "w-[34%]",
+                  className: wideLast ? "w-[28%]" : "w-[34%]",
                 },
                 { key: "number", header: t("lrev.col.number"), className: "w-[18%]" },
                 { key: "issued", header: t("lrev.col.issued"), className: "w-[14%]" },
                 { key: "validity", header: t("lrev.col.validity"), className: "w-[14%]" },
                 {
                   key: "review",
-                  header: alerts ? t("lrev.col.supersededBy") : t("lrev.col.review"),
-                  className: alerts ? "w-[26%]" : "w-[20%]",
+                  header: alerts
+                    ? t("lrev.col.supersededBy")
+                    : basisMode
+                      ? t("lrev.col.expiredBases")
+                      : t("lrev.col.review"),
+                  className: wideLast ? "w-[26%]" : "w-[20%]",
                 },
               ]}
               rows={items}
               rowKey={(item) => item.link.knowledge_id}
-              renderRow={(item) => <ReviewCells item={item} alerts={alerts} />}
+              renderRow={(item) => <ReviewCells item={item} mode={alerts ? "alerts" : basisMode ? "basis" : "review"} />}
               onRowClick={(item) => setEditing(item)}
               rowClassName="align-top break-words"
               loading={loading}
               loadingLabel={t("common.loading")}
-              emptyLabel={t("lrev.empty")}
+              emptyLabel={basisMode ? t("lrev.basis.empty") : t("lrev.empty")}
               minWidth="min-w-[760px]"
             />
 
@@ -415,7 +486,7 @@ function sourceLabel(source: string): string {
 }
 
 /* The cells of one review row (the <tr> comes from <DataTable>). */
-function ReviewCells({ item, alerts }: { item: LegalReviewItem; alerts: boolean }) {
+function ReviewCells({ item, mode }: { item: LegalReviewItem; mode: "review" | "alerts" | "basis" }) {
   const { t } = useT();
   const doc = item.document;
   const parsed = item.suggestion?.document_number ?? "";
@@ -434,6 +505,7 @@ function ReviewCells({ item, alerts }: { item: LegalReviewItem; alerts: boolean 
             {doc.title}
           </div>
         )}
+        <UpstreamBadge doc={doc} className="mr-1 mt-1" />
         {pending && (
           <span className="badge-pill badge-warning mt-1 inline-block text-[10px]">
             {t("lrev.sourcePending")}
@@ -486,9 +558,13 @@ function ReviewCells({ item, alerts }: { item: LegalReviewItem; alerts: boolean 
         )}
       </td>
       <td className="px-5 py-3.5 align-middle">
-        {alerts ? (
+        {mode === "alerts" ? (
           <div className="max-h-36 overflow-y-auto pr-1">
             <Supersessions item={item} />
+          </div>
+        ) : mode === "basis" ? (
+          <div className="max-h-48 overflow-y-auto pr-1">
+            <ExpiredBases item={item} />
           </div>
         ) : (
           <span className="caption text-muted">{t(`lrev.state.${item.link.review_status}` as LocaleKey)}</span>
@@ -510,6 +586,7 @@ function Supersessions({ item }: { item: LegalReviewItem }) {
         <li key={`${s.relation}-${s.document.id}`} className="text-[12px]">
           <span className="text-muted">{t(RELATION_KEYS[s.relation] ?? "lrev.rel.expires")} </span>
           <span className="font-medium text-ink">{docLabel(s.document)}</span>
+          <UpstreamBadge doc={s.document} className="ml-1 align-middle" />
           {!s.in_kb && (
             <div className="caption mt-0.5 rounded-[8px] bg-error-surface px-2 py-1 text-error">
               {t("lrev.missingInKB")}
@@ -517,6 +594,51 @@ function Supersessions({ item }: { item: LegalReviewItem }) {
           )}
         </li>
       ))}
+    </ul>
+  );
+}
+
+/* The central (upstream) documents a local one is based on that no longer
+ * apply, each with what replaced it. Read-only. */
+function ExpiredBases({ item }: { item: LegalReviewItem }) {
+  const { t } = useT();
+  const list = item.expired_bases ?? [];
+  if (list.length === 0) return <span className="caption text-muted">—</span>;
+  return (
+    <ul className="flex flex-col gap-2">
+      {list.map((b) => {
+        const d = b.document;
+        const expired = formatDate(d.expired_on);
+        return (
+          <li key={`${b.relation}-${d.id}`} className="text-[12px]">
+            <span className="text-muted">{b.relation_label || b.relation}: </span>
+            <span className="font-medium text-ink">{docLabel(d)}</span>
+            <UpstreamBadge doc={d} className="ml-1 align-middle" />
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              {d.status && (
+                <span className={`badge-pill inline-block whitespace-normal text-[10px] leading-snug ${statusTone(d.status)}`}>
+                  {d.status}
+                </span>
+              )}
+              {expired && <span className="caption text-muted">{t("lrev.expiredOn", { date: expired })}</span>}
+            </div>
+            {(b.replaced_by ?? []).map((r) => (
+              <div key={`${r.relation}-${r.document.id}`} className="caption mt-0.5 text-body">
+                → {t("lrev.basis.replacedBy")} <span className="text-ink">{docLabel(r.document)}</span>
+                <UpstreamBadge doc={r.document} className="ml-1 align-middle" />
+                {!r.in_kb && (
+                  <span
+                    className="badge-pill ml-1 inline-block bg-error-surface align-middle text-[10px] text-error"
+                    title={t("lrev.missingInKB")}
+                  >
+                    {t("lrev.basis.notInKB")}
+                  </span>
+                )}
+              </div>
+            ))}
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -550,6 +672,9 @@ export function ReviewDialog({
    * them refreshes the queue (the title may have changed). */
   const [touched, setTouched] = useState(false);
 
+  /* An upstream row is the central server's: link to it as it is. */
+  const readOnly = isUpstream(options.find((o) => o.id === pickedId));
+
   const pick = (id: string) => {
     setPickedId(id);
     const d = options.find((o) => o.id === id);
@@ -580,11 +705,13 @@ export function ReviewDialog({
         item.link.knowledge_id,
         action === "reject"
           ? { action }
-          : { action, legal_document_id: pickedId || undefined, document: form },
+          : readOnly
+            ? { action, legal_document_id: pickedId }
+            : { action, legal_document_id: pickedId || undefined, document: form },
       );
       onDone();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("lrev.loadFailed"));
+      setError(reviewErrorText(e, t));
       setSaving(false);
     }
   };
@@ -636,7 +763,7 @@ export function ReviewDialog({
           </div>
         )}
 
-        {pending && Object.keys(pending).length > 0 && (
+        {!readOnly && pending && Object.keys(pending).length > 0 && (
           <div className="rounded-[12px] border border-warning/30 bg-warning-surface p-3">
             <div className="mb-1.5 flex items-center gap-2">
               <span className="text-[13px] font-medium text-warning">{t("lrev.sourcePending")}</span>
@@ -687,7 +814,10 @@ export function ReviewDialog({
               >
                 <input type="radio" className="mt-1" checked={pickedId === d.id} onChange={() => pick(d.id)} />
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-ink">{docLabel(d)}</span>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="block min-w-0 truncate text-ink">{docLabel(d)}</span>
+                    <UpstreamBadge doc={d} className="shrink-0" />
+                  </span>
                   <span className="caption text-muted">
                     {[d.issuer, showDay(isoDay(d.issued_on)), d.status].filter(Boolean).join(" · ")}
                     {d.source === "manual" ? ` · ${t("lrev.manual")}` : ""}
@@ -707,22 +837,25 @@ export function ReviewDialog({
           </div>
         </div>
 
+        {readOnly && <Notice tone="info">{t("lrev.upstream.formHint")}</Notice>}
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <Field label={t("lrev.f.number")} value={form.document_number} onChange={set("document_number")} mono />
-          <Field label={t("lrev.f.type")} value={form.doc_type} onChange={set("doc_type")} />
+          <Field label={t("lrev.f.number")} value={form.document_number} onChange={set("document_number")} mono disabled={readOnly} />
+          <Field label={t("lrev.f.type")} value={form.doc_type} onChange={set("doc_type")} disabled={readOnly} />
           <div className="sm:col-span-2">
-            <Field label={t("lrev.f.title")} value={form.title} onChange={set("title")} />
+            <Field label={t("lrev.f.title")} value={form.title} onChange={set("title")} disabled={readOnly} />
           </div>
-          <Field label={t("lrev.f.issuer")} value={form.issuer} onChange={set("issuer")} />
-          <Field label={t("lrev.f.signer")} value={form.signer} onChange={set("signer")} />
-          <Field label={t("lrev.f.issued")} value={form.issued_on} onChange={set("issued_on")} type="date" />
-          <Field label={t("lrev.f.effective")} value={form.effective_on} onChange={set("effective_on")} type="date" />
-          <Field label={t("lrev.f.expired")} value={form.expired_on} onChange={set("expired_on")} type="date" />
+          <Field label={t("lrev.f.issuer")} value={form.issuer} onChange={set("issuer")} disabled={readOnly} />
+          <Field label={t("lrev.f.signer")} value={form.signer} onChange={set("signer")} disabled={readOnly} />
+          <Field label={t("lrev.f.issued")} value={form.issued_on} onChange={set("issued_on")} type="date" disabled={readOnly} />
+          <Field label={t("lrev.f.effective")} value={form.effective_on} onChange={set("effective_on")} type="date" disabled={readOnly} />
+          <Field label={t("lrev.f.expired")} value={form.expired_on} onChange={set("expired_on")} type="date" disabled={readOnly} />
           <label className="flex flex-col gap-1">
             <span className="caption text-muted">{t("lrev.f.status")}</span>
             <input
               className="input h-9 text-[13px]"
               list="lrev-status-options"
+              disabled={readOnly}
               value={form.status}
               onChange={(e) => set("status")(e.target.value)}
             />
@@ -733,7 +866,7 @@ export function ReviewDialog({
             </datalist>
           </label>
           <div className="sm:col-span-2">
-            <Field label={t("lrev.f.field")} value={form.field} onChange={set("field")} />
+            <Field label={t("lrev.f.field")} value={form.field} onChange={set("field")} disabled={readOnly} />
           </div>
         </div>
 
@@ -763,12 +896,14 @@ function Field({
   onChange,
   type = "text",
   mono = false,
+  disabled = false,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   type?: "text" | "date";
   mono?: boolean;
+  disabled?: boolean;
 }) {
   return (
     <label className="flex flex-col gap-1">
@@ -776,6 +911,8 @@ function Field({
       <input
         className={`input h-9 text-[13px] ${mono ? "font-mono" : ""}`}
         type={type}
+        disabled={disabled}
+        readOnly={disabled}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />

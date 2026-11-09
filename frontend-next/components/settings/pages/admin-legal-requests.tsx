@@ -20,6 +20,7 @@ import { DataTable } from "@/components/settings/data-table";
 import { Pager } from "@/components/settings/pager";
 import { Pill, PillGroup } from "@/components/settings/pill";
 import { Notice } from "@/components/settings/notice";
+import { UpstreamBadge } from "@/components/settings/pages/legal-origin-badge";
 import { Loading } from "@/components/settings/loading";
 import { FieldLabel } from "@/components/settings/field";
 import { useT, type LocaleKey } from "@/lib/i18n";
@@ -324,6 +325,7 @@ function RequestCells({
             {t("lreq.packOrigin", { name: packOrigin })}
           </span>
         )}
+        <UpstreamBadge doc={doc} className="mt-1" />
         {title && (
           <div className="caption mt-0.5 line-clamp-2 text-body" title={title}>
             {title}
