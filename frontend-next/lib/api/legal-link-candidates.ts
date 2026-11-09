@@ -15,6 +15,8 @@ export interface LegalLinkDoc {
   title: string;
   doc_type: string;
   status: string;
+  /* Catalogue row owner; upstream rows are read-only here. */
+  origin?: "local" | "upstream";
 }
 
 /** A link legal_provision_links already holds on the same provision. */

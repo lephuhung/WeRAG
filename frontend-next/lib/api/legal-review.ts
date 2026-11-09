@@ -1,10 +1,17 @@
 /* SuperAdmin review of the legal identity (số hiệu, dates, validity) of
  * documents in platform public KBs. Every route requires an explicit human
  * SuperAdmin; the server enforces it, the UI only hides the page. */
-import { apiGet, apiPost, apiPut } from "@/lib/api-client";
+import { ApiError, apiGet, apiPost, apiPut } from "@/lib/api-client";
 
 export type LegalReviewStatus = "pending" | "approved" | "rejected";
-export type LegalReviewFilter = LegalReviewStatus | "alerts" | "source_changed";
+export type LegalReviewFilter = LegalReviewStatus | "alerts" | "source_changed" | "basis_expired";
+
+/* Who owns a catalogue row: this server, or the upstream (central) server
+ * whose catalogue the nightly sync copies — read-only here. */
+export type LegalOrigin = "local" | "upstream";
+
+/* details.reason of the 409 refusing a write on an upstream row. */
+export const LEGAL_UPSTREAM_READ_ONLY = "upstream_read_only";
 
 export type LegalRelation =
   | "replaces"
@@ -40,6 +47,8 @@ export interface LegalDocument {
   reviewed_at: string | null;
   /* Portal values that differ from the reviewed row (field → value). */
   source_pending: Record<string, string> | null;
+  /* Older servers omit it: treat a missing origin as local. */
+  origin?: LegalOrigin;
 }
 
 export interface LegalDocumentLink {
@@ -65,6 +74,16 @@ export interface LegalSupersession {
   in_kb: boolean;
 }
 
+/* An upstream document a local one is based on (or guides) that no longer
+ * applies (list basis_expired only). */
+export interface LegalExpiredBasis {
+  relation: LegalRelation;
+  /* The server's wording of the relation ("Căn cứ", …). */
+  relation_label: string;
+  document: LegalDocument;
+  replaced_by: LegalSupersession[] | null;
+}
+
 export interface LegalReviewItem {
   link: LegalDocumentLink;
   knowledge_title: string;
@@ -73,6 +92,7 @@ export interface LegalReviewItem {
   document?: LegalDocument;
   candidates?: LegalDocument[];
   superseded_by?: LegalSupersession[];
+  expired_bases?: LegalExpiredBasis[];
 }
 
 /* Reviewer-editable fields. Dates are YYYY-MM-DD; empty clears. */
@@ -91,7 +111,8 @@ export interface LegalDocumentFields {
 
 export interface LegalReviewDecision {
   action: "approve" | "reject";
-  /* Omit to create a manual catalogue row from `document`. */
+  /* Omit to create a manual catalogue row from `document`. An upstream row
+   * is linked as it is: send no `document` for it. */
   legal_document_id?: string;
   document?: LegalDocumentFields;
 }
@@ -100,12 +121,15 @@ export function listLegalReviews(params: {
   status?: LegalReviewFilter;
   /* Only this KB's documents. */
   knowledgeBaseId?: string;
+  /* Only links whose catalogue row has this origin. */
+  origin?: LegalOrigin;
   page?: number;
   pageSize?: number;
 }): Promise<{ success: boolean; data: LegalReviewItem[]; total: number }> {
   const q = new URLSearchParams();
   if (params.status) q.set("status", params.status);
   if (params.knowledgeBaseId) q.set("knowledge_base_id", params.knowledgeBaseId);
+  if (params.origin) q.set("origin", params.origin);
   if (params.page) q.set("page", String(params.page));
   if (params.pageSize) q.set("page_size", String(params.pageSize));
   const qs = q.toString();
@@ -148,4 +172,11 @@ export function spellcheckLegalReview(
   items: LegalSpellcheckItem[],
 ): Promise<{ success: boolean; data: LegalSpellcheckFinding[] }> {
   return apiPost(`/api/v1/system/legal-reviews/${encodeURIComponent(knowledgeId)}/spellcheck`, { items });
+}
+
+/* True when `e` is the server refusing an edit of an upstream catalogue row. */
+export function isUpstreamReadOnlyError(e: unknown): boolean {
+  if (!(e instanceof ApiError) || e.status !== 409) return false;
+  const p = e.payload as { error?: { details?: { reason?: unknown } } } | undefined;
+  return p?.error?.details?.reason === LEGAL_UPSTREAM_READ_ONLY;
 }

@@ -12,6 +12,7 @@ import { mismatches, ReviewDialog } from "@/components/settings/pages/admin-lega
 import { useT, type LocaleKey } from "@/lib/i18n";
 import {
   decideLegalReview,
+  isUpstreamReadOnlyError,
   listLegalReviews,
   scanLegalReviews,
   type LegalReviewItem,
@@ -89,7 +90,13 @@ export function LegalReviewActions({
       );
       await onDecided();
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("lrev.loadFailed"));
+      setError(
+        isUpstreamReadOnlyError(e)
+          ? t("lrev.upstream.readOnly")
+          : e instanceof Error
+            ? e.message
+            : t("lrev.loadFailed"),
+      );
     } finally {
       setBusy(false);
     }

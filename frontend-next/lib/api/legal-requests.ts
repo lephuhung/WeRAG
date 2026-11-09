@@ -21,6 +21,8 @@ export interface LegalRequestDocument {
   status: string;
   issued_on: string | null;
   url: string;
+  /* Catalogue row owner; upstream rows are read-only here. */
+  origin?: "local" | "upstream";
 }
 
 /** What vbpl.vn offers for the document (stored by a portal check, or by an

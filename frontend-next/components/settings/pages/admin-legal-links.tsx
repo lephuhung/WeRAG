@@ -17,6 +17,7 @@ import { DataTable } from "@/components/settings/data-table";
 import { Pager } from "@/components/settings/pager";
 import { Pill, PillGroup } from "@/components/settings/pill";
 import { Notice } from "@/components/settings/notice";
+import { UpstreamBadge } from "@/components/settings/pages/legal-origin-badge";
 import { FieldLabel } from "@/components/settings/field";
 import { useT, type LocaleKey } from "@/lib/i18n";
 import { ApiError } from "@/lib/api-client";
@@ -229,6 +230,7 @@ function LinkCells({
         <div className="caption mt-0.5 line-clamp-2 text-body" title={c.target?.title}>
           {docText(c.target?.document_number ?? c.target_doc_id, c.target?.title)}
         </div>
+        <UpstreamBadge doc={c.target} className="mt-1" />
       </td>
       <td className="px-5 py-3.5">
         <span className="badge-pill inline-block w-fit text-[10.5px] badge-neutral">
@@ -249,6 +251,7 @@ function LinkCells({
             ? docText(c.amender.document_number, c.amender.title)
             : [c.amender_doc_number, c.amender_issue_date, c.amender_issuer].filter(Boolean).join(" · ")}
         </div>
+        <UpstreamBadge doc={c.amender} className="mt-1" />
       </td>
       <td className="px-5 py-3.5">
         <span className={`badge-pill inline-block w-fit text-[10.5px] ${matchTone(c.match_status)}`}>
