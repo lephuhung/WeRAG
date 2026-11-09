@@ -318,6 +318,9 @@ type LegalReviewItem struct {
 	// SupersededBy lists catalogue documents that replace, repeal or end
 	// the linked one; InKB tells whether each is itself in a public KB.
 	SupersededBy []LegalSupersession `json:"superseded_by,omitempty"`
+	// ExpiredBases (list basis_expired only) are the upstream documents the
+	// linked local one is based on or details that no longer apply.
+	ExpiredBases []LegalExpiredBasis `json:"expired_bases,omitempty"`
 }
 
 // LegalSupersession is a newer document acting on a linked one.

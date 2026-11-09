@@ -106,6 +106,10 @@ type LegalReviewRepository interface {
 	// overwrites a reviewed row), so the SuperAdmin can settle them.
 	// kbID "" = every KB.
 	ListSourceChangedLinks(ctx context.Context, kbID string, offset, limit int) ([]LegalLinkRow, int64, error)
+	// ListLinksBy pages one review list (LegalLinkQuery) with the KB and
+	// catalogue-origin filters. The lists above are ListLinksBy with only
+	// a KB filter.
+	ListLinksBy(ctx context.Context, q LegalLinkQuery, offset, limit int) ([]LegalLinkRow, int64, error)
 	// ApprovedDocumentIDs returns which of ids have an approved link.
 	ApprovedDocumentIDs(ctx context.Context, ids []string) (map[string]bool, error)
 	// ApprovedLinksForKnowledge returns approved links of the given
@@ -114,6 +118,32 @@ type LegalReviewRepository interface {
 	// KnowledgeForDocuments returns the live public-KB copies with an
 	// approved link of the given catalogue documents, keyed by document ID.
 	KnowledgeForDocuments(ctx context.Context, documentIDs []string) (map[string][]types.LegalKnowledgeRef, error)
+}
+
+// LegalLinkList names a review list of LegalReviewRepository.ListLinksBy.
+type LegalLinkList string
+
+const (
+	// LegalLinkListStatus: links of LegalLinkQuery.Status ("" = all).
+	LegalLinkListStatus LegalLinkList = ""
+	// LegalLinkListSuperseded: as ListSupersededLinks.
+	LegalLinkListSuperseded LegalLinkList = "superseded"
+	// LegalLinkListSourceChanged: as ListSourceChangedLinks.
+	LegalLinkListSourceChanged LegalLinkList = "source_changed"
+	// LegalLinkListBasisExpired: approved links of live knowledge whose
+	// local catalogue document is in force while an upstream document it
+	// is based on or details (outgoing based_on / guides) no longer
+	// applies. Empty without a query on a server with no upstream row.
+	LegalLinkListBasisExpired LegalLinkList = "basis_expired"
+)
+
+// LegalLinkQuery selects the links of one review list.
+type LegalLinkQuery struct {
+	List            LegalLinkList
+	Status          types.LegalReviewStatus // LegalLinkListStatus only
+	KnowledgeBaseID string                  // "" = every KB
+	// Origin keeps links whose catalogue row has this origin ("" = any).
+	Origin string
 }
 
 // LegalLinkRow is a link with the knowledge title and KB name.
@@ -160,6 +190,10 @@ type LegalReviewService interface {
 	// List pages the review queue. status "" lists all; "alerts" lists
 	// approved documents superseded by a newer one. kbID "" = every KB.
 	List(ctx context.Context, status, kbID string, offset, limit int) ([]*types.LegalReviewItem, int64, error)
+	// ListFiltered is List with the catalogue-origin filter; status
+	// "basis_expired" lists local documents whose upstream basis no longer
+	// applies, each item carrying ExpiredBases.
+	ListFiltered(ctx context.Context, f types.LegalReviewListFilter, offset, limit int) ([]*types.LegalReviewItem, int64, error)
 	// Decide applies a SuperAdmin decision to one knowledge.
 	Decide(ctx context.Context, knowledgeID string, d *types.LegalReviewDecision) (*types.LegalReviewItem, error)
 	// SearchCatalog finds catalogue rows by number or title words, for the

@@ -118,6 +118,8 @@ type LegalRequestDocument struct {
 	Status         string `json:"status"`
 	IssuedOn       string `json:"issued_on"` // YYYY-MM-DD
 	URL            string `json:"url"`
+	// Origin is the catalogue row's owner (local / upstream).
+	Origin string `json:"origin"`
 }
 
 // LegalRequestDecision is the SuperAdmin's answer for one request.
