@@ -24,6 +24,8 @@ import { streamEmbedChat, type StreamChunk } from "@/lib/api/stream";
 import { Markdown } from "@/components/markdown";
 import { Composer, type ComposerSend } from "@/components/composer";
 import { IconDoc, IconPlus } from "@/components/icons";
+import { UpstreamOriginBadge } from "@/components/chat/upstream-badge";
+import { isUpstreamRef } from "@/lib/api/upstream";
 import { useT } from "@/lib/i18n";
 
 type StoredSession = { id: string; sig: string; agentId: string };
@@ -33,7 +35,12 @@ type UiMessage = {
   role: "user" | "assistant";
   content: string;
   streaming?: boolean;
-  references?: Array<{ knowledge_title?: string; knowledge_id?: string }>;
+  references?: Array<{
+    knowledge_title?: string;
+    knowledge_id?: string;
+    knowledge_source?: string;
+    metadata?: Record<string, string>;
+  }>;
 };
 
 function readStoredSession(channelId: string): StoredSession | null {
@@ -338,6 +345,7 @@ export default function EmbedPage() {
                         </span>
                         <IconDoc className="h-3 w-3 text-muted" />
                         {r.knowledge_title ?? r.knowledge_id ?? "source"}
+                        {isUpstreamRef(r) && <UpstreamOriginBadge size="xs" className="bg-surface-strong" />}
                       </span>
                     ))}
                   </div>

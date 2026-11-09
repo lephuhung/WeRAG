@@ -793,6 +793,36 @@ export function toolStepSummary(t: TFn, step: ToolStep): ReactNode {
   }
 }
 
+// ---- upstream (central legal store) ----------------------------------------------
+
+const UPSTREAM_TOOLS = new Set(["search_knowledge", "knowledge_search", "read_document", "search_document_section"]);
+
+/* Extra line under a search/read step about the upstream (central) legal
+ * store: a warning when it could not be reached (the results only hold this
+ * server's documents), else how many passages it contributed. Null when the
+ * step did not involve the upstream (servers without one: always null). */
+export function upstreamStepNote(
+  t: TFn,
+  step: ToolStep,
+): { tone: "warning" | "muted"; text: string } | null {
+  if (step.status === "pending" || !UPSTREAM_TOOLS.has(step.tool_name || "")) return null;
+  const td = step.tool_data;
+  if (!td) return null;
+  const st = td.upstream && typeof td.upstream === "object" ? (td.upstream as Record<string, unknown>) : null;
+  if (td.upstream_unavailable === true || st?.unavailable === true) {
+    return { tone: "warning", text: t("upstream.step.unavailable") };
+  }
+  if (!st || st.ok !== true) return null;
+  const name = step.tool_name || "";
+  if (name === "search_knowledge" || name === "knowledge_search") {
+    const kept = Number(st.kept);
+    const n = Number.isFinite(kept) && st.kept !== undefined ? kept : Number(st.count) || 0;
+    return n > 0 ? { tone: "muted", text: t("upstream.step.passages", { n }) } : null;
+  }
+  // a read of an upstream document
+  return td.origin === "upstream" ? { tone: "muted", text: t("upstream.step.readFrom") } : null;
+}
+
 // ---- thinking text ----------------------------------------------------------------
 
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;

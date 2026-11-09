@@ -72,6 +72,9 @@ export interface LegalSupersession {
   relation: LegalRelation;
   document: LegalDocument;
   in_kb: boolean;
+  /** Not in a local KB but held by the upstream (central) legal store, so
+   * answers can still cite it. Absent on older backends / no upstream. */
+  in_upstream?: boolean;
 }
 
 /* An upstream document a local one is based on (or guides) that no longer

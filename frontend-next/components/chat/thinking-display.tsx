@@ -9,6 +9,7 @@ import {
   thinkingSummaryText,
   toolStepIcon,
   toolStepSummary,
+  upstreamStepNote,
   toolStepTitle,
   type AgentStepItem,
   type ThinkingStep,
@@ -347,6 +348,7 @@ export const ThinkingDisplay = memo(function ThinkingDisplay({
               const pending = step.status === "pending";
               const failed = step.status === "error";
               const summary = toolStepSummary(t, step);
+              const upstreamNote = upstreamStepNote(t, step);
               return (
                 <li key={step.id} className="relative flex items-start gap-2.5 py-0.5">
                   <span
@@ -363,6 +365,11 @@ export const ThinkingDisplay = memo(function ThinkingDisplay({
                       {toolStepTitle(t, step)}
                     </div>
                     {summary && <div className="text-[12px] text-muted-soft">{summary}</div>}
+                    {upstreamNote && (
+                      <div className={`text-[12px] ${upstreamNote.tone === "warning" ? "text-warning" : "text-muted-soft"}`}>
+                        {upstreamNote.text}
+                      </div>
+                    )}
                     {failed && step.error && (
                       <div className="truncate text-[12px] text-error/80">{step.error}</div>
                     )}

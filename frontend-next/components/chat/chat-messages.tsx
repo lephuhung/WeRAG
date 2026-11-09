@@ -32,6 +32,8 @@ import { ErrorNote } from "@/components/chat/error-note";
 import { openBilling } from "@/lib/billing-intent";
 import { ReferenceChip } from "@/components/chat/reference-chip";
 import type { KnowledgeReferenceItem } from "@/components/chat/references-drawer";
+import { UpstreamOriginBadge } from "@/components/chat/upstream-badge";
+import { isUpstreamRef } from "@/lib/api/upstream";
 import type { ChoiceOption } from "@/lib/choice-list";
 import type { Illustration, RewriteProposal, RewriteVariant } from "@/lib/api/document-ops";
 import type { RasterImage } from "@/lib/illustration-render";
@@ -499,12 +501,19 @@ function CompactReferencesList({
         const name = r.knowledge_title ?? r.knowledge_filename ?? r.knowledge_id ?? t("chat.refs.source");
         const isWeb =
           r.chunk_type === "web_search" || Boolean(r.metadata?.url) || r.id?.startsWith("http");
+        const upstream = isUpstreamRef(r);
+        const tip = upstream
+          ? [name, r.metadata?.legal_cite, r.metadata?.knowledge_base_name, t("upstream.storeName")]
+              .filter(Boolean)
+              .join(" · ")
+          : name;
         return (
           <ReferenceChip
             key={r.chunk_id ?? r.id ?? `${r.knowledge_id || "ref"}-${i}`}
             label={name}
             index={i + 1}
-            title={name}
+            title={tip}
+            badge={upstream ? <UpstreamOriginBadge size="xs" className="bg-surface-card/80" /> : undefined}
             onClick={() => onSelectRef?.(r, i)}
             icon={
               isWeb ? (

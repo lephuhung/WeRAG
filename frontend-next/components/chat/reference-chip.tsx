@@ -11,6 +11,7 @@ export function ReferenceChip({
   icon,
   onClick,
   title,
+  badge,
   className = "",
 }: {
   /** The source name (or the count of sources, for the summary chip). */
@@ -20,6 +21,8 @@ export function ReferenceChip({
   icon?: ReactNode;
   onClick?: () => void;
   title?: string;
+  /** Small tag after the label (e.g. the central-store origin). */
+  badge?: ReactNode;
   className?: string;
 }) {
   const skin =
@@ -33,6 +36,7 @@ export function ReferenceChip({
       )}
       {icon && <span className="inline-flex shrink-0 items-center text-info">{icon}</span>}
       <span className="truncate">{label}</span>
+      {badge}
     </>
   );
   if (!onClick) {

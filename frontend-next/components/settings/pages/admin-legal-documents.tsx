@@ -587,11 +587,16 @@ function Supersessions({ item }: { item: LegalReviewItem }) {
           <span className="text-muted">{t(RELATION_KEYS[s.relation] ?? "lrev.rel.expires")} </span>
           <span className="font-medium text-ink">{docLabel(s.document)}</span>
           <UpstreamBadge doc={s.document} className="ml-1 align-middle" />
-          {!s.in_kb && (
-            <div className="caption mt-0.5 rounded-[8px] bg-error-surface px-2 py-1 text-error">
-              {t("lrev.missingInKB")}
-            </div>
-          )}
+          {!s.in_kb &&
+            (s.in_upstream ? (
+              <div className="caption mt-0.5 rounded-[8px] bg-surface-strong px-2 py-1 text-ink">
+                {t("upstream.legal.inUpstream")}
+              </div>
+            ) : (
+              <div className="caption mt-0.5 rounded-[8px] bg-error-surface px-2 py-1 text-error">
+                {t("lrev.missingInKB")}
+              </div>
+            ))}
         </li>
       ))}
     </ul>
@@ -626,14 +631,22 @@ function ExpiredBases({ item }: { item: LegalReviewItem }) {
               <div key={`${r.relation}-${r.document.id}`} className="caption mt-0.5 text-body">
                 → {t("lrev.basis.replacedBy")} <span className="text-ink">{docLabel(r.document)}</span>
                 <UpstreamBadge doc={r.document} className="ml-1 align-middle" />
-                {!r.in_kb && (
-                  <span
-                    className="badge-pill ml-1 inline-block bg-error-surface align-middle text-[10px] text-error"
-                    title={t("lrev.missingInKB")}
-                  >
-                    {t("lrev.basis.notInKB")}
-                  </span>
-                )}
+                {!r.in_kb &&
+                  (r.in_upstream ? (
+                    <span
+                      className="badge-pill badge-neutral ml-1 inline-block align-middle text-[10px]"
+                      title={t("upstream.legal.inUpstream")}
+                    >
+                      {t("upstream.legal.inUpstream")}
+                    </span>
+                  ) : (
+                    <span
+                      className="badge-pill ml-1 inline-block bg-error-surface align-middle text-[10px] text-error"
+                      title={t("lrev.missingInKB")}
+                    >
+                      {t("lrev.basis.notInKB")}
+                    </span>
+                  ))}
               </div>
             ))}
           </li>

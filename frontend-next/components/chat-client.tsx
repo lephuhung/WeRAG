@@ -102,6 +102,9 @@ import { detachSessionActivity, updateSessionActivity } from "@/lib/session-acti
 import { uploadImagesWithFallback } from "@/lib/image-upload-fallback";
 import { GuestChatNote } from "@/components/chat/guest-chat-note";
 import { ReferencesDrawer, type KnowledgeReferenceItem } from "@/components/chat/references-drawer";
+import { UpstreamDocumentPanel, type UpstreamDocTarget } from "@/components/chat/upstream-document-panel";
+import { UpstreamStatusBanner } from "@/components/chat/upstream-status-banner";
+import { isUpstreamId } from "@/lib/api/upstream";
 import { AssistantMessage, DayDivider, ErrorActionButton, UserMessageBubble } from "@/components/chat/chat-messages";
 import type { UiAttachment, UiIllustration, UiMessage, UiRewriteProposal } from "@/components/chat/chat-types";
 import { ErrorNote } from "@/components/chat/error-note";
@@ -882,6 +885,23 @@ function ChatBody({ id }: { id: string }) {
     setDrawerOpen(true);
   }, []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
+  // A passage of the upstream (central) legal store, opened through this
+  // server; the references drawer closes first (stacked slide panels would
+  // both close on Escape).
+  const [upstreamDoc, setUpstreamDoc] = useState<UpstreamDocTarget | null>(null);
+  const openUpstreamDoc = useCallback((ref: KnowledgeReferenceItem) => {
+    const chunkId = [ref.chunk_id, ref.id].find((x) => isUpstreamId(x));
+    setDrawerOpen(false);
+    setUpstreamDoc({
+      chunkId,
+      knowledgeId: isUpstreamId(ref.knowledge_id) ? ref.knowledge_id : undefined,
+      title: ref.knowledge_title || ref.knowledge_filename,
+      knowledgeBaseName: ref.metadata?.knowledge_base_name,
+      legalCite: ref.metadata?.legal_cite,
+      sourceUrl: ref.metadata?.source_url,
+    });
+  }, []);
+  const closeUpstreamDoc = useCallback(() => setUpstreamDoc(null), []);
 
   // The account kind changed while the chat was open (a guest joined an
   // organization, a member lost the last membership): the session belongs
@@ -2422,6 +2442,7 @@ function ChatBody({ id }: { id: string }) {
 
       <div className={compact ? "shrink-0 px-[17px] pb-3 pt-2" : "shrink-0 px-4 pb-3 pt-2 sm:px-6 sm:pb-6"}>
         <div className={compact ? "w-full" : "mx-auto w-full max-w-[768px]"}>
+          <UpstreamStatusBanner sessionId={id} busy={busy} compact={compact} />
           {sessionUsage && sessionUsage.forSession === id && sessionLimitFor !== id && (
             <SessionUsageBanner usage={sessionUsage} sessionId={id} compact={compact} />
           )}
@@ -2617,7 +2638,9 @@ function ChatBody({ id }: { id: string }) {
         onClose={closeDrawer}
         references={drawerRefs}
         activeKey={activeRefKey}
+        onOpenUpstream={openUpstreamDoc}
       />
+      <UpstreamDocumentPanel target={upstreamDoc} onClose={closeUpstreamDoc} />
     </div>
   );
 
