@@ -402,6 +402,7 @@ function AnswerFeedback({
 
 function BotMessageActions({
   content,
+  canCopy = true,
   canFork,
   onFork,
   onRegenerate,
@@ -410,6 +411,7 @@ function BotMessageActions({
 }: {
   content: string;
   createdAt?: string;
+  canCopy?: boolean;
   canFork?: boolean;
   onFork?: () => void;
   onRegenerate?: () => void;
@@ -429,19 +431,21 @@ function BotMessageActions({
 
   return (
     <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-muted-soft">
-      <button
-        type="button"
-        onClick={handleCopy}
-        className="flex h-7 w-7 items-center justify-center rounded-md border border-hairline/60 bg-surface-card/60 text-muted hover:border-hairline hover:bg-surface-strong hover:text-ink transition-colors cursor-pointer"
-        title={copied ? t("ui.msg.copiedDone") : t("ui.msg.copyAnswer")}
-        aria-label={t("ui.msg.copyAnswer")}
-      >
-        {copied ? (
-          <IconCheck className="h-3.5 w-3.5 text-success" />
-        ) : (
-          <IconCopy className="h-3.5 w-3.5" />
-        )}
-      </button>
+      {canCopy && (
+        <button
+          type="button"
+          onClick={handleCopy}
+          className="flex h-7 w-7 items-center justify-center rounded-md border border-hairline/60 bg-surface-card/60 text-muted hover:border-hairline hover:bg-surface-strong hover:text-ink transition-colors cursor-pointer"
+          title={copied ? t("ui.msg.copiedDone") : t("ui.msg.copyAnswer")}
+          aria-label={t("ui.msg.copyAnswer")}
+        >
+          {copied ? (
+            <IconCheck className="h-3.5 w-3.5 text-success" />
+          ) : (
+            <IconCopy className="h-3.5 w-3.5" />
+          )}
+        </button>
+      )}
 
       {canFork && onFork && (
         <button
@@ -722,8 +726,10 @@ const AssistantMessage = memo(function AssistantMessage({
           <BotMessageActions
             content={m.content}
             createdAt={m.createdAt}
-            canFork={!guest && sessionId !== "new" && Boolean(m.assistantMessageId)}
-            onFork={!guest && m.assistantMessageId ? () => onFork(m) : undefined}
+            // a failed turn: nothing to copy without text, nothing to branch from
+            canCopy={!(m.failure && !m.content.trim())}
+            canFork={!guest && sessionId !== "new" && Boolean(m.assistantMessageId) && !m.failure}
+            onFork={!guest && m.assistantMessageId && !m.failure ? () => onFork(m) : undefined}
             onRegenerate={!busy ? () => onRegenerate(index) : undefined}
             feedback={
               sessionId !== "new" && m.assistantMessageId && m.isCompleted === true && !m.isError

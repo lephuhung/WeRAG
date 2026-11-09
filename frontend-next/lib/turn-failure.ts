@@ -29,3 +29,40 @@ export function turnFailureView<K extends string>(
   const key = TURN_FAILURE_KEYS[code];
   return key ? { isError: true, errorText: tr(key as K) } : { isError: true };
 }
+
+/** The parts of a chat bubble the retry of a failed turn looks at. */
+export type RetryableMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  failure?: string;
+  assistantMessageId?: string;
+  /** Server row id of a user turn (a live bubble's `id` is a client id). */
+  messageId?: string;
+  attachments?: unknown[];
+  document_selection?: unknown;
+  document_mentions?: unknown[];
+};
+
+/**
+ * How "regenerate" retries the failed turn at `index`: the stored question
+ * and answer rows to delete and the question to send again, so the retry
+ * replaces the pair instead of repeating the question. null when the turn
+ * did not fail, either row id is unknown, or the question carried files, a
+ * selection or @-mentions that a plain re-send cannot carry (deleting it
+ * would lose them) — the caller then re-sends as for any other turn.
+ */
+export function failedTurnRetryPlan(
+  messages: readonly RetryableMessage[],
+  index: number,
+): { query: string; userRowId: string; assistantRowId: string } | null {
+  const answer = messages[index];
+  const question = index > 0 ? messages[index - 1] : undefined;
+  if (!answer || answer.role !== "assistant" || !isTurnFailure(answer.failure)) return null;
+  if (!question || question.role !== "user" || !question.content.trim()) return null;
+  if (question.attachments?.length || question.document_selection || question.document_mentions?.length) return null;
+  const assistantRowId = answer.assistantMessageId;
+  const userRowId = question.messageId;
+  if (!assistantRowId || !userRowId) return null;
+  return { query: question.content, userRowId, assistantRowId };
+}

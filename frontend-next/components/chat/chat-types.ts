@@ -12,6 +12,7 @@ import type { PeopleRecord } from "@/components/chat/people-card";
 import type { DocumentSelection } from "@/lib/api/document-workspace";
 import type { ScopeClarification } from "@/lib/document-scope";
 import type { Illustration, RewriteProposal } from "@/lib/api/document-ops";
+import type { TurnFailureCode } from "@/lib/turn-failure";
 
 export type UiAttachment = { name: string; size?: number; title?: string; isImage?: boolean };
 
@@ -33,6 +34,10 @@ export type UiMessage = {
   /** What the error offers: open the billing page, or the seat page. */
   errorAction?: "billing" | "seats";
   assistantMessageId?: string;
+  /** User turn: the stored row id (a live bubble's `id` is a client id). */
+  messageId?: string;
+  /** Assistant turn the model failed to answer (lib/turn-failure code). */
+  failure?: TurnFailureCode;
   references?: KnowledgeReferenceItem[];
   abbreviationCandidates?: string[];
   /** Memories the assistant stored on its own since the last turn ("I just saved …"). */
