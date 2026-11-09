@@ -986,6 +986,7 @@ func (e *AgentEngine) runReActIteration(
 		modelText := state.FinalAnswer
 		e.appendLegalHistory(ctx, state, sessionID, verdict.answerID)
 		e.appendWikiCaveat(ctx, state, sessionID, verdict.answerID)
+		e.appendUpstreamWarning(ctx, state, sessionID, verdict.answerID)
 		e.appendSourceEditNote(ctx, state, sessionID, verdict.answerID, query)
 		e.appendDraftNotice(ctx, state, sessionID, verdict.answerID, modelText)
 		e.appendScopeNotice(ctx, state, sessionID, verdict.answerID, query)

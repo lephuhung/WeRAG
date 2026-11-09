@@ -112,8 +112,11 @@ type RouterParams struct {
 	LegalDraftHandler           *handler.LegalDraftHandler
 	FederationHandler           *handler.FederationHandler
 	FederationAdminHandler      *handler.FederationAdminHandler `optional:"true"`
-	DomainPackReconcileHandler  *handler.DomainPackReconcileHandler
-	KnowledgeGraphViewHandler   *handler.KnowledgeGraphViewHandler
+	// FederationUpstream backs the web UI's reads of upstream documents
+	// (RegisterUpstreamRoutes); optional so tests may leave it out.
+	FederationUpstream         interfaces.FederationUpstream `optional:"true"`
+	DomainPackReconcileHandler *handler.DomainPackReconcileHandler
+	KnowledgeGraphViewHandler  *handler.KnowledgeGraphViewHandler
 }
 
 // NewRouter tạo router mới
@@ -368,6 +371,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterLegalDraftRoutes(v1, params.LegalDraftHandler, rbacGuards)
 		RegisterFederationRoutes(v1, params.FederationHandler, rbacGuards)
 		RegisterFederationAdminRoutes(v1, params.FederationAdminHandler, rbacGuards)
+		RegisterUpstreamRoutes(v1, params.FederationUpstream)
 		RegisterDomainPackReconcileRoutes(v1, params.DomainPackReconcileHandler, rbacGuards)
 		RegisterChunkerDebugRoutes(v1, rbacGuards)
 

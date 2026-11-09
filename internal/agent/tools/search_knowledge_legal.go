@@ -61,7 +61,9 @@ func applyCurrentWordingRows(ctx context.Context, fn CurrentWordingFunc, rows []
 	}
 	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
-		if id, _ := row["chunk_id"].(string); id != "" {
+		// an upstream row brings its current wording along (model_content);
+		// its id is not in this database
+		if id, _ := row["chunk_id"].(string); id != "" && !types.IsFederationUpstreamID(id) {
 			if _, legal := row["legal_cite"]; legal {
 				ids = append(ids, id)
 			}
@@ -77,7 +79,7 @@ func applyCurrentWordingRows(ctx context.Context, fn CurrentWordingFunc, rows []
 	for _, row := range rows {
 		id, _ := row["chunk_id"].(string)
 		text, ok := current[id]
-		if !ok {
+		if !ok || types.IsFederationUpstreamID(id) {
 			continue
 		}
 		row["model_content"] = text

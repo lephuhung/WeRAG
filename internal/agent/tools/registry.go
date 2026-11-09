@@ -220,6 +220,16 @@ func (r *ToolRegistry) execute(ctx context.Context, tool types.Tool, args json.R
 		}, nil
 	}
 
+	// An upstream id ("tw-…", from a federated search) reaches only the
+	// tools that read the upstream themselves; any other native tool would
+	// look it up in this database and fail obscurely or find nothing.
+	if refusal := refuseUpstreamID(tool, args); refusal != nil {
+		common.PipelineWarn(ctx, "AgentTool", "upstream_id_refused", map[string]interface{}{
+			"tool": name, "error": refusal.Error,
+		})
+		return refusal, nil
+	}
+
 	// Publish the ceiling so budget-aware tools can shape a batched result
 	// themselves; the truncation below stays as the fallback for the rest.
 	maxOutput := r.getMaxToolOutput()
@@ -280,4 +290,32 @@ func (r *ToolRegistry) Cleanup(ctx context.Context) {
 			cleanable.Cleanup(ctx)
 		}
 	}
+}
+
+// refuseUpstreamID answers a native tool called with an upstream id with a
+// tool error naming the tools that read it; nil when the call may run.
+// MCP tools (external servers) are left alone: their ids are their own.
+func refuseUpstreamID(tool types.Tool, args json.RawMessage) *types.ToolResult {
+	if _, aware := tool.(upstreamAwareTool); aware {
+		return nil
+	}
+	if _, mcp := tool.(*MCPRegisteredTool); mcp {
+		return nil
+	}
+	if _, mcp := tool.(*MCPTool); mcp {
+		return nil
+	}
+	name := tool.Name()
+	if name == ToolCallMCPTool {
+		return nil
+	}
+	var parsed map[string]interface{}
+	if len(args) == 0 || json.Unmarshal(args, &parsed) != nil {
+		return nil
+	}
+	id := upstreamIDInArgs(parsed)
+	if id == "" {
+		return nil
+	}
+	return &types.ToolResult{Success: false, Error: fmt.Sprintf(upstreamIDRefusal, id, name)}
 }

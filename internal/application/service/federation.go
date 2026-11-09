@@ -195,6 +195,9 @@ func (s *federationService) Search(
 	}
 	targets, kbIDs := federationSearchTargets(searchable)
 
+	// No WithUpstream: a server answering a peer never fans out to its own
+	// upstream (no loops between servers); WithResolvedQuery also disables
+	// it inside the tool (SearchKnowledgeTool.upstreamAsked).
 	tool := tools.NewSearchKnowledgeTool(
 		s.kbService, s.knowledgeService, s.chunkService, targets, s.rerankModel(ctx), s.cfg,
 	).WithLegalCatalog(s.legalCatalog).

@@ -66,6 +66,9 @@ func authorizeKnowledgeInSearchTargets(
 	if knowledgeID == "" {
 		return nil, fmt.Errorf("knowledge_id is required")
 	}
+	if err := refuseLocalUpstreamID(knowledgeID); err != nil {
+		return nil, err
+	}
 	if knowledgeService == nil {
 		return nil, fmt.Errorf("knowledge service is unavailable")
 	}
@@ -119,6 +122,9 @@ func authorizeChunkInSearchTargets(
 	chunkID = strings.TrimSpace(chunkID)
 	if chunkID == "" {
 		return nil, fmt.Errorf("chunk_id is required")
+	}
+	if err := refuseLocalUpstreamID(chunkID); err != nil {
+		return nil, err
 	}
 	if chunkService == nil {
 		return nil, fmt.Errorf("chunk service is unavailable")
@@ -312,4 +318,25 @@ func knowledgeIDsMatchingAnyTag(
 		}
 	}
 	return result, nil
+}
+
+// refuseLocalUpstreamID keeps upstream ids ("tw-…") out of the local
+// lookups: the local authorization boundary never admits one, whatever the
+// turn's scope. The upstream readers (read_document,
+// search_document_section) admit them through authorizeUpstreamID instead.
+func refuseLocalUpstreamID(id string) error {
+	if _, ok := NormalizeUpstreamID(id); ok {
+		return fmt.Errorf("document %s is not within the current Agent scope", id)
+	}
+	return nil
+}
+
+// authorizeUpstreamID is the admission rule of an upstream id: allowed only
+// when the turn's scope includes the upstream (the same boolean that makes
+// search_knowledge ask it), otherwise the refusal an out-of-scope id gets.
+func authorizeUpstreamID(upstreamInScope bool, id string) error {
+	if !upstreamInScope {
+		return fmt.Errorf("document %s is not within the current Agent scope", id)
+	}
+	return nil
 }

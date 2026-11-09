@@ -51,7 +51,9 @@ func toolResultChunkIDs(steps []types.AgentStep) []string {
 	var ids []string
 	add := func(row map[string]interface{}) {
 		id, _ := row["chunk_id"].(string)
-		if id != "" && !seen[id] && len(ids) < maxHistoryChunkIDs {
+		// an upstream chunk ("tw-…") is not in this database: its current
+		// wording came with the search result
+		if id != "" && !seen[id] && len(ids) < maxHistoryChunkIDs && !types.IsFederationUpstreamID(id) {
 			seen[id] = true
 			ids = append(ids, id)
 		}

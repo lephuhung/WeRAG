@@ -163,6 +163,8 @@ func (s *Server) runSearchKnowledge(
 func (s *Server) runSearchKnowledgeWithFilter(
 	ctx context.Context, kbs []*types.KnowledgeBase, query, mode string, limit int, pattern *regexp.Regexp,
 ) (*mcp.CallToolResult, error) {
+	// No WithUpstream here: the MCP endpoint never fans out to an upstream
+	// server (federation), see types.WithNoUpstreamFanOut.
 	tool := tools.NewSearchKnowledgeTool(
 		s.kbService, s.knowledgeService, s.chunkService, searchTargetsFor(kbs), nil, s.cfg,
 	).WithAbbreviationService(s.abbreviationService)

@@ -24,14 +24,33 @@ const ungroundedAnswer = "Tôi không tìm thấy căn cứ cho câu hỏi này 
 	"Bạn có thể bổ sung tài liệu liên quan vào kho tri thức hoặc nêu rõ số hiệu văn bản cần tra " +
 	"để hệ thống ghi nhận đề nghị bổ sung."
 
-// ungroundedAnswerFor is ungroundedAnswer, plus a note when the turn
-// recorded a request to add the document it names
+// upstreamUngroundedAnswer replaces ungroundedAnswer when the turn found
+// no evidence AND an attempt to reach the upstream (central) legal store
+// failed without a successful retry (upstreamAttemptsLeftGap): "nothing found" would then be a false statement about the
+// law.
+const upstreamUngroundedAnswer = "Hiện chưa kết nối được Kho pháp luật trung ương nên chưa tra được căn cứ " +
+	"cho câu hỏi này; tài liệu tại máy chủ này cũng không có nội dung phù hợp. " +
+	"Vui lòng thử lại sau ít phút."
+
+// ungroundedAnswerFor is ungroundedAnswer (upstreamUngroundedAnswer when
+// the round's ctx was marked with an unreachable upstream), plus a note
+// when the turn recorded a request to add the document it names
 // (types.WithLegalRequestRecorded).
 func ungroundedAnswerFor(ctx context.Context) string {
-	if number := types.LegalRequestRecordedFromContext(ctx); number != "" {
-		return ungroundedAnswer + " Đã ghi nhận đề nghị bổ sung văn bản " + number + " tới quản trị viên."
+	answer := ungroundedAnswer
+	if st, _ := ctx.Value(ungroundedKey{}).(ungroundedState); st.upstreamDown {
+		answer = upstreamUngroundedAnswer
 	}
-	return ungroundedAnswer
+	if number := types.LegalRequestRecordedFromContext(ctx); number != "" {
+		return answer + " Đã ghi nhận đề nghị bổ sung văn bản " + number + " tới quản trị viên."
+	}
+	return answer
+}
+
+// isUngroundedAnswer reports a code-written "no evidence" answer (either
+// sentence): notices for the model's own text are not added to it.
+func isUngroundedAnswer(answer string) bool {
+	return strings.HasPrefix(answer, ungroundedAnswer) || strings.HasPrefix(answer, upstreamUngroundedAnswer)
 }
 
 // countedEvidenceTools report their hits in Data["count"].
@@ -50,6 +69,13 @@ var readerEvidenceTools = map[string]bool{
 
 type ungroundedKey struct{}
 
+// ungroundedState is the value under ungroundedKey.
+type ungroundedState struct {
+	// upstreamDown: an upstream attempt of the turn failed and was not
+	// superseded (upstreamAttemptsLeftGap).
+	upstreamDown bool
+}
+
 // markUngrounded flags the round's ctx when the turn needs grounding and no
 // tool has returned evidence yet.
 func markUngrounded(ctx context.Context, steps []types.AgentStep) context.Context {
@@ -61,12 +87,12 @@ func markUngrounded(ctx context.Context, steps []types.AgentStep) context.Contex
 	if isFormatCheckRequest(types.UserQueryFromContext(ctx)) {
 		return ctx
 	}
-	return context.WithValue(ctx, ungroundedKey{}, true)
+	return context.WithValue(ctx, ungroundedKey{}, ungroundedState{upstreamDown: upstreamAttemptsLeftGap(steps)})
 }
 
 func isUngrounded(ctx context.Context) bool {
-	v, _ := ctx.Value(ungroundedKey{}).(bool)
-	return v
+	_, ok := ctx.Value(ungroundedKey{}).(ungroundedState)
+	return ok
 }
 
 // hasEvidence reports whether a tool of this turn returned source content.

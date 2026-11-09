@@ -116,6 +116,10 @@ type searchResultWithMeta struct {
 	// LegalExpansionRelation is set on a row expandLegalRelations appended
 	// after the ranked hits: how its document relates to a hit.
 	LegalExpansionRelation string
+	// Upstream is set on a row of the upstream server (federated search):
+	// what only the upstream knows about it. Its ids carry the "tw-"
+	// prefix and are never looked up locally.
+	Upstream *types.FederationSearchResult
 }
 
 // SearchHit is one final row of a search as SearchResults returns it.
@@ -155,6 +159,28 @@ type SearchKnowledgeTool struct {
 	// resolved the query (a federation peer ran ResolveToolQuery before
 	// asking), so it is searched literally and never answered with a card.
 	queryResolved bool
+	// upstream / upstreamInScope: federated search (WithUpstream).
+	upstream        interfaces.FederationUpstream
+	upstreamInScope bool
+}
+
+// WithUpstream makes the search ask the upstream (central) server too, in
+// parallel with the local bases, when inScope (the turn's scope covers the
+// platform public knowledge bases as a class) and the upstream is enabled.
+// Only the agent path sets it. The federation API (WithResolvedQuery) and
+// the MCP endpoint never do: a server answering a peer must not fan out
+// to its own upstream (no loops between servers), so upstreamAsked also
+// refuses when queryResolved is set.
+func (t *SearchKnowledgeTool) WithUpstream(up interfaces.FederationUpstream, inScope bool) *SearchKnowledgeTool {
+	t.upstream = up
+	t.upstreamInScope = inScope
+	return t
+}
+
+// upstreamAsked reports whether this search asks the upstream server.
+func (t *SearchKnowledgeTool) upstreamAsked(ctx context.Context) bool {
+	return t.upstream != nil && t.upstreamInScope && !t.queryResolved && t.patternFilter == nil &&
+		!types.NoUpstreamFanOut(ctx) && t.upstream.Enabled(ctx)
 }
 
 // WithResolvedQuery searches every query literally, without the abbreviation
@@ -374,26 +400,46 @@ func (t *SearchKnowledgeTool) run(
 	// missed the newer law held by another one. The bases share one query
 	// per index, so the extra bases cost little.
 	searchTargets := t.searchTargets
-	if len(searchTargets) == 0 {
+	// The upstream is asked with the resolved query, before the local bases
+	// are even loaded, so its network hop overlaps the whole local search.
+	// A province may hold no public base of its own: the upstream alone is
+	// then the scope.
+	var upCall *UpstreamSearchCall
+	if t.upstreamAsked(ctx) {
+		upCall = StartUpstreamSearch(ctx, t.upstream, query, mode, limit)
+	}
+	if len(searchTargets) == 0 && upCall == nil {
 		return &types.ToolResult{
 			Success: false,
 			Error:   "no knowledge base is in scope for this search",
 		}, nil, fmt.Errorf("no search targets available")
 	}
 
-	kbIDs := searchTargets.GetAllKnowledgeBaseIDs()
-	kbList, err := t.knowledgeBaseService.GetKnowledgeBasesByIDsOnly(ctx, kbIDs)
-	if err != nil {
-		logger.Warnf(ctx, "[Tool][SearchKnowledge] Failed to load knowledge bases %v: %v", kbIDs, err)
-	}
-	kbModes, msg := resolveKBSearchModes(mode, kbList)
-	if msg != "" {
-		return &types.ToolResult{Success: false, Error: msg}, nil, fmt.Errorf("%s", msg)
-	}
-	kbTypeMap := make(map[string]string, len(kbList))
-	for _, kb := range kbList {
-		if kb != nil {
-			kbTypeMap[kb.ID] = kb.Type
+	var kbIDs []string
+	var kbList []*types.KnowledgeBase
+	var kbModes map[string]kbSearchMode
+	kbTypeMap := map[string]string{}
+	localSearchable := len(searchTargets) > 0
+	if localSearchable {
+		kbIDs = searchTargets.GetAllKnowledgeBaseIDs()
+		var err error
+		kbList, err = t.knowledgeBaseService.GetKnowledgeBasesByIDsOnly(ctx, kbIDs)
+		if err != nil {
+			logger.Warnf(ctx, "[Tool][SearchKnowledge] Failed to load knowledge bases %v: %v", kbIDs, err)
+		}
+		var msg string
+		kbModes, msg = resolveKBSearchModes(mode, kbList)
+		if msg != "" {
+			if upCall == nil {
+				return &types.ToolResult{Success: false, Error: msg}, nil, fmt.Errorf("%s", msg)
+			}
+			// no local base can be searched: the upstream still can
+			localSearchable = false
+		}
+		for _, kb := range kbList {
+			if kb != nil {
+				kbTypeMap[kb.ID] = kb.Type
+			}
 		}
 	}
 
@@ -403,17 +449,29 @@ func (t *SearchKnowledgeTool) run(
 	}
 	topK, vectorThreshold, keywordThreshold := t.retrievalParams(retrievalLimit)
 	logger.Infof(ctx,
-		"[Tool][SearchKnowledge] query=%q mode=%s limit=%d top_k=%d targets=%d kbs=%d",
-		types.LoggableQuery(ctx, query), mode, limit, topK, len(searchTargets), len(kbIDs))
+		"[Tool][SearchKnowledge] query=%q mode=%s limit=%d top_k=%d targets=%d kbs=%d upstream=%v",
+		types.LoggableQuery(ctx, query), mode, limit, topK, len(searchTargets), len(kbIDs), upCall != nil)
 
-	allResults := t.concurrentSearchByTargets(ctx, query, mode, kbModes, searchTargets, kbList,
-		topK, vectorThreshold, keywordThreshold, kbTypeMap)
+	var allResults []*searchResultWithMeta
+	if localSearchable {
+		allResults = t.concurrentSearchByTargets(ctx, query, mode, kbModes, searchTargets, kbList,
+			topK, vectorThreshold, keywordThreshold, kbTypeMap)
+	}
 
 	deduplicated := t.deduplicateResults(allResults)
 
+	// The upstream answer joins here; its rows are ranked with the local
+	// ones (federated.go).
+	var fed *federatedSearch
+	if upCall != nil {
+		fed = t.collectUpstream(ctx, upCall, deduplicated)
+	}
+
 	ranked := deduplicated
 	rerankRejected := 0
-	if t.rerankModel != nil && len(deduplicated) > 0 {
+	if fed != nil && len(fed.ranked) > 0 {
+		ranked, rerankRejected = t.rankFederated(ctx, query, deduplicated, fed.ranked)
+	} else if t.rerankModel != nil && len(deduplicated) > 0 {
 		reranked, err := t.rerankResults(ctx, query, deduplicated)
 		if err != nil {
 			logger.Warnf(ctx, "[Tool][SearchKnowledge] Rerank failed, using retrieval order: %v", err)
@@ -455,13 +513,22 @@ func (t *SearchKnowledgeTool) run(
 		final = final[:limit]
 	}
 
-	final, legalNote := t.expandLegalRelations(ctx, query, mode, kbModes, kbList, kbTypeMap,
-		searchTargets, final, topK, vectorThreshold, keywordThreshold)
+	var legalNote string
+	if fed == nil {
+		final, legalNote = t.expandLegalRelations(ctx, query, mode, kbModes, kbList, kbTypeMap,
+			searchTargets, final, topK, vectorThreshold, keywordThreshold)
+	} else {
+		final, legalNote = t.expandFederated(ctx, fed, query, mode, kbModes, kbList, kbTypeMap,
+			searchTargets, final, topK, vectorThreshold, keywordThreshold)
+	}
 
 	// Enrich image info for search results (lazy-loaded from child image chunks)
 	if t.chunkService != nil && len(final) > 0 {
 		byTenant := make(map[uint64][]*types.SearchResult)
 		for _, r := range final {
+			if r.Upstream != nil {
+				continue // the upstream's chunks are not in this database
+			}
 			tid := t.searchTargets.GetTenantIDForKB(r.KnowledgeBaseID)
 			if tid == 0 {
 				continue
@@ -478,6 +545,9 @@ func (t *SearchKnowledgeTool) run(
 	annotateModeFallback(result.Data, mode, kbModes)
 	if rerankRejected > 0 {
 		result.Data["rerank_rejected"] = rerankRejected
+	}
+	if fed != nil {
+		fed.annotate(result.Data, final)
 	}
 	if len(final) == 0 {
 		result.Output = emptySearchStatement(query, result.Data, len(kbIDs))
@@ -539,7 +609,7 @@ func emptySearchStatement(query string, data map[string]interface{}, kbCount int
 		msg += fmt.Sprintf(" Knowledge base %v was searched with mode=%v (%v).",
 			fb["knowledge_base_id"], fb["mode"], fb["reason"])
 	}
-	return msg
+	return msg + upstreamEmptyStatement(data)
 }
 
 // kbSearchMode is the retrieval path used for one knowledge base.
@@ -966,6 +1036,11 @@ func (t *SearchKnowledgeTool) applyModelRerankScores(
 		newResult := *originals[rr.Index]
 		baseScore := newResult.Score
 		modelScore := rr.RelevanceScore
+		if newResult.Upstream != nil {
+			// the upstream's score is its own composite, not comparable with
+			// a local retrieval score: its row ranks on this server's model
+			baseScore = modelScore
+		}
 		newResult.Score = t.compositeScore(&newResult, modelScore, baseScore)
 		out = append(out, &newResult)
 	}
@@ -1098,7 +1173,7 @@ func (t *SearchKnowledgeTool) formatOutput(
 
 	for i, result := range results {
 		var faqMeta *types.FAQChunkMetadata
-		if result.KnowledgeBaseType == types.KnowledgeBaseTypeFAQ {
+		if result.KnowledgeBaseType == types.KnowledgeBaseTypeFAQ && result.Upstream == nil {
 			meta, err := t.getFAQMetadata(ctx, result.ID, faqMetadataCache)
 			if err != nil {
 				logger.Warnf(ctx, "[Tool][SearchKnowledge] Failed to load FAQ metadata for chunk %s: %v",
@@ -1126,6 +1201,9 @@ func (t *SearchKnowledgeTool) formatOutput(
 		if isFAQ {
 			tag = "faq"
 			idAttr = fmt.Sprintf("faq_id=\"%s\" index=\"%d\"", xmlEscape(result.ID), result.ChunkIndex)
+		}
+		if result.Upstream != nil {
+			idAttr += fmt.Sprintf(" origin=\"%s\"", UpstreamOrigin)
 		}
 		fmt.Fprintf(&ob, "<%s rank=\"%d\" %s knowledge_base_id=\"%s\" knowledge_title=\"%s\" score=\"%.3f\">\n",
 			tag, i+1, idAttr, xmlEscape(result.KnowledgeBaseID), xmlEscape(result.KnowledgeTitle), result.Score)
@@ -1188,6 +1266,9 @@ func (t *SearchKnowledgeTool) formatOutput(
 			row["chunk_id"] = result.ID
 			row["chunk_index"] = result.ChunkIndex
 			addLegalCitation(row, legalMetadataFromJSON(result.ChunkMetadata))
+		}
+		if result.Upstream != nil {
+			markUpstreamRow(row, result.Upstream, queries)
 		}
 		formattedResults = append(formattedResults, row)
 	}
