@@ -59,6 +59,8 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 		pipelineWarn(ctx, "Rerank", "skip", map[string]interface{}{
 			"reason": "empty_model_id",
 		})
+		// upstream scores are not comparable with local ones: rank fusion
+		chatManage.SearchResult = fuseUpstreamByRank(chatManage.SearchResult)
 		return next()
 	}
 
@@ -135,7 +137,7 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 				"error":         rerankErr.Error(),
 				"candidate_cnt": len(candidatesToRerank),
 			})
-			chatManage.SearchResult = candidatesToRerank
+			chatManage.SearchResult = fuseUpstreamByRank(candidatesToRerank)
 			spanOutput = map[string]interface{}{
 				"stage":           "api_error_fallback",
 				"candidate_count": len(candidatesToRerank),
@@ -167,7 +169,7 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 					"error":         rerankErr.Error(),
 					"candidate_cnt": len(candidatesToRerank),
 				})
-				chatManage.SearchResult = candidatesToRerank
+				chatManage.SearchResult = fuseUpstreamByRank(candidatesToRerank)
 				spanOutput = map[string]interface{}{
 					"stage":              "api_error_fallback",
 					"candidate_count":    len(candidatesToRerank),
@@ -201,6 +203,11 @@ func (p *PluginRerank) OnEvent(ctx context.Context,
 		base := sr.Score
 		if sr.MatchType == types.MatchTypeGraph {
 			base = graphBase
+		}
+		if isUpstreamRow(sr) {
+			// the upstream's score is its own composite, not comparable with
+			// a local retrieval score: its row ranks on this server's model
+			base = rr.RelevanceScore
 		}
 		sr.Metadata["base_score"] = fmt.Sprintf("%.4f", base)
 		modelScore := rr.RelevanceScore
@@ -451,7 +458,7 @@ func safeTopScore(results []rerank.RankResult) float64 {
 func graphBaseScore(candidates []*types.SearchResult) float64 {
 	var scores []float64
 	for _, c := range candidates {
-		if c.MatchType != types.MatchTypeGraph {
+		if c.MatchType != types.MatchTypeGraph && !isUpstreamRow(c) {
 			scores = append(scores, c.Score)
 		}
 	}

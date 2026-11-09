@@ -227,6 +227,20 @@ func EndRetrievalProgress(
 		errMsg = stageErr.Err.Error()
 	}
 
+	data := map[string]interface{}{
+		"count":           count,
+		"doc_count":       docCount,
+		"web_count":       webCount,
+		"search_source":   searchSource,
+		"candidate_count": candidateCount,
+	}
+	// the federated search's status, in the assistant tools' keys
+	if st, unavailable := upstreamStatusData(chatManage); st != nil {
+		data["upstream"] = st
+		if unavailable {
+			data["upstream_unavailable"] = true
+		}
+	}
 	_ = chatManage.EventBus.Emit(ctx, types.Event{
 		Type:      types.EventType(event.EventAgentToolResult),
 		SessionID: chatManage.SessionID,
@@ -237,13 +251,7 @@ func EndRetrievalProgress(
 			Error:      errMsg,
 			Success:    success,
 			Duration:   time.Since(start).Milliseconds(),
-			Data: map[string]interface{}{
-				"count":           count,
-				"doc_count":       docCount,
-				"web_count":       webCount,
-				"search_source":   searchSource,
-				"candidate_count": candidateCount,
-			},
+			Data:       data,
 		},
 	})
 }

@@ -44,6 +44,7 @@ func NewPluginSearchParallel(
 	graphRepository interfaces.RetrieveGraphRepository,
 	chunkRepository interfaces.ChunkRepository,
 	knowledgeRepository interfaces.KnowledgeRepository,
+	upstream interfaces.FederationUpstream,
 ) *PluginSearchParallel {
 	// Create internal plugins without registering them
 	searchPlugin := &PluginSearch{
@@ -56,6 +57,7 @@ func NewPluginSearchParallel(
 		sessionService:        sessionService,
 		webSearchStateService: webSearchStateService,
 		webSearchProviderRepo: webSearchProviderRepo,
+		upstream:              upstream,
 	}
 
 	searchEntityPlugin := &PluginSearchEntity{
@@ -155,6 +157,8 @@ func (p *PluginSearchParallel) OnEvent(ctx context.Context,
 	// Merge results from both searches. The entity search ran on a clone:
 	// carry its graph (the relations it found) back for the prompt.
 	chatManage.GraphResult = entityCM.GraphResult
+	// and the chunk search's upstream state (federated search)
+	chatManage.Upstream = chunkCM.Upstream
 	chatManage.SearchResult = append(chunkCM.SearchResult, entityCM.SearchResult...)
 	chatManage.SearchResult = removeDuplicateResults(chatManage.SearchResult)
 

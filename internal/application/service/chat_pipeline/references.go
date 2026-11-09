@@ -48,7 +48,7 @@ func prepareMessagesWithModelContext(
 			continue
 		}
 		knowledgeResults = append(knowledgeResults, result)
-		knowledgeRows = append(knowledgeRows, map[string]interface{}{
+		row := map[string]interface{}{
 			"chunk_id":          result.ID,
 			"knowledge_id":      result.KnowledgeID,
 			"knowledge_base_id": result.KnowledgeBaseID,
@@ -56,7 +56,16 @@ func prepareMessagesWithModelContext(
 			"chunk_index":       result.ChunkIndex,
 			"chunk_type":        result.ChunkType,
 			"content":           getEnrichedPassageForChat(ctx, result),
-		})
+		}
+		// the current wording (in-place amendments applied, or an upstream
+		// row's model_content) is what the model reads; "content" stays
+		if text, ok := chatManage.CurrentWording[result.ID]; ok && strings.TrimSpace(text) != "" {
+			row["model_content"] = getEnrichedPassageForChat(ctx, withCurrentWording(result, chatManage.CurrentWording))
+		}
+		if isUpstreamRow(result) {
+			upstreamPromptRow(row, result, chatManage.Upstream.Source(result.ID))
+		}
+		knowledgeRows = append(knowledgeRows, row)
 	}
 	registry.RegisterSearchResults(knowledgeResults)
 	var contextParts []string

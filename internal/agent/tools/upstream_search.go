@@ -524,3 +524,78 @@ func upstreamRowNote(kbName, existing string) string {
 	}
 	return note
 }
+
+// Exported for the non-agent chat pipeline (block C2), which shares the
+// assistant path's fixed texts and reference shape.
+const (
+	// UpstreamUnavailableWarningBlock is what code appends to an answer
+	// when the turn's upstream search failed (UpstreamUnavailableWarning in
+	// a separated, italic block).
+	UpstreamUnavailableWarningBlock = "\n\n---\n_" + UpstreamUnavailableWarning + "_\n"
+	// UpstreamUngroundedAnswer is the fixed "no evidence" reply of a turn
+	// that found nothing AND could not reach the upstream: "nothing found"
+	// would then be a false statement about the law.
+	UpstreamUngroundedAnswer = "Hiện chưa kết nối được Kho pháp luật trung ương nên chưa tra được căn cứ " +
+		"cho câu hỏi này; tài liệu tại máy chủ này cũng không có nội dung phù hợp. " +
+		"Vui lòng thử lại sau ít phút."
+)
+
+// UpstreamRowNote is the metadata line the model reads for an upstream row
+// (source label, KB name, then the row's own validity note).
+func UpstreamRowNote(kbName, existing string) string { return upstreamRowNote(kbName, existing) }
+
+// upstreamReferenceKeys are the metadata keys of an upstream reference.
+var upstreamReferenceKeys = []string{"origin", "origin_label", "knowledge_base_name", "legal_document_id", "legal_cite", "source_url"}
+
+// UpstreamReference is the reference (the chat's stored/streamed source)
+// of an upstream row, in exactly the shape the assistant path gives it
+// (search_knowledge row → agent.chunkRowsAsReferences): the same fields and
+// metadata keys, so the frontend has one code path. r is the converted row
+// (prefixed ids); src what the upstream reported about it, nil for a row
+// taken from an earlier turn's references (its metadata is then reused).
+func UpstreamReference(r *types.SearchResult, src *types.FederationSearchResult) *types.SearchResult {
+	if r == nil {
+		return nil
+	}
+	ref := &types.SearchResult{
+		ID:              r.ID,
+		Content:         r.Content,
+		KnowledgeID:     r.KnowledgeID,
+		KnowledgeBaseID: r.KnowledgeBaseID,
+		KnowledgeTitle:  r.KnowledgeTitle,
+		// no ChunkType: a search_knowledge row carries none either
+		Score:           r.Score,
+		ChunkIndex:      r.ChunkIndex,
+		KnowledgeSource: UpstreamOrigin,
+		Metadata:        map[string]string{"origin": UpstreamOrigin},
+	}
+	vals := map[string]string{"origin_label": UpstreamOriginLabel}
+	if src != nil {
+		vals["knowledge_base_name"] = src.KnowledgeBaseName
+		vals["legal_document_id"] = src.LegalDocumentID
+		// the row's own legal metadata first, then what the upstream said
+		// (markUpstreamRow after addLegalCitation)
+		if meta := legalMetadataFromJSON(r.ChunkMetadata); meta != nil {
+			vals["legal_cite"] = meta.Citation()
+			vals["source_url"] = meta.SourceURL()
+		}
+		if vals["legal_cite"] == "" {
+			vals["legal_cite"] = src.LegalCite
+		}
+		if vals["source_url"] == "" {
+			vals["source_url"] = src.SourceURL
+		}
+	} else {
+		for _, k := range upstreamReferenceKeys[1:] {
+			if v := r.Metadata[k]; v != "" {
+				vals[k] = v
+			}
+		}
+	}
+	for _, k := range upstreamReferenceKeys[1:] {
+		if v := strings.TrimSpace(vals[k]); v != "" {
+			ref.Metadata[k] = vals[k]
+		}
+	}
+	return ref
+}

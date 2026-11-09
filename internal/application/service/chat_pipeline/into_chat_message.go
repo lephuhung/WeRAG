@@ -6,6 +6,7 @@ import (
 	"html"
 	"strings"
 
+	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/searchutil"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -284,10 +285,15 @@ func buildDocumentHeader(results []*types.SearchResult) string {
 			continue
 		}
 
+		metadata := r.KnowledgeCustomMetadata
+		if isUpstreamRow(r) {
+			// the source label first: the model must say where it came from
+			metadata = tools.UpstreamRowNote(r.Metadata["knowledge_base_name"], metadata)
+		}
 		docs = append(docs, docMeta{
 			title:       title,
 			description: r.KnowledgeDescription,
-			metadata:    r.KnowledgeCustomMetadata,
+			metadata:    metadata,
 		})
 	}
 
@@ -328,26 +334,53 @@ func getEnrichedPassageForChat(ctx context.Context, result *types.SearchResult) 
 	return enrichContentWithImageInfo(ctx, result.Content, result.ImageInfo)
 }
 
-// legalCurrentWording looks up, once for all merged results, the legal
-// chunks whose wording a newer document changed in place.
+// legalCurrentWording returns, for all merged results at once, the text
+// the model reads where it differs from the stored text: local legal
+// chunks whose wording a newer document changed in place (looked up here,
+// never with an upstream id), and upstream rows' current wording as the
+// upstream reported it (model_content). The map is kept on chatManage for
+// the prompt encoding (CurrentWording).
 func legalCurrentWording(ctx context.Context, chatManage *types.ChatManage) map[string]string {
-	if chatManage.LegalCurrentWording == nil || len(chatManage.MergeResult) == 0 {
+	if len(chatManage.MergeResult) == 0 {
 		return nil
 	}
-	ids := make([]string, 0, len(chatManage.MergeResult))
-	for _, r := range chatManage.MergeResult {
-		if r != nil && r.ID != "" {
-			ids = append(ids, r.ID)
+	var current map[string]string
+	if chatManage.LegalCurrentWording != nil {
+		ids := make([]string, 0, len(chatManage.MergeResult))
+		for _, r := range chatManage.MergeResult {
+			if r != nil && r.ID != "" && !isUpstreamRow(r) {
+				ids = append(ids, r.ID)
+			}
+		}
+		if len(ids) > 0 {
+			current = chatManage.LegalCurrentWording(ctx, ids)
+		}
+		if len(current) > 0 {
+			pipelineInfo(ctx, "IntoChatMessage", "legal_current_wording", map[string]interface{}{
+				"session_id": chatManage.SessionID,
+				"chunks":     len(current),
+			})
 		}
 	}
-	current := chatManage.LegalCurrentWording(ctx, ids)
-	if len(current) > 0 {
-		pipelineInfo(ctx, "IntoChatMessage", "legal_current_wording", map[string]interface{}{
-			"session_id": chatManage.SessionID,
-			"chunks":     len(current),
-		})
+	for _, r := range chatManage.MergeResult {
+		src := chatManage.Upstream.Source(idOf(r))
+		if src == nil || strings.TrimSpace(src.ModelContent) == "" {
+			continue
+		}
+		if current == nil {
+			current = map[string]string{}
+		}
+		current[r.ID] = src.ModelContent
 	}
+	chatManage.CurrentWording = current
 	return current
+}
+
+func idOf(r *types.SearchResult) string {
+	if r == nil {
+		return ""
+	}
+	return r.ID
 }
 
 // withCurrentWording is result with the current wording as its content,
