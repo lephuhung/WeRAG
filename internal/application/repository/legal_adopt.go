@@ -66,6 +66,10 @@ func AdoptLegalDocument(ctx context.Context, db *gorm.DB, fromID, toID string) (
 		if !from.IsFeedRow() {
 			return fmt.Errorf("adopt legal document: %s (source %q) is not a feed row", fromID, from.Source)
 		}
+		if from.IsUpstream() {
+			// copied from the upstream catalogue: only the sync deletes it
+			return fmt.Errorf("adopt legal document: %s is an upstream row", fromID)
+		}
 		if err := tx.Where("id = ?", toID).Limit(1).Find(&to).Error; err != nil {
 			return err
 		}

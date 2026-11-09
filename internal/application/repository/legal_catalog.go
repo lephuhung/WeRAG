@@ -25,6 +25,11 @@ func (r *legalCatalogRepository) UpsertDocuments(ctx context.Context, docs []*ty
 	if len(docs) == 0 {
 		return nil
 	}
+	for _, d := range docs {
+		d.Origin = types.LegalOriginLocal
+	}
+	// origin is not in the update list, and the WHERE keeps an id held by
+	// an upstream row as it is: only the nightly sync writes those.
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns: []clause.Column{{Name: "id"}},
 		DoUpdates: clause.AssignmentColumns([]string{
@@ -32,17 +37,24 @@ func (r *legalCatalogRepository) UpsertDocuments(ctx context.Context, docs []*ty
 			"signer", "signer_title", "field", "issued_on", "effective_on", "expired_on",
 			"status", "source_updated_at", "updated_at",
 		}),
+		Where: clause.Where{Exprs: []clause.Expression{
+			clause.Expr{SQL: "legal_documents.origin = ?", Vars: []interface{}{types.LegalOriginLocal}},
+		}},
 	}).CreateInBatches(docs, legalCatalogBatchSize).Error
 }
 
 func (r *legalCatalogRepository) ReplaceRelations(ctx context.Context, rels []*types.LegalDocumentRelation) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("1 = 1").Delete(&types.LegalDocumentRelation{}).Error; err != nil {
+		if err := tx.Where("origin = ?", types.LegalOriginLocal).Delete(&types.LegalDocumentRelation{}).Error; err != nil {
 			return err
 		}
 		if len(rels) == 0 {
 			return nil
 		}
+		for _, rel := range rels {
+			rel.Origin = types.LegalOriginLocal
+		}
+		// an edge the upstream catalogue already stores stays upstream
 		return tx.Clauses(clause.OnConflict{DoNothing: true}).
 			CreateInBatches(rels, legalCatalogBatchSize).Error
 	})
@@ -192,6 +204,9 @@ func (r *legalCatalogRepository) GetByIDs(ctx context.Context, ids []string) ([]
 }
 
 func (r *legalCatalogRepository) SaveDocument(ctx context.Context, doc *types.LegalDocument) error {
+	if doc.Origin == "" {
+		doc.Origin = types.LegalOriginLocal
+	}
 	return r.db.WithContext(ctx).Save(doc).Error
 }
 

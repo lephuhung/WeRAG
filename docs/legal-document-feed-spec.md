@@ -43,6 +43,15 @@ vbpl.vn ──(1) crawl_vbpl.py──▶ /home/orca/data/vbpl (state.sqlite, htm
 - Bước 1–3 chạy tự động hằng đêm 02:30 giờ VN trong container
   `WeKnora-vbpl-sync` (`deploy/vbpl-sync/sync.sh`, profile compose
   `vbpl-sync`, project `spec-airag-refactor`).
+- Máy chủ tỉnh (kế hoạch nhiều máy chủ,
+  `docs/plans/2026-11-09-multi-server-federation-plan.md`): cùng container,
+  đặt `VBPL_PROVINCE_IDS="<id đơn vị vbpl> …"` → bước 1 crawl
+  `--province <id>`, bước 2 import `-merge -province-mode` (chỉ thay dòng và
+  quan hệ `origin = local` của tỉnh; danh mục trung ương chép từ cấp trên,
+  `origin = upstream`, giữ nguyên), bước 3 đẩy lên prefix riêng
+  `<VBPL_S3_PREFIX>-province-<id>…` (mặc định `werag/vbpl-province-<id>…`),
+  thư mục `/work/province-<id>…`. Chi tiết:
+  `deploy/vbpl-sync/README.md`.
 - Bước 4–6 **chạy tay**. Đây là phần cần agent đảm nhận.
 
 Các KB công khai trên dev (id dùng cho `--kb`):
