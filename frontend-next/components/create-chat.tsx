@@ -26,6 +26,11 @@ import { GuestChatNote } from "@/components/chat/guest-chat-note";
 import { chatErrorKey, chatErrorTextKey } from "@/lib/api/chat-errors";
 import { shouldRefreshAccount } from "@/lib/guest-chat";
 import { useAuth } from "@/lib/auth";
+import {
+  carryUpstreamBannerDismissal,
+  NEW_CHAT_BANNER_KEY,
+  UpstreamStatusBanner,
+} from "@/components/chat/upstream-status-banner";
 
 /* Suggested questions are fetched once per page load and shared: the
  * endpoint samples a random set on every call, so refetching on each visit
@@ -127,6 +132,7 @@ function CreateChatBody({ kbId }: { kbId?: string }) {
       );
       const sessionId = res.data?.id;
       if (!sessionId) throw new Error(res.message ?? t("ui.err.createSession"));
+      carryUpstreamBannerDismissal(sessionId);
       // Upload the selected files/images against the fresh session BEFORE
       // navigating, then stage only the attachment IDs (opaque server
       // handles — never raw bytes) plus their display-only file names in a
@@ -257,6 +263,7 @@ function CreateChatBody({ kbId }: { kbId?: string }) {
             e.target.value = "";
           }}
         />
+        <UpstreamStatusBanner sessionId={NEW_CHAT_BANNER_KEY} busy={busy} />
         <Composer
           value={value}
           onChange={setValue}
@@ -328,6 +335,7 @@ function CreateChatBody({ kbId }: { kbId?: string }) {
             onBusyChange={setDocPaneBusy}
             onSessionCreated={(sid) => {
               persistKbScope();
+              carryUpstreamBannerDismissal(sid);
               router.push(`/platform/chat/${sid}`);
             }}
             onSelectionChange={() => {}}

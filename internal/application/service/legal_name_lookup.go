@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/text/unicode/norm"
@@ -116,6 +117,55 @@ type LegalNameQuery struct {
 // …" stays ambiguous. A year (q.Year, or ending the name) picks the law of
 // that year even when it is no longer in force.
 func ResolveLegalDocumentName(ctx context.Context, db *gorm.DB, q LegalNameQuery) (LegalNameMatch, error) {
+	return resolveLegalDocumentName(ctx, db, q, nil)
+}
+
+// legalNameRowsMemo memoises, for one pass (one search's current wording,
+// one answer's amendment history, one loader run), the catalogue rows
+// ResolveLegalDocumentName reads: the candidates of a (doc type, title
+// fragment) and the documents an amender is recorded to amend. Many
+// amending documents cite the same law by name ("Luật Khiếu nại" by 13
+// decrees), and each (amender, name) pair is resolved on its own, but the
+// candidate query depends on the name alone — so it ran once per pair. The
+// rows are only read, never changed, so sharing them changes no outcome.
+// Safe for concurrent use (the loader prefetches names in parallel); never
+// global: a pass sees the catalogue as it was when the pass started.
+type legalNameRowsMemo struct {
+	mu   sync.Mutex
+	rows map[string]*legalNameRowsEntry
+}
+
+type legalNameRowsEntry struct {
+	once sync.Once
+	docs []*types.LegalDocument
+	err  error
+}
+
+// get returns the rows under key, loading them once; a nil memo loads
+// every time.
+func (m *legalNameRowsMemo) get(key string, load func() ([]*types.LegalDocument, error)) ([]*types.LegalDocument, error) {
+	if m == nil {
+		return load()
+	}
+	m.mu.Lock()
+	if m.rows == nil {
+		m.rows = map[string]*legalNameRowsEntry{}
+	}
+	e := m.rows[key]
+	if e == nil {
+		e = &legalNameRowsEntry{}
+		m.rows[key] = e
+	}
+	m.mu.Unlock()
+	e.once.Do(func() { e.docs, e.err = load() })
+	return e.docs, e.err
+}
+
+// resolveLegalDocumentName is ResolveLegalDocumentName reading its
+// catalogue rows through memo (nil: straight from the database).
+func resolveLegalDocumentName(
+	ctx context.Context, db *gorm.DB, q LegalNameQuery, memo *legalNameRowsMemo,
+) (LegalNameMatch, error) {
 	prefixes := legalNamePrefixes(q.Name)
 	none := LegalNameMatch{Resolution: LegalNameNone}
 	if db == nil || len(prefixes) == 0 {
@@ -131,11 +181,15 @@ func ResolveLegalDocumentName(ctx context.Context, db *gorm.DB, q LegalNameQuery
 	db = db.WithContext(ctx)
 
 	if q.AmenderID != "" {
-		var targets []*types.LegalDocument
-		if err := db.Raw(`SELECT t.* FROM legal_document_relations r
+		targets, err := memo.get("amends\x00"+q.AmenderID, func() ([]*types.LegalDocument, error) {
+			var targets []*types.LegalDocument
+			err := db.Raw(`SELECT t.* FROM legal_document_relations r
 			JOIN legal_documents t ON t.id = r.to_id
 			WHERE r.from_id = ? AND r.relation IN ('amends', 'replaces', 'repeals')`, q.AmenderID).
-			Scan(&targets).Error; err != nil {
+				Scan(&targets).Error
+			return targets, err
+		})
+		if err != nil {
 			return none, err
 		}
 		for _, p := range prefixes {
@@ -167,17 +221,24 @@ func ResolveLegalDocumentName(ctx context.Context, db *gorm.DB, q LegalNameQuery
 	if docType != "" {
 		query = query.Where("lower(doc_type) = ?", docType)
 	}
+	like := ""
 	if db.Dialector.Name() == "postgres" {
 		// every prefix shares the name's first words; SQLite's lower()
-		// folds ASCII only, so its rows are filtered below
+		// folds ASCII only, so its rows are filtered below. Served by the
+		// trigram index idx_legal_documents_title_trgm (migration 000195).
 		words := strings.Fields(strings.TrimPrefix(full, docType+" "))
 		if len(words) > 2 {
 			words = words[:2]
 		}
-		query = query.Where("lower(title) LIKE ?", "%"+legalLikeEscaper.Replace(strings.TrimRight(strings.Join(words, " "), ","))+"%")
+		like = "%" + legalLikeEscaper.Replace(strings.TrimRight(strings.Join(words, " "), ",")) + "%"
+		query = query.Where("lower(title) LIKE ?", like)
 	}
-	var docs []*types.LegalDocument
-	if err := query.Order("issued_on DESC").Limit(legalNameCandidatesMax).Find(&docs).Error; err != nil {
+	docs, err := memo.get("names\x00"+docType+"\x00"+like, func() ([]*types.LegalDocument, error) {
+		var docs []*types.LegalDocument
+		err := query.Order("issued_on DESC").Limit(legalNameCandidatesMax).Find(&docs).Error
+		return docs, err
+	})
+	if err != nil {
 		return none, err
 	}
 	bases := make([]string, len(docs))

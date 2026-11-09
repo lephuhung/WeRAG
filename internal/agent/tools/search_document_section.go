@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -92,6 +93,20 @@ type SearchDocumentSectionTool struct {
 	currentWording CurrentWordingFunc
 	// upstream reads "tw-" documents on the upstream server (WithUpstream).
 	upstream upstreamReader
+	// resolver maps a document_number with no local copy to the upstream's
+	// copy through the local catalogue (WithLegalCatalog).
+	resolver upstreamResolver
+}
+
+// WithLegalCatalog lets a document_number this server holds no copy of
+// resolve through the legal catalogue to the upstream's copy; only used
+// when the turn may read the upstream (WithUpstream inScope). names may be
+// nil (a name then falls back to the catalogue's title words).
+func (t *SearchDocumentSectionTool) WithLegalCatalog(
+	catalog UpstreamReferenceCatalog, names LegalNameResolveFunc,
+) *SearchDocumentSectionTool {
+	t.resolver = upstreamResolver{catalog: catalog, names: names}
+	return t
 }
 
 // WithUpstream lets the tool fetch a section of an upstream document
@@ -176,17 +191,54 @@ func (t *SearchDocumentSectionTool) Execute(ctx context.Context, args json.RawMe
 	}
 
 	docs, ambiguous, err := t.resolveDocuments(ctx, input)
+	// A document_number with no local copy is read from the upstream's copy
+	// when this turn may read it (a local copy always wins).
+	byUpstream := strings.TrimSpace(input.DocumentNumber) != "" && t.resolver.configured() &&
+		t.upstream.enabled(ctx) && (err == nil || errors.Is(err, errNoKnowledgeBaseInScope))
+	var upRes upstreamResolution
+	if byUpstream && (err != nil || ambiguous || len(docs) == 0) {
+		var rerr error
+		upRes, rerr = t.resolver.resolve(ctx, input.DocumentNumber)
+		if rerr != nil {
+			// the catalogue failed: answer as without it
+			logger.Warnf(ctx, "[Tool][SearchDocumentSection] catalogue resolution of %q failed: %v",
+				input.DocumentNumber, rerr)
+			upRes = upstreamResolution{}
+		}
+		if !ambiguous {
+			switch {
+			case upRes.Chosen != nil:
+				return readResolvedUpstream(ctx, t.upstream, ToolSearchDocumentSection, input.DocumentNumber,
+					upRes.Chosen, types.FederationReadParams{Section: section}), nil
+			case len(upRes.Candidates) > 0:
+				return t.ambiguousResult(input.DocumentNumber, ref, nil, upRes.Candidates), nil
+			}
+		}
+	}
 	if err != nil {
+		if byUpstream && errors.Is(err, errNoKnowledgeBaseInScope) {
+			msg := fmt.Sprintf("no document in scope matches document_number %q.", input.DocumentNumber) +
+				upstreamNotHeldNote(upRes.Unheld)
+			return &types.ToolResult{Success: false, Error: msg}, fmt.Errorf("%s", msg)
+		}
 		return &types.ToolResult{Success: false, Error: err.Error()}, err
 	}
 	if ambiguous {
-		return t.ambiguousResult(input.DocumentNumber, ref, docs), nil
+		var upCands []upstreamDocMatch
+		if byUpstream {
+			upCands = upstreamCandidatesBesides(upRes, docs)
+		}
+		return t.ambiguousResult(input.DocumentNumber, ref, docs, upCands), nil
 	}
 	if len(docs) == 0 {
 		msg := "no document in scope"
 		if strings.TrimSpace(input.DocumentNumber) != "" {
 			msg = fmt.Sprintf("no document in scope matches document_number %q; use list_documents to find "+
 				"its dN handle", input.DocumentNumber)
+			if byUpstream {
+				msg = fmt.Sprintf("no document in scope matches document_number %q.", input.DocumentNumber) +
+					upstreamNotHeldNote(upRes.Unheld)
+			}
 		}
 		return &types.ToolResult{Success: false, Error: msg}, fmt.Errorf("%s", msg)
 	}
@@ -236,7 +288,7 @@ func (t *SearchDocumentSectionTool) resolveDocuments(
 		kbIDs = t.searchTargets.GetAllKnowledgeBaseIDs()
 	}
 	if len(kbIDs) == 0 {
-		return nil, false, fmt.Errorf("no knowledge base in scope")
+		return nil, false, errNoKnowledgeBaseInScope
 	}
 
 	number := strings.TrimSpace(input.DocumentNumber)
@@ -294,6 +346,32 @@ func (t *SearchDocumentSectionTool) resolveDocuments(
 		matched = matched[:sectionSearchAmbiguityCap]
 	}
 	return matched, true, nil
+}
+
+// errNoKnowledgeBaseInScope: the turn has no local knowledge base to scan.
+var errNoKnowledgeBaseInScope = errors.New("no knowledge base in scope")
+
+// upstreamCandidatesBesides is the upstream candidates of a resolution (the
+// chosen one counts as a candidate when the local scope is ambiguous too),
+// minus documents a local candidate already is (same số hiệu).
+func upstreamCandidatesBesides(res upstreamResolution, local []*types.Knowledge) []upstreamDocMatch {
+	cands := res.Candidates
+	if res.Chosen != nil {
+		cands = []upstreamDocMatch{*res.Chosen}
+	}
+	have := map[string]bool{}
+	for _, k := range local {
+		if k != nil && k.Profile != nil && k.Profile.DocumentNumber != "" {
+			have[vietnamese_legal.CatalogNumberKey(k.Profile.DocumentNumber)] = true
+		}
+	}
+	var out []upstreamDocMatch
+	for _, c := range cands {
+		if !have[vietnamese_legal.CatalogNumberKey(c.Document.DocumentNumber)] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Document-number match strengths, strongest first.
@@ -606,11 +684,12 @@ func sectionData(ref vietnamese_legal.SectionRef) map[string]interface{} {
 // ambiguousResult lists the documents a document_number fits so the model
 // can retry with one knowledge_id.
 func (t *SearchDocumentSectionTool) ambiguousResult(
-	number string, ref vietnamese_legal.SectionRef, docs []*types.Knowledge,
+	number string, ref vietnamese_legal.SectionRef, docs []*types.Knowledge, upstream []upstreamDocMatch,
 ) *types.ToolResult {
-	rows := make([]map[string]interface{}, 0, len(docs))
+	rows := make([]map[string]interface{}, 0, len(docs)+len(upstream))
 	var b strings.Builder
-	fmt.Fprintf(&b, "<documents ambiguous=\"true\" document_number=\"%s\" total=\"%d\">\n", xmlEscape(number), len(docs))
+	total := len(docs) + len(upstream)
+	fmt.Fprintf(&b, "<documents ambiguous=\"true\" document_number=\"%s\" total=\"%d\">\n", xmlEscape(number), total)
 	for _, k := range docs {
 		row := map[string]interface{}{
 			"knowledge_id": k.ID,
@@ -629,8 +708,16 @@ func (t *SearchDocumentSectionTool) ambiguousResult(
 		}
 		b.WriteString(" />\n")
 	}
+	for _, m := range upstream {
+		rows = append(rows, upstreamCandidateRow(m))
+		writeUpstreamCandidateXML(&b, m)
+	}
 	fmt.Fprintf(&b, "<hint>document_number %q fits %d documents. Retry search_document_section(section=%q, "+
-		"knowledge_id=dN) with the intended document.</hint>\n</documents>", number, len(docs), ref.String())
+		"knowledge_id=dN) with the intended document.", number, total, ref.String())
+	if len(upstream) > 0 {
+		b.WriteString(" " + upstreamCandidatesHint)
+	}
+	b.WriteString("</hint>\n</documents>")
 	return &types.ToolResult{
 		Success: true,
 		Output:  b.String(),

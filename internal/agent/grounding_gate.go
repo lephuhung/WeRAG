@@ -74,10 +74,14 @@ type ungroundedState struct {
 	upstreamDown bool
 }
 
-// markUngrounded flags the round's ctx when the turn needs grounding and no
-// tool has returned evidence yet.
+// markUngrounded flags the round's ctx when no plain answer of the model
+// may be shown yet: the turn needs grounding and no tool has returned
+// evidence, or the upstream (central) legal store was unreachable and the
+// turn has found nothing in the knowledge bases (upstreamGapUngrounded).
 func markUngrounded(ctx context.Context, steps []types.AgentStep) context.Context {
-	if !types.GroundingRequiredFromContext(ctx) || hasEvidence(steps) {
+	required := types.GroundingRequiredFromContext(ctx) && !hasEvidence(steps)
+	gap := upstreamGapUngrounded(steps)
+	if !required && !gap {
 		return ctx
 	}
 	// a format check of the open document is answered from its tool's
@@ -85,7 +89,48 @@ func markUngrounded(ctx context.Context, steps []types.AgentStep) context.Contex
 	if isFormatCheckRequest(types.UserQueryFromContext(ctx)) {
 		return ctx
 	}
-	return context.WithValue(ctx, ungroundedKey{}, ungroundedState{upstreamDown: upstreamAttemptsLeftGap(steps)})
+	return context.WithValue(ctx, ungroundedKey{}, ungroundedState{upstreamDown: gap || upstreamAttemptsLeftGap(steps)})
+}
+
+// upstreamGapUngrounded: the upstream (central) legal store could not be
+// reached (upstreamAttemptsLeftGap), no search_knowledge call of the turn
+// returned a hit and no upstream read succeeded. A national-law question
+// on a provincial server then has nothing to rest on, whether or not the
+// turn was marked grounding-required, and a successful read of an
+// unrelated LOCAL document does not change that: Qwen read the only local
+// law (Luật Cư trú) after four empty searches and cited an invented
+// "Điều 8 Luật 67/2017/QH14" (federation browser test, 2026-11). Tool
+// calls go on as usual; only a plain answer is replaced (ungroundedRound,
+// synthesizeFinalAnswer). Cards are tool results, shown either way.
+func upstreamGapUngrounded(steps []types.AgentStep) bool {
+	if !upstreamAttemptsLeftGap(steps) {
+		return false
+	}
+	for _, s := range steps {
+		for _, tc := range s.ToolCalls {
+			r := tc.Result
+			if r == nil || !r.Success {
+				continue
+			}
+			name := tc.ExecutionName()
+			if name == agenttools.ToolSearchKnowledge && evidenceCount(r.Data) > 0 {
+				return false
+			}
+			if readerEvidenceTools[name] && strings.TrimSpace(r.Output) != "" && upstreamAnswered(r.Data) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// upstreamAnswered: the result came from the upstream (Data["upstream"]
+// asked and ok).
+func upstreamAnswered(data map[string]interface{}) bool {
+	st, _ := data["upstream"].(map[string]interface{})
+	asked, _ := st["asked"].(bool)
+	ok, _ := st["ok"].(bool)
+	return asked && ok
 }
 
 func isUngrounded(ctx context.Context) bool {

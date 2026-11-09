@@ -142,6 +142,10 @@ func LegalAmendmentHistory(
 type legalHistory struct {
 	// amended caches amendedNumber by amending document and name.
 	amended map[string]string
+	// nameRows shares the catalogue rows of name lookups across the
+	// amending documents of this pass (lazily created; see
+	// legalNameRowsMemo).
+	nameRows *legalNameRowsMemo
 	// phrases collects the phrase amendments the answer relies on, by
 	// amended document, amender and phrase; phraseOrder keeps first sight.
 	phrases     map[string]*phraseChange
@@ -665,7 +669,10 @@ func (h *legalHistory) lookupAmended(amender legalHistoryDoc, name string) strin
 			return ""
 		}
 	}
-	m, err := ResolveLegalDocumentName(h.ctx, h.db, LegalNameQuery{Name: name, At: at, AmenderID: amender.ExternalID})
+	if h.nameRows == nil {
+		h.nameRows = &legalNameRowsMemo{}
+	}
+	m, err := resolveLegalDocumentName(h.ctx, h.db, LegalNameQuery{Name: name, At: at, AmenderID: amender.ExternalID}, h.nameRows)
 	if err != nil {
 		logger.Warnf(h.ctx, "[LegalHistory] catalogue by name: %v", err)
 		return ""

@@ -164,7 +164,12 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
             <div className="flex items-center justify-between gap-3 rounded-xl border border-hairline bg-surface-strong/35 px-3.5 py-2.5">
               <div className="flex items-center gap-2 min-w-0">
                 <IconDoc className="h-4 w-4 shrink-0 text-primary" />
-                <span className="truncate text-[13.5px] font-medium text-ink" title={title}>
+                {/* an upstream passage carries a badge and an extra button: its
+                    title gets two lines instead of one cut short */}
+                <span
+                  className={`${upstream ? "line-clamp-2 break-words" : "truncate"} text-[13.5px] font-medium text-ink`}
+                  title={title}
+                >
                   {title}
                 </span>
                 {upstream && <UpstreamOriginBadge />}

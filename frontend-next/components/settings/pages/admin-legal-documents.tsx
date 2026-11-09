@@ -43,6 +43,7 @@ import LegalRequestsSection from "@/components/settings/pages/admin-legal-reques
 import LegalDraftsSection from "@/components/settings/pages/admin-legal-drafts";
 import LegalLinksSection from "@/components/settings/pages/admin-legal-links";
 import { listLegalRequests, type LegalRequestCounts } from "@/lib/api/legal-requests";
+import { getUpstreamStatus } from "@/lib/api/upstream";
 
 const PAGE_SIZE = 50;
 
@@ -225,6 +226,10 @@ export default function AdminLegalDocuments() {
   /* An upstream catalogue row has been seen: the server has an upstream,
    * so the central tab and the origin filter are worth showing. */
   const [seenUpstream, setSeenUpstream] = useState(false);
+  /* The server says it has an upstream (GET /upstream/status): decided
+   * before any upstream row shows up, so an empty default tab on a
+   * province still offers the central tab and the origin filter. */
+  const [upstreamEnabled, setUpstreamEnabled] = useState(false);
   const [items, setItems] = useState<LegalReviewItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -251,6 +256,20 @@ export default function AdminLegalDocuments() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!allowed) return;
+    let alive = true;
+    /* absent route (404) or any failure: hidden, as on a standalone server */
+    getUpstreamStatus()
+      .then((res) => {
+        if (alive) setUpstreamEnabled(res.data?.enabled === true);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [allowed]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -323,9 +342,9 @@ export default function AdminLegalDocuments() {
   const alerts = filter === "alerts";
   const basisMode = filter === "basis_expired";
   const wideLast = alerts || basisMode;
-  /* hidden on a server without upstream rows, which looks as before */
-  const showBasis = basisTotal > 0 || seenUpstream || basisMode;
-  const showOrigin = seenUpstream || origin !== "";
+  /* hidden on a server without an upstream, which looks as before */
+  const showBasis = upstreamEnabled || basisTotal > 0 || seenUpstream || basisMode;
+  const showOrigin = upstreamEnabled || seenUpstream || origin !== "";
 
   return (
     <ConsolePage size="wide">

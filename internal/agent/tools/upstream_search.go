@@ -41,9 +41,14 @@ const (
 	// names the source so the answer can say where a provision came from.
 	upstreamSourceNote = "Nguồn: " + UpstreamOriginLabel + " (máy chủ cấp trên)"
 	// upstreamWaitCap bounds the wait for the upstream answer even when a
-	// client ignores its own timeout; the client's timeout (default 4 s) is
-	// normally much shorter.
+	// client ignores its own timeout. It is a floor: when the client reports
+	// its configured timeout (upstreamCallTimeouter), the wait is at least
+	// that timeout plus upstreamWaitSlack, so an admin who raises
+	// federation.upstream_timeout_ms (default 10 s, max 60 s) is followed.
 	upstreamWaitCap = 15 * time.Second
+	// upstreamWaitSlack lets the client time out first (its error says why)
+	// before the wait gives up on it.
+	upstreamWaitSlack = 2 * time.Second
 	// rrfK is the reciprocal-rank-fusion constant (Cormack et al.).
 	rrfK = 60
 )
@@ -132,6 +137,26 @@ type UpstreamSearchCall struct {
 	done chan struct{}
 	resp *types.FederationSearchResponse
 	err  error
+	// limit bounds Wait (upstreamWaitLimit); zero = upstreamWaitCap.
+	limit time.Duration
+}
+
+// upstreamCallTimeouter is implemented by the federation client: the
+// timeout one search or read is given (federation.upstream_timeout_ms).
+type upstreamCallTimeouter interface {
+	CallTimeout(ctx context.Context) time.Duration
+}
+
+// upstreamWaitLimit is how long Wait may block: upstreamWaitCap, or the
+// client's configured timeout plus upstreamWaitSlack when that is longer.
+func upstreamWaitLimit(ctx context.Context, up interfaces.FederationUpstream) time.Duration {
+	limit := upstreamWaitCap
+	if t, ok := up.(upstreamCallTimeouter); ok {
+		if d := t.CallTimeout(ctx) + upstreamWaitSlack; d > limit {
+			limit = d
+		}
+	}
+	return limit
 }
 
 // StartUpstreamSearch starts the upstream search at once and returns
@@ -140,7 +165,7 @@ type UpstreamSearchCall struct {
 func StartUpstreamSearch(
 	ctx context.Context, up interfaces.FederationUpstream, query, mode string, limit int,
 ) *UpstreamSearchCall {
-	call := &UpstreamSearchCall{done: make(chan struct{})}
+	call := &UpstreamSearchCall{done: make(chan struct{}), limit: upstreamWaitLimit(ctx, up)}
 	go func() {
 		defer close(call.done)
 		defer func() {
@@ -153,13 +178,18 @@ func StartUpstreamSearch(
 	return call
 }
 
-// Wait returns the upstream answer. It never blocks past ctx or
-// upstreamWaitCap; a call still running then counts as unavailable.
+// Wait returns the upstream answer. It never blocks past ctx or the
+// call's wait limit (upstreamWaitLimit: never shorter than the client's
+// configured timeout); a call still running then counts as unavailable.
 func (c *UpstreamSearchCall) Wait(ctx context.Context) (*types.FederationSearchResponse, error) {
 	if c == nil {
 		return nil, types.ErrFederationUpstreamDisabled
 	}
-	timer := time.NewTimer(upstreamWaitCap)
+	limit := c.limit
+	if limit <= 0 {
+		limit = upstreamWaitCap
+	}
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case <-c.done:

@@ -98,6 +98,18 @@ type ReadDocumentTool struct {
 	currentWording CurrentWordingFunc
 	// upstream reads "tw-" ids on the upstream server (WithUpstream).
 	upstream upstreamReader
+	// resolver maps an id written as a số hiệu or name, which this server
+	// holds no copy of, to the upstream's copy (WithLegalCatalog).
+	resolver upstreamResolver
+}
+
+// WithLegalCatalog lets an id written as a số hiệu or a document name
+// ("02/2011/QH13", "Luật Khiếu nại") that is no local document resolve
+// through the legal catalogue to the upstream's copy; only used when the
+// turn may read the upstream (WithUpstream inScope).
+func (t *ReadDocumentTool) WithLegalCatalog(catalog UpstreamReferenceCatalog, names LegalNameResolveFunc) *ReadDocumentTool {
+	t.resolver = upstreamResolver{catalog: catalog, names: names}
+	return t
 }
 
 // WithUpstream lets the tool read upstream documents ("tw-" ids from a
@@ -179,6 +191,11 @@ func (t *ReadDocumentTool) Execute(ctx context.Context, args json.RawMessage) (*
 
 	knowledge, chunk, err := t.resolveTarget(ctx, id)
 	if err != nil {
+		if t.resolver.configured() && t.upstream.enabled(ctx) && looksLikeDocumentReference(id) {
+			if result, rerr := t.readByReference(ctx, id, input, err); result != nil {
+				return result, rerr
+			}
+		}
 		return &types.ToolResult{Success: false, Error: err.Error()}, err
 	}
 
@@ -778,6 +795,50 @@ func formatParseStatus(status string) string {
 		return "Failed"
 	default:
 		return status
+	}
+}
+
+// readByReference serves an id written as a số hiệu or name with no local
+// document: the upstream's copy when the catalogue resolves it to one, the
+// candidates when it fits several, else the local error extended by what
+// the catalogue knows. nil when the catalogue failed (the caller then
+// returns the local error unchanged).
+func (t *ReadDocumentTool) readByReference(
+	ctx context.Context, reference string, input ReadDocumentInput, localErr error,
+) (*types.ToolResult, error) {
+	res, err := t.resolver.resolve(ctx, reference)
+	if err != nil {
+		logger.Warnf(ctx, "[Tool][ReadDocument] catalogue resolution of %q failed: %v", reference, err)
+		return nil, nil
+	}
+	switch {
+	case res.Chosen != nil:
+		params := types.FederationReadParams{
+			Offset: max(input.Offset, 0), Limit: min(max(input.Limit, 0), readDocumentMaxLimit),
+			Query: strings.TrimSpace(input.Query), Context: min(max(input.Context, 0), readDocumentMaxContext),
+		}
+		return readResolvedUpstream(ctx, t.upstream, ToolReadDocument, reference, res.Chosen, params), nil
+	case len(res.Candidates) > 0:
+		rows := make([]map[string]interface{}, 0, len(res.Candidates))
+		var b strings.Builder
+		fmt.Fprintf(&b, "<documents ambiguous=\"true\" reference=\"%s\" total=\"%d\">\n",
+			xmlEscape(reference), len(res.Candidates))
+		for _, m := range res.Candidates {
+			rows = append(rows, upstreamCandidateRow(m))
+			writeUpstreamCandidateXML(&b, m)
+		}
+		fmt.Fprintf(&b, "<hint>%q fits %d documents. %s</hint>\n</documents>", reference, len(res.Candidates),
+			upstreamCandidatesHint)
+		return &types.ToolResult{Success: true, Output: b.String(), Data: map[string]interface{}{
+			"display_type": "document_info",
+			"ambiguous":    true,
+			"reference":    reference,
+			"documents":    rows,
+			"total_docs":   int64(len(rows)),
+		}}, nil
+	default:
+		msg := localErr.Error() + "." + upstreamNotHeldNote(res.Unheld)
+		return &types.ToolResult{Success: false, Error: msg}, fmt.Errorf("%s", msg)
 	}
 }
 

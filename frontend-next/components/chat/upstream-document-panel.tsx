@@ -37,6 +37,8 @@ export type UpstreamDocTarget = {
 };
 
 const FOCUS_CONTEXT = 2;
+/** Room left above the cited passage when it is scrolled into view (px). */
+const FOCUS_SCROLL_OFFSET = 12;
 const PAGE_SIZE = 20;
 
 type Mode = "focus" | "full";
@@ -69,6 +71,11 @@ export function UpstreamDocumentPanel({
   const [readError, setReadError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const reqRef = useRef(0);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const focusRef = useRef<HTMLDivElement>(null);
+  // the reference whose cited passage was already brought into view: once
+  // per opened reference, not on every render or "load more"
+  const scrolledForRef = useRef<UpstreamDocTarget | null>(null);
 
   const chunkId = isUpstreamId(target?.chunkId) ? target?.chunkId : undefined;
   const knowledgeId = isUpstreamId(target?.knowledgeId) ? target?.knowledgeId : undefined;
@@ -132,6 +139,18 @@ export function UpstreamDocumentPanel({
     };
   }, [target, mode, activeId, nonce, load]);
 
+  // The focus page opens with context passages above the cited one: bring
+  // the cited passage to the top of the panel's scroll area once it is there.
+  useEffect(() => {
+    if (!target || mode !== "focus" || scrolledForRef.current === target) return;
+    const box = scrollRef.current;
+    const el = focusRef.current;
+    if (!box || !el) return;
+    scrolledForRef.current = target;
+    const top = el.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
+    box.scrollTop = Math.max(0, top - FOCUS_SCROLL_OFFSET);
+  }, [target, mode, rows]);
+
   const showFull = () => {
     if (!docId) return;
     setRows([]);
@@ -185,7 +204,7 @@ export function UpstreamDocumentPanel({
             </span>
           </div>
 
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
+          <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
             <div className="caption-uppercase mb-3 text-muted-soft">
               {mode === "focus" ? t("upstream.doc.citedPassage") : t("upstream.doc.fullText")}
             </div>
@@ -211,18 +230,25 @@ export function UpstreamDocumentPanel({
             )}
 
             <div className="flex flex-col gap-4">
-              {rows.map((r, i) => {
-                const focus = mode === "focus" && (r.role === "focus" || (chunkId && r.chunk_id === chunkId));
-                return (
-                  <div
-                    key={r.chunk_id || `${r.chunk_index ?? "c"}-${i}`}
-                    className={`max-w-[640px] ${focus ? "rounded-md2 border-l-2 border-info bg-info-surface/40 py-1 pl-3" : ""}`}
-                  >
-                    {r.legal_cite && <div className="caption mb-1 font-medium text-muted">{r.legal_cite}</div>}
-                    <Markdown text={r.content ?? ""} />
-                  </div>
-                );
-              })}
+              {(() => {
+                // the first focus row takes the scroll anchor
+                let anchored = false;
+                return rows.map((r, i) => {
+                  const focus = mode === "focus" && (r.role === "focus" || (chunkId && r.chunk_id === chunkId));
+                  const anchor = Boolean(focus) && !anchored;
+                  if (anchor) anchored = true;
+                  return (
+                    <div
+                      key={r.chunk_id || `${r.chunk_index ?? "c"}-${i}`}
+                      ref={anchor ? focusRef : undefined}
+                      className={`max-w-[640px] ${focus ? "rounded-md2 border-l-2 border-info bg-info-surface/40 py-1 pl-3" : ""}`}
+                    >
+                      {r.legal_cite && <div className="caption mb-1 font-medium text-muted">{r.legal_cite}</div>}
+                      <Markdown text={r.content ?? ""} />
+                    </div>
+                  );
+                });
+              })()}
             </div>
 
             {!error && (rows.length > 0 || readError) && (
