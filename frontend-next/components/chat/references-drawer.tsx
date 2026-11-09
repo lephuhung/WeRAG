@@ -5,6 +5,8 @@ import { SlidePanel, SlidePanelHeader } from "@/components/slide-panel";
 import { IconDoc } from "@/components/icons";
 import { Markdown } from "@/components/markdown";
 import { getChunkByIdOnly } from "@/lib/api/knowledge";
+import { isUpstreamId, isUpstreamRef, safeHttpUrl } from "@/lib/api/upstream";
+import { UpstreamOriginBadge } from "@/components/chat/upstream-badge";
 import { copyToClipboard } from "@/lib/clipboard";
 import { useT } from "@/lib/i18n";
 
@@ -18,7 +20,11 @@ export type KnowledgeReferenceItem = {
   chunk_id?: string;
   chunk_index?: number;
   chunk_type?: string;
+  /** Upstream passages: origin "upstream", origin_label, knowledge_base_name,
+   * legal_cite, legal_document_id, source_url (internal/agent/act.go). */
   metadata?: Record<string, string>;
+  /** "upstream" for a passage of the central legal store. */
+  knowledge_source?: string;
   score?: number;
 };
 
@@ -31,11 +37,14 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
   onClose,
   references = [],
   activeKey,
+  onOpenUpstream,
 }: {
   open: boolean;
   onClose: () => void;
   references?: KnowledgeReferenceItem[];
   activeKey?: string | null;
+  /** Opens an upstream passage's document through this server. */
+  onOpenUpstream?: (ref: KnowledgeReferenceItem) => void;
 }) {
   const { t } = useT();
   const [copied, setCopied] = useState(false);
@@ -54,9 +63,12 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
   // Lazy-load ONLY the selected chunk ID if content is not already present
   const currentChunkId = currentRef ? currentRef.chunk_id || currentRef.id : null;
   const hasEmbeddedContent = Boolean(currentRef?.content && currentRef.content.trim());
+  // Upstream ("tw-") ids exist only on the central store: never ask the
+  // local chunk API for them.
+  const upstream = isUpstreamRef(currentRef);
 
   useEffect(() => {
-    if (!open || !currentChunkId || hasEmbeddedContent) return;
+    if (!open || !currentChunkId || hasEmbeddedContent || upstream || isUpstreamId(currentChunkId)) return;
 
     // Already cached
     if (chunkContentMap[currentChunkId] !== undefined) return;
@@ -95,7 +107,7 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
     return () => {
       alive = false;
     };
-  }, [open, currentChunkId, hasEmbeddedContent, chunkContentMap]);
+  }, [open, currentChunkId, hasEmbeddedContent, upstream, chunkContentMap]);
 
   const handleCopy = async (text: string) => {
     if (!text) return;
@@ -115,8 +127,12 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
   const isWeb = currentRef?.chunk_type === "web_search" || Boolean(currentRef?.metadata?.url);
   const webUrl = currentRef?.metadata?.url || (currentRef?.id?.startsWith("http") ? currentRef.id : undefined);
 
+  const kbName = upstream ? currentRef?.metadata?.knowledge_base_name : undefined;
+  const legalCite = upstream ? currentRef?.metadata?.legal_cite : undefined;
+  const upstreamSourceUrl = upstream ? safeHttpUrl(currentRef?.metadata?.source_url) : undefined;
+
   const fetchedText = currentChunkId ? chunkContentMap[currentChunkId] : undefined;
-  const isLoading = currentChunkId === loadingChunkId;
+  const isLoading = !upstream && currentChunkId === loadingChunkId;
   const contentText = (currentRef?.content || fetchedText || "").trim();
   // Parse the markdown after the open frame paints, so the slide-in starts
   // right away instead of waiting on marked + highlight.js + KaTeX.
@@ -151,6 +167,7 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
                 <span className="truncate text-[13.5px] font-medium text-ink" title={title}>
                   {title}
                 </span>
+                {upstream && <UpstreamOriginBadge />}
                 {currentRef.score !== undefined && (
                   <span className="shrink-0 rounded-md2 bg-success-surface px-2 py-0.5 text-[11.5px] font-semibold text-success">
                     {(currentRef.score * 100).toFixed(0)}%
@@ -200,7 +217,18 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
                   </a>
                 )}
 
-                {!isWeb && currentRef.knowledge_base_id && (
+                {upstream && onOpenUpstream && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenUpstream(currentRef)}
+                    className="flex items-center gap-1 rounded-lg border border-hairline bg-surface-card px-2.5 py-1 text-[12px] text-muted hover:text-ink hover:border-ink/30 transition-colors cursor-pointer"
+                    title={t("upstream.ref.openDocTitle")}
+                  >
+                    <span>{t("upstream.ref.openDoc")}</span>
+                  </button>
+                )}
+
+                {!isWeb && !upstream && currentRef.knowledge_base_id && !isUpstreamId(currentRef.knowledge_base_id) && (
                   <a
                     href={`/platform/knowledge-bases/${currentRef.knowledge_base_id}${
                       currentRef.knowledge_id ? `?knowledge_id=${currentRef.knowledge_id}` : ""
@@ -220,6 +248,23 @@ export const ReferencesDrawer = memo(function ReferencesDrawer({
                 )}
               </div>
             </div>
+
+            {upstream && (kbName || legalCite || upstreamSourceUrl) && (
+              <div className="-mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-[12px] text-muted">
+                {kbName && <span className="truncate">{kbName}</span>}
+                {legalCite && <span className="font-medium text-body">{legalCite}</span>}
+                {upstreamSourceUrl && (
+                  <a
+                    href={upstreamSourceUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ml-auto text-info hover:underline"
+                  >
+                    {t("upstream.doc.openVbpl")}
+                  </a>
+                )}
+              </div>
+            )}
 
             {/* Markdown Content (No outer border box) */}
             <div className="select-text pt-2 text-ink leading-relaxed">
