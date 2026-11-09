@@ -1456,8 +1456,10 @@ func (s *agentService) registerTools(
 	// agent too: the legal catalogue is public law, read-only and the same
 	// for every tenant.
 	if s.legalCatalog != nil {
-		registry.RegisterTool(tools.NewCheckLegalStatusTool(s.legalCatalog))
-		registry.RegisterTool(tools.NewFindRelatedLegalDocumentsTool(s.legalCatalog))
+		// an upstream copy is offered for reading only when this turn may
+		// read the upstream (the same flag read_document admits tw- ids on)
+		registry.RegisterTool(tools.NewCheckLegalStatusTool(s.legalCatalog).WithUpstreamReadable(upstreamOn))
+		registry.RegisterTool(tools.NewFindRelatedLegalDocumentsTool(s.legalCatalog).WithUpstreamReadable(upstreamOn))
 	}
 	// people_lookup is PII. It is registered only when the deployment
 	// enabled PEOPLE_SEARCH_* AND the caller is a system admin — mirroring
