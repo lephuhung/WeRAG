@@ -132,11 +132,22 @@ func (u *Upstream) config(ctx context.Context) (config, bool) {
 	if err != nil {
 		return config{}, false
 	}
+	return config{base: base, key: key, timeout: u.CallTimeout(ctx)}, true
+}
+
+// CallTimeout is the timeout one search, read or request is given
+// (federation.upstream_timeout_ms, default
+// types.FederationUpstreamTimeoutDefaultMS); callers that wait on a call in
+// the background size their own wait from it.
+func (u *Upstream) CallTimeout(ctx context.Context) time.Duration {
+	if u == nil || u.settings == nil {
+		return time.Duration(types.FederationUpstreamTimeoutDefaultMS) * time.Millisecond
+	}
 	ms := u.settings.GetInt(ctx, types.FederationUpstreamTimeoutSetting, "", types.FederationUpstreamTimeoutDefaultMS)
 	if ms <= 0 {
 		ms = types.FederationUpstreamTimeoutDefaultMS
 	}
-	return config{base: base, key: key, timeout: time.Duration(ms) * time.Millisecond}, true
+	return time.Duration(ms) * time.Millisecond
 }
 
 // ParseUpstreamURL validates an upstream base URL

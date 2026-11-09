@@ -626,7 +626,8 @@ var registry = map[string]settingSpec{
 	types.FederationUpstreamTimeoutSetting: {
 		Type: "int", EnvName: "", Default: int64(types.FederationUpstreamTimeoutDefaultMS), Category: "federation",
 		Description: "Thời gian chờ tối đa (mili giây) cho một lượt tìm kiếm, đọc văn bản hay báo thiếu văn bản gửi lên máy chủ cấp trên; " +
-			"quá thời gian thì lượt hỏi chạy tiếp với kho tại chỗ và có cảnh báo. Có hiệu lực ngay.",
+			"quá thời gian thì lượt hỏi chạy tiếp với kho tại chỗ và có cảnh báo. Mặc định 10000 (10 giây): một lượt tìm trên toàn kho trung ương mất khoảng 4–5 giây. " +
+			"Có hiệu lực ngay.",
 	},
 	types.FederationSyncTimeSetting: {
 		Type: "string", EnvName: "", Default: types.FederationSyncTimeDefault, Category: "federation",

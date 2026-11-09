@@ -94,7 +94,7 @@ func TestFederationSyncStateRowIsHiddenAndReadOnly(t *testing.T) {
 		t.Fatal("internal sync state writable through the settings API")
 	}
 	// defaults of the registry
-	if got := svc.GetInt(ctx, types.FederationUpstreamTimeoutSetting, "", types.FederationUpstreamTimeoutDefaultMS); got != 4000 {
+	if got := svc.GetInt(ctx, types.FederationUpstreamTimeoutSetting, "", types.FederationUpstreamTimeoutDefaultMS); got != 10000 {
 		t.Fatalf("timeout default %d", got)
 	}
 }

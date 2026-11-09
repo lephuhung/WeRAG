@@ -25,8 +25,10 @@ const (
 	// FederationUpstreamTimeoutSetting is the time one search or read may
 	// take before the turn goes on without the upstream, in milliseconds.
 	FederationUpstreamTimeoutSetting = "federation.upstream_timeout_ms"
-	// FederationUpstreamTimeoutDefaultMS is its built-in default.
-	FederationUpstreamTimeoutDefaultMS = 4000
+	// FederationUpstreamTimeoutDefaultMS is its built-in default: one
+	// federation search over the full national corpus costs 4–5 s on the
+	// central server (BM25 + rerank + name lookups), so 10 s leaves room.
+	FederationUpstreamTimeoutDefaultMS = 10000
 )
 
 // FederationUpstreamIDPrefix marks an id (chunk, knowledge, knowledge base)

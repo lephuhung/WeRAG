@@ -62,6 +62,26 @@ type ListDocumentsTool struct {
 	BaseTool
 	knowledgeService interfaces.KnowledgeService
 	searchTargets    types.SearchTargets
+	// upstreamHint: this turn may read the upstream, whose documents this
+	// tool never lists (WithUpstreamHint).
+	upstreamHint bool
+}
+
+// listDocumentsUpstreamHint closes a listing when the turn may read the
+// upstream: the national documents are not in the local bases, and the
+// model must not conclude from an empty list that a law is missing. It is
+// a tool result, not part of the description, so the tool definitions stay
+// byte-identical (prompt-cache stable) whatever the turn's scope.
+const listDocumentsUpstreamHint = "Văn bản pháp luật trung ương không nằm trong các kho này mà ở \"" +
+	UpstreamOriginLabel + "\" (máy chủ cấp trên): tìm bằng search_knowledge hoặc check_legal_status, mở bằng " +
+	"read_document hoặc search_document_section theo số hiệu (document_number) hoặc theo mã tw-…."
+
+// WithUpstreamHint makes the result say where the national documents are
+// when inScope (the turn may read the upstream); the listing itself stays
+// local.
+func (t *ListDocumentsTool) WithUpstreamHint(inScope bool) *ListDocumentsTool {
+	t.upstreamHint = inScope
+	return t
 }
 
 // NewListDocumentsTool creates a new list_documents tool.
@@ -87,7 +107,11 @@ func (t *ListDocumentsTool) Execute(ctx context.Context, args json.RawMessage) (
 			fmt.Errorf("missing knowledge_base_id")
 	}
 	if err := validateKnowledgeBaseIDsInSearchTargets(t.searchTargets, []string{kbID}); err != nil {
-		return &types.ToolResult{Success: false, Error: err.Error()}, err
+		msg := err.Error()
+		if t.upstreamHint {
+			msg += "\n" + listDocumentsUpstreamHint
+		}
+		return &types.ToolResult{Success: false, Error: msg}, err
 	}
 	if t.knowledgeService == nil {
 		return &types.ToolResult{Success: false, Error: "knowledge service is unavailable"},
@@ -176,6 +200,10 @@ func (t *ListDocumentsTool) Execute(ctx context.Context, args json.RawMessage) (
 		} else if total == 0 {
 			output = fmt.Sprintf("Knowledge base %s has no documents.", kbID)
 		}
+	}
+	if t.upstreamHint {
+		output += "\n" + listDocumentsUpstreamHint
+		data["upstream_hint"] = listDocumentsUpstreamHint
 	}
 	return &types.ToolResult{Success: true, Output: output, Data: data}, nil
 }

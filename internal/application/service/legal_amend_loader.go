@@ -118,6 +118,9 @@ type legalAmendLoader struct {
 	// names memoises ResolveLegalDocumentName by name, date and amender
 	names   map[string]legalNameMemo
 	namesMu sync.Mutex
+	// nameRows shares the catalogue rows of name lookups across the load
+	// (legalNameRowsMemo); nil when the loader was built without it.
+	nameRows *legalNameRowsMemo
 	// cites memoises FindCitations by text (headings repeat per entry)
 	cites map[string][]vietnamese_legal.Citation
 	// bases are the title bases of the targets, by catalogue id
@@ -159,7 +162,7 @@ func LoadLegalAmendmentsWith(ctx context.Context, db *gorm.DB, scopeKBs, chunkID
 		loc = time.UTC
 	}
 	l := &legalAmendLoader{ctx: ctx, db: db.WithContext(ctx), loc: loc, allowed: map[string]bool{},
-		catalog: map[string]*legalCatalogRow{}, byKey: map[string][]*legalCatalogRow{}, names: map[string]legalNameMemo{},
+		catalog: map[string]*legalCatalogRow{}, byKey: map[string][]*legalCatalogRow{}, names: map[string]legalNameMemo{}, nameRows: &legalNameRowsMemo{},
 		cites: map[string][]vietnamese_legal.Citation{}, bases: map[string]string{}}
 	for _, id := range allowedKBs {
 		l.allowed[id] = true
@@ -2075,7 +2078,7 @@ func (l *legalAmendLoader) lookupName(name string, issued time.Time, amenderID s
 	if m, hit := legalNameCache.get(key); hit {
 		memo.m = m
 	} else {
-		memo.m, memo.err = ResolveLegalDocumentName(l.ctx, l.db, LegalNameQuery{Name: name, At: issued, AmenderID: amenderID})
+		memo.m, memo.err = resolveLegalDocumentName(l.ctx, l.db, LegalNameQuery{Name: name, At: issued, AmenderID: amenderID}, l.nameRows)
 		if memo.err == nil {
 			legalNameCache.put(key, memo.m)
 		}

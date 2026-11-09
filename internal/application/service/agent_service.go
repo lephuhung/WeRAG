@@ -8,6 +8,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	legalskillassets "github.com/Tencent/WeKnora/examples/skills"
 	"github.com/Tencent/WeKnora/internal/agent"
@@ -82,6 +83,66 @@ func agentHasKnowledgeScope(config *types.AgentConfig) bool {
 // re-check Enabled on every call (settings are live).
 func (s *agentService) upstreamInScope(ctx context.Context, config *types.AgentConfig) bool {
 	return config != nil && config.PublicClassScope && s.upstream != nil && s.upstream.Enabled(ctx)
+}
+
+// upstreamReferenceCatalog is the catalogue read_document and
+// search_document_section resolve a số hiệu / name through to the upstream's
+// copy; nil (resolution off, behaviour as before) unless the turn may read
+// the upstream.
+func (s *agentService) upstreamReferenceCatalog(upstreamOn bool) tools.UpstreamReferenceCatalog {
+	if !upstreamOn || s.legalCatalog == nil {
+		return nil
+	}
+	return s.legalCatalog
+}
+
+// legalNameResolver resolves a document cited by name to the catalogue law
+// of that name in force today (ResolveLegalDocumentName); a name the reader
+// had to shorten is a guess and resolves to nothing. nil unless the turn may
+// read the upstream.
+func (s *agentService) legalNameResolver(upstreamOn bool) tools.LegalNameResolveFunc {
+	if !upstreamOn || s.db == nil {
+		return nil
+	}
+	db := s.db
+	return func(ctx context.Context, name string) (*types.LegalDocument, []*types.LegalDocument, error) {
+		m, err := ResolveLegalDocumentName(ctx, db, LegalNameQuery{Name: name, At: time.Now()})
+		if err != nil {
+			return nil, nil, err
+		}
+		if m.Trimmed {
+			return nil, nil, nil
+		}
+		if m.Resolution == LegalNameUnique && m.Chosen != nil {
+			return m.Chosen, nil, nil
+		}
+		// candidates still in force (by the catalogue dates) first; the
+		// expired ones only when nothing else fits
+		var current, expired []*types.LegalDocument
+		seen := map[string]bool{}
+		for _, c := range m.Candidates {
+			if c.Document == nil {
+				continue
+			}
+			key := c.Document.NumberKey
+			if key == "" {
+				key = "id:" + c.Document.ID
+			}
+			if seen[key] {
+				continue
+			}
+			seen[key] = true
+			if c.State == LegalNameExpired {
+				expired = append(expired, c.Document)
+			} else {
+				current = append(current, c.Document)
+			}
+		}
+		if len(current) == 0 {
+			current = expired
+		}
+		return nil, current, nil
+	}
 }
 
 // knowledgeBaseScopesForPrompt returns the KB IDs to show in runtime_context
@@ -1286,9 +1347,11 @@ func (s *agentService) registerTools(
 		case tools.ToolReadDocument:
 			toolToRegister = tools.NewReadDocumentTool(s.knowledgeService, s.chunkService, config.SearchTargets).
 				WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets))).
-				WithUpstream(s.upstream, upstreamOn)
+				WithUpstream(s.upstream, upstreamOn).
+				WithLegalCatalog(s.upstreamReferenceCatalog(upstreamOn), s.legalNameResolver(upstreamOn))
 		case tools.ToolListDocuments:
-			toolToRegister = tools.NewListDocumentsTool(s.knowledgeService, config.SearchTargets)
+			toolToRegister = tools.NewListDocumentsTool(s.knowledgeService, config.SearchTargets).
+				WithUpstreamHint(upstreamOn)
 		case tools.ToolQueryKnowledgeGraph:
 			toolToRegister = tools.NewQueryKnowledgeGraphTool(s.knowledgeBaseService, config.SearchTargets).
 				WithKnowledgeScope(s.knowledgeService).
@@ -1444,7 +1507,8 @@ func (s *agentService) registerTools(
 		registry.RegisterTool(tools.NewSearchDocumentSectionTool(
 			s.knowledgeService, s.chunkService, config.SearchTargets).
 			WithCurrentWording(s.legalWordingFunc(searchTargetKBIDs(config.SearchTargets))).
-			WithUpstream(s.upstream, upstreamOn))
+			WithUpstream(s.upstream, upstreamOn).
+			WithLegalCatalog(s.upstreamReferenceCatalog(upstreamOn), s.legalNameResolver(upstreamOn)))
 	}
 	// resolve_abbreviation rides on every agent: the dictionary is global,
 	// expansion is read-only, and suggestions stay inactive until an admin

@@ -159,7 +159,7 @@ Số đoạn đưa cho mô hình không đổi, nên ngân sách ngữ cảnh kh
 
 ### 4.4 Khi không hỏi lên được (Q4)
 
-- Hết thời gian chờ (mặc định đề xuất 4 giây) hoặc lỗi: lượt tìm vẫn trả
+- Hết thời gian chờ (mặc định 10 giây — một lượt tìm trên toàn kho trung ương mất 4–5 giây; ban đầu đề xuất 4 giây, quá ngắn khi thử với toàn bộ kho) hoặc lỗi: lượt tìm vẫn trả
   kết quả kho tỉnh, kèm cờ `upstream_unavailable` trong dữ liệu công cụ.
 - **Mã chèn câu cảnh báo cố định** vào câu trả lời: chưa tra được kho pháp
   luật trung ương, nội dung dưới đây chỉ dựa trên tài liệu tại tỉnh. Cổng
@@ -296,8 +296,10 @@ bản) trên cặp hai máy; đường truyền VPN thật; nhiều tỉnh cùng
 Máy chủ tỉnh là một bản cài mới. Những thứ dưới đây trên dev có sẵn do lịch
 sử, bản cài mới phải làm tay:
 
-1. **Migration**: chạy đủ đến `000194`. Bản này sửa lỗi cài mới: trước đó
-   hồ sơ cấu hình chiếm id 10000 và tổ chức nền tảng không được tạo.
+1. **Migration**: chạy đủ đến `000195`. `000194` sửa lỗi cài mới: trước đó
+   hồ sơ cấu hình chiếm id 10000 và tổ chức nền tảng không được tạo;
+   `000195` thêm chỉ mục tra tên văn bản (`legal_documents`) — cần cho cả
+   máy chủ chính.
 2. **SuperAdmin đầu tiên**: đặt `WEKNORA_BOOTSTRAP_SYSTEM_ADMIN_EMAIL`, đăng
    ký tài khoản đó, khởi động lại; tài khoản thành quản trị của tổ chức
    nền tảng 10000.
@@ -313,7 +315,8 @@ sử, bản cài mới phải làm tay:
    `federation.rerank_model_id`.
 6. **Phía tỉnh**: trang "Liên máy chủ" → nhập địa chỉ máy chủ chính và
    khoá, bấm kiểm tra kết nối; lần đồng bộ danh mục đầu tự chạy trong
-   khoảng một phút.
+   khoảng một phút. Thời gian chờ để mặc định 10000 ms (một lượt tìm
+   trên toàn kho trung ương mất 4–5 giây); qua VPN chậm thì tăng lên.
 7. **Văn bản của tỉnh**: đặt `VBPL_PROVINCE_IDS` cho container `vbpl-sync`
    (crawl `--province`, nhập `-merge -province-mode`); tạo KB công khai của
    tỉnh và nạp như ở máy chủ chính.

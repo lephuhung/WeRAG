@@ -116,6 +116,12 @@ func (r upstreamReader) admits(ctx context.Context, id string) bool {
 	return authorizeUpstreamID(r.up != nil && r.inScope && !types.NoUpstreamFanOut(ctx) && r.up.Enabled(ctx), id) == nil
 }
 
+// enabled reports whether this turn may read the upstream at all (admits
+// for any id).
+func (r upstreamReader) enabled(ctx context.Context) bool {
+	return r.up != nil && r.inScope && !types.NoUpstreamFanOut(ctx) && r.up.Enabled(ctx)
+}
+
 // FetchUpstreamDocument reads an upstream document (id with or without
 // the prefix) through the shared short-lived cache and returns a copy whose
 // ids (Document and every id key of Data) carry the prefix, plus the

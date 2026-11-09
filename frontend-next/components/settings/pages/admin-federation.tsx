@@ -140,7 +140,7 @@ function outcomeLabel(t: T, outcome: string): string {
 type Form = { url: string; timeout: string; syncTime: string };
 
 function formFrom(s: FederationSettingsView): Form {
-  return { url: s.upstream_url ?? "", timeout: String(s.upstream_timeout_ms ?? 4000), syncTime: s.sync_time || "04:00" };
+  return { url: s.upstream_url ?? "", timeout: String(s.upstream_timeout_ms ?? 10000), syncTime: s.sync_time || "04:00" };
 }
 
 /* ---------- page ---------- */

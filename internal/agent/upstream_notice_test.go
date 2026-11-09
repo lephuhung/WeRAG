@@ -195,3 +195,20 @@ func TestUpstreamRowsAsReferencesAndHistory(t *testing.T) {
 	steps := []types.AgentStep{{ToolCalls: []types.ToolCall{{Result: &types.ToolResult{Success: true, Data: data}}}}}
 	assert.Equal(t, []string{"c-local"}, toolResultChunkIDs(steps), "no history lookup with upstream ids")
 }
+
+// A section read by số hiệu carries no id argument: the resolved upstream
+// copy (Data["knowledge_id"]) keys it, so a failed attempt counts and a
+// later successful read of that copy by its tw- id supersedes it.
+func TestUpstreamAttemptsLeftGapByDocumentNumber(t *testing.T) {
+	section := agenttools.ToolSearchDocumentSection
+	byNumber := func(ok bool) types.ToolCall {
+		c := upstreamRead(section, "document_number", "02/2011/QH13", ok)
+		c.Args["section"] = "Điều 28"
+		c.Result.Data["knowledge_id"] = "tw-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
+		return c
+	}
+	assert.True(t, upstreamAttemptsLeftGap([]types.AgentStep{{ToolCalls: []types.ToolCall{byNumber(false)}}}))
+	assert.False(t, upstreamAttemptsLeftGap([]types.AgentStep{{ToolCalls: []types.ToolCall{byNumber(true)}}}))
+	retried := upstreamRead(section, "knowledge_id", "TW-0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", true)
+	assert.False(t, upstreamAttemptsLeftGap([]types.AgentStep{{ToolCalls: []types.ToolCall{byNumber(false), retried}}}))
+}

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -309,4 +310,52 @@ func TestResolveLegalDocumentNameTrimmed(t *testing.T) {
 	if got := h.amendedNumber(legalHistoryDoc{Number: "y", IssueDate: "2025-01-01"}, "Luật Đất đai như sau"); got != "31/2024/QH15" {
 		t.Errorf("read-on name = %q", got)
 	}
+}
+
+// A search whose results cite the same law by name from several amending
+// documents reads that law's catalogue candidates once per pass, and every
+// name still resolves exactly as an unmemoised lookup does.
+func TestLegalHistoryNameLookupsShareCatalogueRows(t *testing.T) {
+	db := legalNameTestDB(t)
+	var nameQueries int
+	require.NoError(t, db.Callback().Query().After("gorm:query").Register("count_name_queries", func(tx *gorm.DB) {
+		if strings.Contains(tx.Statement.SQL.String(), "lower(doc_type)") {
+			nameQueries++
+		}
+	}))
+	type cite struct {
+		amender legalHistoryDoc
+		name    string
+	}
+	var cites []cite
+	for i, date := range []string{"2026-08-01", "2026-01-15", "2025-03-01", "2019-05-01", "2014-09-01", "2026-09-09"} {
+		cites = append(cites,
+			cite{legalHistoryDoc{Number: fmt.Sprintf("%d/2026/NĐ-CP", i+1), IssueDate: date}, "Luật An ninh mạng"},
+			cite{legalHistoryDoc{Number: fmt.Sprintf("%d/2026/TT-BTC", i+1), IssueDate: date}, "Luật Đấu thầu"})
+	}
+	cites = append(cites, cite{legalHistoryDoc{Number: "x", ExternalID: "amender", IssueDate: "2026-03-01"}, "Luật Đấu thầu"})
+
+	// unmemoised: one candidate query per (amender, name)
+	want := make([]string, len(cites))
+	for i, c := range cites {
+		at, _ := time.Parse("2006-01-02", c.amender.IssueDate)
+		m, err := ResolveLegalDocumentName(context.Background(), db, LegalNameQuery{Name: c.name, At: at, AmenderID: c.amender.ExternalID})
+		require.NoError(t, err)
+		if m.Chosen != nil && !m.Trimmed {
+			want[i] = m.Chosen.DocumentNumber
+		}
+	}
+	require.Equal(t, len(cites)-1, nameQueries, "the recorded relation answers the last one without a name query")
+
+	// one pass: one candidate query per (doc type, title fragment) — on
+	// SQLite the fragment is filtered in Go, so both laws share one query
+	// here; on Postgres it is one per name
+	nameQueries = 0
+	h := &legalHistory{amended: map[string]string{}, ctx: context.Background(), db: db}
+	for i, c := range cites {
+		require.Equal(t, want[i], h.amendedNumber(c.amender, c.name), "%s cites %s", c.amender.Number, c.name)
+	}
+	require.Equal(t, 1, nameQueries)
+	require.Contains(t, want, "116/2025/QH15")
+	require.Contains(t, want, "43/2013/QH13")
 }
