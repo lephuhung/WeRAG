@@ -356,6 +356,19 @@ func TestFederatedSearchUnavailable(t *testing.T) {
 	assert.Equal(t, "unavailable", st["reason"])
 }
 
+// Nothing found locally and an unreachable upstream: the stage ends in
+// ErrSearchNothing with the turn marked, which sends the session to the
+// fixed "central store unreachable" reply (handleFallbackResponse), the
+// same outcome as the agent's upstream gap gate.
+func TestFederatedSearchUnavailableAndNothingLocal(t *testing.T) {
+	up := &pipeUpstream{enabled: true, err: types.ErrFederationUpstreamUnavailable}
+	search := &PluginSearch{knowledgeBaseService: &pipeKBService{}, upstream: up}
+	cm := fedChatManage(true)
+	assert.Equal(t, ErrSearchNothing, runSearch(t, context.Background(), search, cm))
+	assert.Empty(t, cm.SearchResult)
+	assert.True(t, cm.UpstreamUnavailable())
+}
+
 // No local base in scope but the upstream is: the search still runs.
 func TestFederatedSearchZeroLocalBases(t *testing.T) {
 	up := &pipeUpstream{enabled: true, resp: fedResponse()}

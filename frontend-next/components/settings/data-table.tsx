@@ -60,7 +60,8 @@ export function DataTable<T>({
   const { t } = useT();
   return (
     <div className="card overflow-x-auto shadow-sm">
-      <table className={`w-full ${minWidth} border-collapse text-left`}>
+      {/* an empty table drops its min width: the empty text stays in view on a phone */}
+      <table className={`w-full ${showEmpty ? "" : minWidth} border-collapse text-left`}>
         {caption ? <caption className="sr-only">{caption}</caption> : null}
         <thead>
           <tr className="caption-uppercase border-b border-hairline bg-surface-strong/30 text-muted">

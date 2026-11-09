@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import { useT, type LocaleKey } from "@/lib/i18n";
 import { formatDateTime, vnParts } from "@/lib/datetime";
+import { formatCount } from "@/lib/context-usage";
 import { getSystemSetting, updateSystemSetting } from "@/lib/api/system";
 import {
   FEDERATION_ERROR_KINDS,
@@ -257,7 +258,7 @@ export default function AdminFederation() {
 /* ---------- (a) upstream connection ---------- */
 
 function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; onSaved: () => Promise<void> }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const toast = useToast();
   const confirm = useConfirm();
   const settings = status.settings;
@@ -270,6 +271,16 @@ function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; o
   const [testing, setTesting] = useState(false);
   const [test, setTest] = useState<FederationProbeResult | null>(null);
   const [testError, setTestError] = useState("");
+
+  /* an edit makes the last connection test stale: its notice goes */
+  const clearTest = () => {
+    setTest(null);
+    setTestError("");
+  };
+  const editForm = (next: Form) => {
+    setForm(next);
+    clearTest();
+  };
 
   const keyMasked = settings.upstream_key_set ? settings.upstream_key : "";
   const showKeyInput = !keyMasked || keyEditing;
@@ -360,7 +371,7 @@ function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; o
             autoComplete="off"
             spellCheck={false}
             aria-invalid={!!urlErr}
-            onChange={(e) => setForm({ ...form, url: e.target.value })}
+            onChange={(e) => editForm({ ...form, url: e.target.value })}
           />
           {urlErr ? <p className="caption mt-1 text-error">{t(urlErr)}</p> : <p className="caption mt-1 text-muted-soft">{t("fed.urlHint")}</p>}
         </div>
@@ -378,7 +389,10 @@ function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; o
                 value={keyInput}
                 placeholder={keyMasked ? t("fed.keyNewPlaceholder") : t("fed.keyPlaceholder")}
                 aria-invalid={!!keyErr}
-                onChange={(e) => setKeyInput(e.target.value)}
+                onChange={(e) => {
+                  setKeyInput(e.target.value);
+                  clearTest();
+                }}
               />
               {keyEditing && (
                 <button
@@ -388,6 +402,7 @@ function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; o
                   onClick={() => {
                     setKeyEditing(false);
                     setKeyInput("");
+                    clearTest();
                   }}
                 >
                   {t("common.cancel")}
@@ -421,7 +436,7 @@ function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; o
             step={100}
             value={form.timeout}
             aria-invalid={!!timeoutErr}
-            onChange={(e) => setForm({ ...form, timeout: e.target.value })}
+            onChange={(e) => editForm({ ...form, timeout: e.target.value })}
           />
           {timeoutErr ? <p className="caption mt-1 text-error">{t(timeoutErr)}</p> : <p className="caption mt-1 text-muted-soft">{t("fed.timeoutHint")}</p>}
         </div>
@@ -436,7 +451,7 @@ function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; o
             inputMode="numeric"
             maxLength={5}
             aria-invalid={!!syncErr}
-            onChange={(e) => setForm({ ...form, syncTime: e.target.value })}
+            onChange={(e) => editForm({ ...form, syncTime: e.target.value })}
           />
           {syncErr ? <p className="caption mt-1 text-error">{t(syncErr)}</p> : <p className="caption mt-1 text-muted-soft">{t("fed.syncTimeHint")}</p>}
         </div>
@@ -469,7 +484,11 @@ function UpstreamSettingsCard({ status, onSaved }: { status: FederationStatus; o
             {t("fed.testOk", { version: test.health.server_version || "—", contract: test.health.contract_version })}
           </span>
           <span className="block">
-            {t("fed.testCounts", { documents: test.health.documents, relations: test.health.relations, holdings: test.health.holdings })}
+            {t("fed.testCounts", {
+              documents: formatCount(test.health.documents, locale),
+              relations: formatCount(test.health.relations, locale),
+              holdings: formatCount(test.health.holdings, locale),
+            })}
           </span>
         </Notice>
       )}
@@ -600,9 +619,9 @@ function SyncCard({
       {cat && (
         <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
           <Stat label={t("fed.cat.documents")} main={cat.local_documents + cat.upstream_documents}
-            sub={t("fed.cat.split", { local: cat.local_documents, upstream: cat.upstream_documents })} />
+            sub={t("fed.cat.split", { local: formatCount(cat.local_documents, locale), upstream: formatCount(cat.upstream_documents, locale) })} />
           <Stat label={t("fed.cat.relations")} main={cat.local_relations + cat.upstream_relations}
-            sub={t("fed.cat.split", { local: cat.local_relations, upstream: cat.upstream_relations })} />
+            sub={t("fed.cat.split", { local: formatCount(cat.local_relations, locale), upstream: formatCount(cat.upstream_relations, locale) })} />
           <Stat label={t("fed.cat.holdings")} main={cat.upstream_holdings} sub={t("fed.cat.holdingsHint")} />
         </div>
       )}
@@ -623,7 +642,7 @@ function SyncCard({
           <div className="caption-uppercase mb-2 text-muted">{t("fed.changes")}</div>
           <ChangesTable run={lastSuccess} />
           {!!lastSuccess.requests_closed && (
-            <p className="caption mt-2 text-muted">{t("fed.requestsClosed", { n: lastSuccess.requests_closed })}</p>
+            <p className="caption mt-2 text-muted">{t("fed.requestsClosed", { n: formatCount(lastSuccess.requests_closed, locale) })}</p>
           )}
         </div>
       )}
@@ -656,8 +675,8 @@ function SyncCard({
               }
             >
               {t("fed.refusedExplain", {
-                documents: lastRun.downloaded?.documents ?? 0,
-                relations: lastRun.downloaded?.relations ?? 0,
+                documents: formatCount(lastRun.downloaded?.documents ?? 0, locale),
+                relations: formatCount(lastRun.downloaded?.relations ?? 0, locale),
               })}
             </Notice>
           )}
@@ -668,17 +687,18 @@ function SyncCard({
 }
 
 function Stat({ label, main, sub }: { label: string; main: number; sub: string }) {
+  const { locale } = useT();
   return (
     <div className="min-w-0 rounded-lg border border-hairline px-4 py-3">
       <div className="caption-uppercase text-[10px] text-muted-soft">{label}</div>
-      <div className="display-sm mt-1 tabular-nums">{main.toLocaleString("vi-VN")}</div>
+      <div className="display-sm mt-1 tabular-nums">{formatCount(main, locale)}</div>
       <div className="caption mt-0.5 text-muted">{sub}</div>
     </div>
   );
 }
 
 function ChangesTable({ run }: { run: FederationSyncRun }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const stats = run.stats;
   if (!stats) return null;
   const rows: { key: string; label: string; c: LegalUpstreamApplyCount }[] = [
@@ -686,29 +706,57 @@ function ChangesTable({ run }: { run: FederationSyncRun }) {
     { key: "relations", label: t("fed.cat.relations"), c: stats.relations },
     { key: "holdings", label: t("fed.cat.holdings"), c: stats.holdings },
   ];
+  /* rows this server owns that the sync left alone: shown when there are any */
+  const showSkipped = rows.some((r) => (r.c?.skipped_local ?? 0) > 0);
+  const cols: { key: keyof LegalUpstreamApplyCount; header: string; muted?: boolean }[] = [
+    { key: "inserted", header: t("fed.col.inserted") },
+    { key: "updated", header: t("fed.col.updated") },
+    { key: "deleted", header: t("fed.col.deleted") },
+    { key: "unchanged", header: t("fed.col.unchanged"), muted: true },
+    ...(showSkipped ? [{ key: "skipped_local" as const, header: t("fed.col.skippedLocal"), muted: true }] : []),
+  ];
+  const n = (r: (typeof rows)[number], k: keyof LegalUpstreamApplyCount) => formatCount(r.c?.[k] ?? 0, locale);
   const num = "px-5 py-2.5 text-right tabular-nums text-[13.5px]";
   return (
-    <DataTable
-      minWidth="min-w-[460px]"
-      columns={[
-        { key: "kind", header: t("fed.col.kind") },
-        { key: "inserted", header: t("fed.col.inserted"), align: "right" },
-        { key: "updated", header: t("fed.col.updated"), align: "right" },
-        { key: "deleted", header: t("fed.col.deleted"), align: "right" },
-        { key: "unchanged", header: t("fed.col.unchanged"), align: "right" },
-      ]}
-      rows={rows}
-      rowKey={(r) => r.key}
-      renderRow={(r) => (
-        <>
-          <td className="px-5 py-2.5 text-[13.5px] text-ink">{r.label}</td>
-          <td className={num}>{r.c?.inserted ?? 0}</td>
-          <td className={num}>{r.c?.updated ?? 0}</td>
-          <td className={num}>{r.c?.deleted ?? 0}</td>
-          <td className={`${num} text-muted`}>{r.c?.unchanged ?? 0}</td>
-        </>
-      )}
-    />
+    <>
+      {/* phones: one stacked card per kind, no sideways scroll */}
+      <div className="card divide-y divide-hairline shadow-sm sm:hidden">
+        {rows.map((r) => (
+          <div key={r.key} className="px-4 py-3">
+            <div className="text-[13.5px] font-medium text-ink">{r.label}</div>
+            <dl className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-1 text-[13px]">
+              {cols.map((c) => (
+                <div key={c.key} className="flex min-w-0 items-baseline justify-between gap-2">
+                  <dt className="min-w-0 text-muted">{c.header}</dt>
+                  <dd className={`tabular-nums ${c.muted ? "text-muted" : "text-ink"}`}>{n(r, c.key)}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        ))}
+      </div>
+      <div className="hidden sm:block">
+        <DataTable
+          minWidth={showSkipped ? "min-w-[600px]" : "min-w-[460px]"}
+          columns={[
+            { key: "kind", header: t("fed.col.kind") },
+            ...cols.map((c) => ({ key: c.key, header: c.header, align: "right" as const })),
+          ]}
+          rows={rows}
+          rowKey={(r) => r.key}
+          renderRow={(r) => (
+            <>
+              <td className="px-5 py-2.5 text-[13.5px] text-ink">{r.label}</td>
+              {cols.map((c) => (
+                <td key={c.key} className={`${num}${c.muted ? " text-muted" : ""}`}>
+                  {n(r, c.key)}
+                </td>
+              ))}
+            </>
+          )}
+        />
+      </div>
+    </>
   );
 }
 
