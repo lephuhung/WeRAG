@@ -79,6 +79,9 @@ type Handler struct {
 	// auditLog records attachment-processing failures. Best-effort only: nil in
 	// deployments without audit wiring and never allowed to fail a chat turn.
 	auditLog interfaces.AuditLogService
+	// upstream is the federation client: a Guest's turn may read the
+	// upstream legal store alone when no local public base exists.
+	upstream interfaces.FederationUpstream
 }
 
 // NewHandler creates a new instance of Handler with all necessary dependencies
@@ -117,8 +120,10 @@ func NewHandler(
 	usageGuard interfaces.UsageGuard,
 	contextUsage *service.SessionContextUsageService,
 	inputGate service.InputGate,
+	upstream interfaces.FederationUpstream,
 ) *Handler {
 	h := &Handler{
+		upstream:              upstream,
 		inputGate:             inputGate,
 		browserSkill:          browserSkill,
 		sessionService:        sessionService,

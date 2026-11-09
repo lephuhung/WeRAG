@@ -2374,7 +2374,8 @@ func (h *Handler) recordAnswerSources(ctx context.Context, assistantMessage *typ
 	seen := make(map[string]struct{}, len(assistantMessage.KnowledgeReferences))
 	refs := make([]types.MemoryDocAffinity, 0, len(assistantMessage.KnowledgeReferences))
 	for _, ref := range assistantMessage.KnowledgeReferences {
-		if ref.KnowledgeID == "" {
+		// upstream documents ("tw-" ids) are not this server's documents
+		if ref.KnowledgeID == "" || types.IsFederationUpstreamID(ref.KnowledgeID) {
 			continue
 		}
 		if _, dup := seen[ref.KnowledgeID]; dup {

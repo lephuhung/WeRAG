@@ -73,6 +73,12 @@ func (p *PluginMerge) OnEvent(ctx context.Context,
 		return next()
 	}
 
+	// Upstream rows ("tw-" ids, this turn's or an earlier turn's) skip the
+	// steps that read this server's chunks (parent, FAQ, neighbours): the
+	// upstream already resolved them, and their ids are not in this
+	// database. They join again before the final dedup.
+	searchResult, upstreamRows := splitUpstreamRows(searchResult)
+
 	// Step 4: Resolve parent chunks
 	searchResult = p.resolveParentChunks(ctx, chatManage, searchResult)
 
@@ -87,6 +93,11 @@ func (p *PluginMerge) OnEvent(ctx context.Context,
 
 	// Step 7.5: Re-merge overlapping ranges introduced by expansion
 	mergedChunks = p.groupAndMergeCurrentContent(ctx, mergedChunks)
+
+	if len(upstreamRows) > 0 {
+		mergedChunks = append(mergedChunks, upstreamRows...)
+		sortSearchResultsDeterministically(mergedChunks)
+	}
 
 	// Step 8: Final dedup — catches exact duplicates plus partial content overlaps
 	mergedChunks = p.dedup(ctx, "final_dedup", mergedChunks)

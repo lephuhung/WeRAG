@@ -728,6 +728,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		drafts interfaces.LegalDraftService, forwarder *service.FederationRequestForwarder,
 		packs *service.DomainPackReconciler, holdings *service.LegalUpstreamHoldings,
 		legalReviewSvc interfaces.LegalReviewService,
+		upstream interfaces.FederationUpstream,
 	) {
 		type legalRequestUser interface {
 			SetLegalRequests(interfaces.LegalRequestRepository, interfaces.LegalReviewRepository)
@@ -741,6 +742,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 			SetFederationRequestForwarder(*service.FederationRequestForwarder)
 		}); ok {
 			u.SetFederationRequestForwarder(forwarder)
+		}
+		// a quick-answer turn over the public bases also searches the
+		// upstream server (no-op without one)
+		if u, ok := sessions.(interface {
+			SetFederationUpstream(interfaces.FederationUpstream)
+		}); ok {
+			u.SetFederationUpstream(upstream)
 		}
 		// an ingest links the document to its catalogue row at once
 		feed.Reviews = reviews

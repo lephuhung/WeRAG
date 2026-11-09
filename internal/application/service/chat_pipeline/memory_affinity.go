@@ -70,7 +70,7 @@ func (p *PluginMemoryAffinity) OnEvent(
 	seen := make(map[string]struct{}, len(chatManage.RerankResult))
 	for i := range chatManage.RerankResult {
 		id := chatManage.RerankResult[i].KnowledgeID
-		if id == "" {
+		if id == "" || types.IsFederationUpstreamID(id) { // upstream documents are not in this memory
 			continue
 		}
 		if _, dup := seen[id]; dup {

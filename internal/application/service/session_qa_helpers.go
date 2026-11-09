@@ -59,7 +59,9 @@ func (s *sessionService) resolveKnowledgeBases(
 			// or API caller restricted to some bases keeps that restriction.
 			kbIDs = intersectStrings(kbIDs, requestedKBIDs)
 		}
-		if len(kbIDs) == 0 && types.InPublicPortal(ctx) {
+		// With an upstream (central) store the Guest's turn reads it alone:
+		// the central server lets Guests read all platform public bases.
+		if len(kbIDs) == 0 && types.InPublicPortal(ctx) && !s.upstreamCoversTurn(ctx, req) {
 			return nil, nil, apperrors.NewPublicLookupUnavailableError(
 				apperrors.PublicLookupReasonNoKnowledge, types.PublicLookupNoKnowledgeMessage)
 		}

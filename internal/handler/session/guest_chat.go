@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
+	"github.com/Tencent/WeKnora/internal/application/access"
 	"github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
@@ -132,8 +133,23 @@ func (h *Handler) publicLookupWithoutKnowledge(ctx context.Context, agent *types
 		return errors.NewPublicLookupUnavailableError(errors.PublicLookupReasonNoKnowledge, types.PublicLookupNoKnowledgeMessage)
 	}
 	if len(tools.PlatformPublicKBIDs(kbs, agent.Config.AgentMode, agent.Config.AllowedTools)) == 0 {
+		if h.upstreamServesGuest(ctx) {
+			logger.Infof(ctx, "Public portal: no local public knowledge base, the turn reads the upstream legal store")
+			return nil
+		}
 		logger.Warnf(ctx, "Public portal: no platform public knowledge base fits %s, turn refused", agent.ID)
 		return errors.NewPublicLookupUnavailableError(errors.PublicLookupReasonNoKnowledge, types.PublicLookupNoKnowledgeMessage)
 	}
 	return nil
+}
+
+// upstreamServesGuest reports whether a Guest's turn can read the upstream
+// (central) legal store when this server holds no public base of its own:
+// an upstream is configured and the caller may read its corpus (the
+// central server lets Guests read all platform public bases). The chat
+// service applies the same rule (coversPlatformPublicClass) when it
+// resolves the turn's scope.
+func (h *Handler) upstreamServesGuest(ctx context.Context) bool {
+	return h.upstream != nil && !types.NoUpstreamFanOut(ctx) &&
+		access.CanReadUpstreamCorpus(ctx, types.CallerFromContext(ctx)) && h.upstream.Enabled(ctx)
 }

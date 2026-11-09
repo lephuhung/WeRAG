@@ -28,9 +28,7 @@ const ungroundedAnswer = "Tôi không tìm thấy căn cứ cho câu hỏi này 
 // no evidence AND an attempt to reach the upstream (central) legal store
 // failed without a successful retry (upstreamAttemptsLeftGap): "nothing found" would then be a false statement about the
 // law.
-const upstreamUngroundedAnswer = "Hiện chưa kết nối được Kho pháp luật trung ương nên chưa tra được căn cứ " +
-	"cho câu hỏi này; tài liệu tại máy chủ này cũng không có nội dung phù hợp. " +
-	"Vui lòng thử lại sau ít phút."
+const upstreamUngroundedAnswer = agenttools.UpstreamUngroundedAnswer
 
 // ungroundedAnswerFor is ungroundedAnswer (upstreamUngroundedAnswer when
 // the round's ctx was marked with an unreachable upstream), plus a note

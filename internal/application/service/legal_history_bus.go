@@ -141,7 +141,8 @@ func mergedChunkIDs(chatManage *types.ChatManage) func() []string {
 		seen := map[string]bool{}
 		var ids []string
 		for _, r := range chatManage.MergeResult {
-			if r != nil && r.ID != "" && !seen[r.ID] {
+			// upstream rows ("tw-" ids) are not in this database
+			if r != nil && r.ID != "" && !seen[r.ID] && !types.IsFederationUpstreamID(r.ID) {
 				seen[r.ID] = true
 				ids = append(ids, r.ID)
 			}

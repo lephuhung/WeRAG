@@ -38,7 +38,8 @@ func (s *sessionService) legalCatalogPrompt(ctx context.Context, query string) s
 	if len(numbers) == 0 {
 		return ""
 	}
-	tool := tools.NewCheckLegalStatusTool(s.legalCatalog)
+	// this path has no read_document: an upstream copy is named, not offered for opening
+	tool := tools.NewCheckLegalStatusTool(s.legalCatalog).WithUpstreamReadable(false)
 	var parts []string
 	for _, n := range numbers {
 		args, _ := json.Marshal(map[string]string{"document_number": n})

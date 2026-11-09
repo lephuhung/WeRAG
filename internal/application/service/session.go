@@ -175,6 +175,10 @@ type sessionService struct {
 	// federationForwarder files the gate's requests for national documents
 	// with the upstream server (SetFederationRequestForwarder); nil = never.
 	federationForwarder *FederationRequestForwarder
+	// upstream is the federation client: a quick-answer turn whose scope
+	// covers the platform public bases as a class also searches the
+	// upstream server (SetFederationUpstream); nil = never.
+	upstream interfaces.FederationUpstream
 	// domainPacks are the packs shipped in this build (SetDomainPacks); an
 	// agent's pack names are resolved against them once per turn.
 	domainPacks *domainpacks.Registry

@@ -27,6 +27,9 @@ func (s *sessionService) KnowledgeQA(
 	req *types.QARequest,
 	eventBus *event.EventBus,
 ) error {
+	// Read while the request is intact: resolveKnowledgeBases (and the
+	// gates below) rewrite it.
+	upstreamInScope := s.upstreamCoversTurn(ctx, req)
 	// a new document drafted from chat (Word add-in): answered by the
 	// template flow before any gate reads the request
 	if handled, err := s.documentTemplateTurn(ctx, req, eventBus, false); handled || err != nil {
@@ -199,6 +202,12 @@ func (s *sessionService) KnowledgeQA(
 			UserMessageID: req.UserMessageID,
 		},
 	}
+	chatManage.UpstreamInScope = upstreamInScope
+	if upstreamInScope {
+		// the fixed warning when the upstream search fails; installed
+		// inside the history bus so it follows the amendment history
+		chatManage.EventBus = newUpstreamWarningBus(chatManage.EventBus, chatManage.UpstreamUnavailable)
+	}
 	if src, ok := s.agentService.(legalHistorySource); ok {
 		if fn := src.legalHistoryFunc(searchTargetKBIDs(searchTargets)); fn != nil {
 			chatManage.EventBus = newLegalHistoryBus(chatManage.EventBus, fn, mergedChunkIDs(chatManage))
@@ -231,8 +240,10 @@ func (s *sessionService) KnowledgeQA(
 	// web search setting. Tag-only mentions leave the raw KB/knowledge ID slices
 	// empty but produce SearchTargets, so the unified targets must participate in
 	// this decision or the request is incorrectly downgraded to pure chat.
+	// The upstream (central) store counts as knowledge scope: a province
+	// may hold no public base of its own and still answer from it.
 	hasKB := types.HasKnowledgeRetrievalScope(searchTargets, knowledgeBaseIDs, knowledgeIDs)
-	needsRAG := hasKB || webSearchEnabled
+	needsRAG := hasKB || webSearchEnabled || upstreamInScope
 	hasHistory := chatManage.MaxRounds > 0
 	hasAbbreviationTerms := hasAbbreviationTurn && len(abbreviationResolution.Terms) > 0
 
@@ -278,8 +289,8 @@ func (s *sessionService) KnowledgeQA(
 			Build()
 	}
 
-	logger.Infof(ctx, "Assembled pipeline (%d stages), hasKB=%v, webSearch=%v, history=%v, abbreviationTerms=%v",
-		len(pipeline), hasKB, webSearchEnabled, hasHistory, hasAbbreviationTerms)
+	logger.Infof(ctx, "Assembled pipeline (%d stages), hasKB=%v, webSearch=%v, upstream=%v, history=%v, abbreviationTerms=%v",
+		len(pipeline), hasKB, webSearchEnabled, upstreamInScope, hasHistory, hasAbbreviationTerms)
 
 	// Start knowledge QA event processing (set session tenant so pipeline session/message lookups use session owner)
 	ctx = context.WithValue(ctx, types.SessionTenantIDContextKey, req.Session.TenantID)
@@ -1003,6 +1014,14 @@ func (s *sessionService) SearchKnowledge(ctx context.Context,
 
 // handleFallbackResponse handles fallback response based on strategy
 func (s *sessionService) handleFallbackResponse(ctx context.Context, chatManage *types.ChatManage) {
+	if chatManage.UpstreamUnavailable() {
+		// nothing found AND the central store could not be asked: "no
+		// answer" would be a false statement about the law, and a model
+		// fallback would answer from memory. A fixed reply says so.
+		chatManage.ChatResponse = &types.ChatResponse{Content: tools.UpstreamUngroundedAnswer}
+		s.emitFallbackAnswer(ctx, chatManage, tools.UpstreamUngroundedAnswer)
+		return
+	}
 	if chatManage.FallbackStrategy == types.FallbackStrategyModel {
 		s.handleModelFallback(ctx, chatManage)
 	} else {
@@ -1334,7 +1353,8 @@ func emitKnowledgeReferencesEvent(ctx context.Context, chatManage *types.ChatMan
 		Type:      types.EventType(event.EventAgentReferences),
 		SessionID: chatManage.SessionID,
 		Data: event.AgentReferencesData{
-			References: chatManage.MergeResult,
+			// upstream rows in the assistant path's reference shape
+			References: chatpipeline.PipelineReferences(chatManage),
 		},
 	}); err != nil {
 		logger.Errorf(ctx, "Failed to emit references event: %v", err)

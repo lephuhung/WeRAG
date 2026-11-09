@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/searchutil"
@@ -25,6 +26,10 @@ type PluginSearch struct {
 	sessionService        interfaces.SessionService
 	webSearchStateService interfaces.WebSearchStateService
 	webSearchProviderRepo interfaces.WebSearchProviderRepository
+	// upstream is the federation client (province side); a turn whose
+	// scope covers the platform public bases as a class also searches the
+	// upstream server (search_upstream.go). Nil = never.
+	upstream interfaces.FederationUpstream
 }
 
 func NewPluginSearch(eventManager *EventManager,
@@ -37,6 +42,7 @@ func NewPluginSearch(eventManager *EventManager,
 	sessionService interfaces.SessionService,
 	webSearchStateService interfaces.WebSearchStateService,
 	webSearchProviderRepo interfaces.WebSearchProviderRepository,
+	upstream interfaces.FederationUpstream,
 ) *PluginSearch {
 	res := &PluginSearch{
 		knowledgeBaseService:  knowledgeBaseService,
@@ -48,6 +54,7 @@ func NewPluginSearch(eventManager *EventManager,
 		sessionService:        sessionService,
 		webSearchStateService: webSearchStateService,
 		webSearchProviderRepo: webSearchProviderRepo,
+		upstream:              upstream,
 	}
 	eventManager.Register(res)
 	return res
@@ -62,13 +69,16 @@ func (p *PluginSearch) ActivationEvents() []types.EventType {
 func (p *PluginSearch) OnEvent(ctx context.Context,
 	eventType types.EventType, chatManage *types.ChatManage, next func() *PluginError,
 ) *PluginError {
-	// Check if we have search targets or web search enabled
+	// Check if we have search targets or web search enabled. The upstream
+	// (central) server counts as a target: a province may hold no public
+	// base of its own and still answer from the central store.
 	hasKBTargets := types.HasKnowledgeRetrievalScope(
 		chatManage.SearchTargets,
 		chatManage.KnowledgeBaseIDs,
 		chatManage.KnowledgeIDs,
 	)
-	if !hasKBTargets && !chatManage.WebSearchEnabled {
+	askUpstream := p.upstreamAsked(ctx, chatManage)
+	if !hasKBTargets && !chatManage.WebSearchEnabled && !askUpstream {
 		pipelineError(ctx, "Search", "kb_not_found", map[string]interface{}{
 			"session_id": chatManage.SessionID,
 		})
@@ -81,7 +91,16 @@ func (p *PluginSearch) OnEvent(ctx context.Context,
 		"search_targets": len(chatManage.SearchTargets),
 		"tenant_id":      chatManage.TenantID,
 		"web_enabled":    chatManage.WebSearchEnabled,
+		"upstream":       askUpstream,
 	})
+
+	// The upstream is asked first, with the query the local bases are
+	// searched with, so its network hop overlaps the whole local search.
+	var upCall *tools.UpstreamSearchCall
+	if askUpstream {
+		upCall = tools.StartUpstreamSearch(ctx, p.upstream, strings.TrimSpace(chatManage.RewriteQuery),
+			tools.SearchModeHybrid, upstreamSearchLimit(chatManage))
+	}
 
 	// Run KB search and web search concurrently
 	pipelineInfo(ctx, "Search", "plan", map[string]interface{}{
@@ -120,7 +139,7 @@ func (p *PluginSearch) OnEvent(ctx context.Context,
 	}()
 
 	wg.Wait()
-	if kbSearchErr != nil && len(allResults) == 0 {
+	if kbSearchErr != nil && len(allResults) == 0 && upCall == nil {
 		pipelineError(ctx, "Search", "kb_search_failed", map[string]interface{}{
 			"error": kbSearchErr.Error(),
 		})
@@ -137,11 +156,26 @@ func (p *PluginSearch) OnEvent(ctx context.Context,
 
 	logSearchScoreSample(ctx, "result_score_before_normalize", chatManage.SearchResult)
 
-	// If recall is low, attempt query expansion with keyword-focused search
-	if chatManage.EnableQueryExpansion && len(chatManage.SearchResult) < max(1, chatManage.EmbeddingTopK) {
+	// If recall is low, attempt query expansion with keyword-focused search.
+	// Decided on the local rows only, before the upstream rows join, so a
+	// federated turn expands exactly when a local-only turn would.
+	if chatManage.EnableQueryExpansion && len(chatManage.SearchTargets) > 0 &&
+		len(chatManage.SearchResult) < max(1, chatManage.EmbeddingTopK) {
 		expResults := p.runQueryExpansion(ctx, chatManage)
 		if len(expResults) > 0 {
 			chatManage.SearchResult = append(chatManage.SearchResult, expResults...)
+		}
+	}
+
+	// The upstream answer joins here (asked once, with the main query, not
+	// per expansion variant); the rerank stage ranks the union.
+	if upCall != nil {
+		p.mergeUpstream(ctx, chatManage, upCall)
+		if kbSearchErr != nil && len(chatManage.SearchResult) == 0 {
+			pipelineError(ctx, "Search", "kb_search_failed", map[string]interface{}{
+				"error": kbSearchErr.Error(),
+			})
+			return ErrSearch.WithError(kbSearchErr)
 		}
 	}
 
@@ -278,6 +312,14 @@ func removePartialOverlaps(ctx context.Context, results []*types.SearchResult) [
 			victim := shortIdx
 			if entries[shortIdx].result.Score > entries[longIdx].result.Score {
 				victim = longIdx
+			}
+			// a local row and an upstream copy: the local row wins, as in
+			// the federated dedup (tools.DropUpstreamDuplicates)
+			if su, lu := isUpstreamRow(entries[shortIdx].result), isUpstreamRow(entries[longIdx].result); su != lu {
+				victim = shortIdx
+				if lu {
+					victim = longIdx
+				}
 			}
 			removed[victim] = true
 

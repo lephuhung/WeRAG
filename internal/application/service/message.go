@@ -1302,6 +1302,7 @@ func (s *messageService) hideUnreadableReferences(ctx context.Context, messages 
 	// kbOf returns the KB a reference is bound to and whether it is
 	// KB-bound at all. kbID == "" with bound == true means the reference
 	// points at a document that no longer resolves to a KB.
+	upstreamReadable := access.CanReadUpstreamCorpus(ctx, types.CallerFromContext(ctx))
 	kbOf := func(ref *types.SearchResult) (kbID string, bound bool) {
 		if isWebSearchReference(ref) {
 			return "", false
@@ -1332,6 +1333,15 @@ func (s *messageService) hideUnreadableReferences(ctx context.Context, messages 
 		kept := message.KnowledgeReferences[:0:0]
 		for _, ref := range message.KnowledgeReferences {
 			if ref == nil {
+				continue
+			}
+			if types.IsFederationUpstreamID(ref.ID) || types.IsFederationUpstreamID(ref.KnowledgeBaseID) {
+				// a passage of the upstream (central) store: no local KB to
+				// check (its ids are not in this database); readable by
+				// whoever may read the upstream corpus
+				if upstreamReadable {
+					kept = append(kept, ref)
+				}
 				continue
 			}
 			kbID, bound := kbOf(ref)

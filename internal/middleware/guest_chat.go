@@ -50,6 +50,9 @@ var guestChatRoutes = []guestChatRoute{
 	{http.MethodDelete, []string{"messages", "*", "*"}},
 	{http.MethodPut, []string{"messages", "*", "*", "feedback"}},
 	{http.MethodGet, []string{"agents"}},
+	// citations of the upstream (central) legal store, read through this server
+	{http.MethodGet, []string{"upstream", "documents", "*"}},
+	{http.MethodGet, []string{"upstream", "status"}},
 	{http.MethodGet, []string{"me", "usage"}},
 	// A Guest's own package: billingScope refuses them the tenant scope.
 	{http.MethodGet, []string{"billing", "info"}},

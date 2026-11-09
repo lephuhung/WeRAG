@@ -21,7 +21,7 @@ import (
 // from its own turn and never inherits it.
 
 // upstreamWarningBlock is what is appended to the answer.
-const upstreamWarningBlock = "\n\n---\n_" + agenttools.UpstreamUnavailableWarning + "_\n"
+const upstreamWarningBlock = agenttools.UpstreamUnavailableWarningBlock
 
 // upstreamAttemptsLeftGap reports whether part of the turn's evidence may
 // have been gathered without the upstream (central) legal store. It is

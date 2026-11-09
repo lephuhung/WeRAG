@@ -65,7 +65,7 @@ func (p *PluginDataAnalysis) OnEvent(
 	// 1. Check if there are any CSV/Excel files in MergeResult
 	var dataFiles []*types.SearchResult
 	for _, result := range chatManage.MergeResult {
-		if isDataFile(result.KnowledgeFilename) {
+		if isDataFile(result.KnowledgeFilename) && !isUpstreamRow(result) {
 			dataFiles = append(dataFiles, result)
 		}
 	}

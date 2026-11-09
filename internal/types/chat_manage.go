@@ -89,6 +89,11 @@ type PipelineRequest struct {
 	WebFetchEnabled     bool   `json:"-"` // Auto-fetch full page content for web search results after rerank
 	WebFetchTopN        int    `json:"-"` // Max pages to fetch (default 3)
 	Language            string `json:"-"`
+	// UpstreamInScope: the turn's knowledge scope covers the platform public
+	// knowledge bases as a class (the federation rule, computed by the QA
+	// entry point before the request is rewritten), so on a federated
+	// server the search also asks the upstream (central) server.
+	UpstreamInScope bool `json:"-"`
 }
 
 // CitationsEnabled returns the effective citation setting for this request.
@@ -165,6 +170,48 @@ type PipelineState struct {
 	// UsedMemories mirrors MemoryPrompt in structured form so the answer can
 	// tell the user which memories it saw.
 	UsedMemories UsedMemories `json:"-"`
+	// CurrentWording is the text the model reads, by chunk id, for the
+	// merged results whose wording differs from the stored text (local
+	// in-place legal amendments, an upstream row's model_content); set by
+	// INTO_CHAT_MESSAGE, read when the prompt is encoded.
+	CurrentWording map[string]string `json:"-"`
+	// Upstream is the federated search of this turn; nil when the upstream
+	// was not asked.
+	Upstream *UpstreamTurn `json:"-"`
+}
+
+// UpstreamTurn is what one quick-answer turn knows about its upstream
+// (central server) search.
+type UpstreamTurn struct {
+	// Asked: the upstream was called; OK: it answered; Unavailable: the
+	// call failed, Reason says how (agent tools' UpstreamStatus reasons).
+	Asked       bool
+	OK          bool
+	Unavailable bool
+	Reason      string
+	// Count: ranked passages it returned; Dropped: of those, duplicates of
+	// local rows (the local copy won); ExpansionDropped: legal-expansion
+	// passages left out (the quick answer has no legal expansion).
+	Count            int
+	Dropped          int
+	ExpansionDropped int
+	// Sources holds what only the upstream knows about each row it
+	// contributed, by the row's prefixed chunk id.
+	Sources map[string]*FederationSearchResult
+}
+
+// Source returns the upstream data of a row, nil for a local row.
+func (u *UpstreamTurn) Source(id string) *FederationSearchResult {
+	if u == nil {
+		return nil
+	}
+	return u.Sources[id]
+}
+
+// UpstreamUnavailable reports a turn whose upstream search failed: its
+// evidence rests on this server's documents only.
+func (c *ChatManage) UpstreamUnavailable() bool {
+	return c != nil && c.Upstream != nil && c.Upstream.Unavailable
 }
 
 // PipelineContext holds runtime context for the current pipeline execution.
@@ -283,6 +330,7 @@ func (c *ChatManage) Clone() *ChatManage {
 			WebFetchEnabled:          c.WebFetchEnabled,
 			WebFetchTopN:             c.WebFetchTopN,
 			Language:                 c.Language,
+			UpstreamInScope:          c.UpstreamInScope,
 			IntentPromptOverrides:    maps.Clone(c.IntentPromptOverrides),
 			AbbreviationBinding:      c.AbbreviationBinding,
 			AbbreviationResolution:   abbreviationResolution,
