@@ -106,18 +106,12 @@ func (s *legalReviewService) addExpiredBases(ctx context.Context, item *types.Le
 			ReplacedBy: []types.LegalSupersession{},
 		}
 		if len(acting) > 0 {
-			ids := make([]string, 0, len(acting))
-			for _, l := range acting {
-				ids = append(ids, l.Other.ID)
-			}
-			inKB, err := s.reviews.ApprovedDocumentIDs(ctx, ids)
+			inKB, inUpstream, err := s.supersedingHeld(ctx, acting)
 			if err != nil {
 				return err
 			}
 			for _, l := range acting {
-				eb.ReplacedBy = append(eb.ReplacedBy, types.LegalSupersession{
-					Relation: l.Relation, Document: l.Other, InKB: inKB[l.Other.ID],
-				})
+				eb.ReplacedBy = append(eb.ReplacedBy, legalSupersession(l, inKB, inUpstream))
 			}
 		}
 		item.ExpiredBases = append(item.ExpiredBases, eb)

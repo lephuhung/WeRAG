@@ -50,7 +50,8 @@ func legalFindRelatedTool() mcp.Tool {
 		mcp.WithDescription("Walk the legal catalogue's relation graph from one document: the documents that "+
 			"detail or guide it (guidance), amend it (amendments), its earlier and later versions (history) or "+
 			"the documents it is based on (basis). Related documents held in a public knowledge base carry "+
-			"their knowledge_id, usable with read_document."),
+			"their knowledge_id, usable with read_document. On a provincial server, a document only the upstream "+
+			"server holds is shown in \"Kho pháp luật trung ương\" with a tw- id this endpoint cannot open."),
 		mcp.WithString("document_number", mcp.Description("Số ký hiệu, e.g. \"109/2025/QH15\"")),
 		mcp.WithString("title", mcp.Description("Title words when no number is known")),
 		mcp.WithString("mode", mcp.Description("guidance (default), amendments, history or basis"),
@@ -111,7 +112,7 @@ func (s *Server) handleLegalCheckStatus(ctx context.Context, req mcp.CallToolReq
 		"document_number": strings.TrimSpace(req.GetString("document_number", "")),
 		"title":           strings.TrimSpace(req.GetString("title", "")),
 	})
-	res, execErr := tools.NewCheckLegalStatusTool(s.legalCatalogService).Execute(ctx, args)
+	res, execErr := tools.NewCheckLegalStatusTool(s.legalCatalogService).WithUpstreamReadable(false).Execute(ctx, args)
 	return toolResultFromAgentTool(res, execErr), nil
 }
 
@@ -129,7 +130,7 @@ func (s *Server) handleLegalFindRelated(ctx context.Context, req mcp.CallToolReq
 		callArgs["depth"] = depth
 	}
 	args, _ := json.Marshal(callArgs)
-	res, execErr := tools.NewFindRelatedLegalDocumentsTool(s.legalCatalogService).Execute(ctx, args)
+	res, execErr := tools.NewFindRelatedLegalDocumentsTool(s.legalCatalogService).WithUpstreamReadable(false).Execute(ctx, args)
 	return toolResultFromAgentTool(res, execErr), nil
 }
 

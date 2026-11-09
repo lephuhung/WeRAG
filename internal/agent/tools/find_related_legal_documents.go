@@ -51,6 +51,16 @@ var findRelatedLegalDocumentsTool = BaseTool{
 type FindRelatedLegalDocumentsTool struct {
 	BaseTool
 	svc interfaces.LegalCatalogService
+	// upstreamUnreadable: the caller cannot open "tw-" ids (MCP endpoint),
+	// so upstream copies are named without the read_document hint.
+	upstreamUnreadable bool
+}
+
+// WithUpstreamReadable says whether the caller can open upstream ("tw-")
+// copies with read_document / search_document_section (default true).
+func (t *FindRelatedLegalDocumentsTool) WithUpstreamReadable(readable bool) *FindRelatedLegalDocumentsTool {
+	t.upstreamUnreadable = !readable
+	return t
 }
 
 // NewFindRelatedLegalDocumentsTool creates the tool.
@@ -106,13 +116,74 @@ func (t *FindRelatedLegalDocumentsTool) Execute(ctx context.Context, args json.R
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		writeLegalRelatedReport(&b, rep)
+		writeLegalRelatedReport(&b, rep, !t.upstreamUnreadable)
+	}
+	data := map[string]interface{}{"matches": len(reports), "reports": reports}
+	if copies := legalRelatedCopies(reports); copies != nil {
+		data["copies"] = copies
 	}
 	return &types.ToolResult{
 		Success: true,
 		Output:  b.String(),
-		Data:    map[string]interface{}{"matches": len(reports), "reports": reports},
+		Data:    data,
 	}, nil
+}
+
+// legalRelatedCopyRefs are the copies of a related document the report
+// names: its local copies, or — when it has none — the upstream server's.
+func legalRelatedCopyRefs(refs []types.LegalKnowledgeRef) []types.LegalKnowledgeRef {
+	var local, up []types.LegalKnowledgeRef
+	for _, k := range refs {
+		if k.Upstream {
+			up = append(up, k)
+		} else {
+			local = append(local, k)
+		}
+	}
+	if len(local) > 0 {
+		return local
+	}
+	return up
+}
+
+// legalRelatedCopies flattens the copies the reports name into rows with
+// their origin ("local" / "upstream"), for the UI. Nil when no upstream
+// copy is named, so a server without an upstream answers as before.
+func legalRelatedCopies(reports []*types.LegalRelatedReport) []map[string]interface{} {
+	var rows []map[string]interface{}
+	upstream := false
+	for _, rep := range reports {
+		for _, r := range rep.Related {
+			if r.Document == nil {
+				continue
+			}
+			for _, k := range legalRelatedCopyRefs(r.Knowledge) {
+				row := legalCopyRow(r.Document.ID, k)
+				upstream = upstream || k.Upstream
+				rows = append(rows, row)
+			}
+		}
+	}
+	if !upstream {
+		return nil
+	}
+	return rows
+}
+
+// legalCopyRow is one copy of a catalogue document as structured data.
+func legalCopyRow(documentID string, k types.LegalKnowledgeRef) map[string]interface{} {
+	row := map[string]interface{}{
+		"document_id":         documentID,
+		"knowledge_id":        k.KnowledgeID,
+		"knowledge_base_id":   k.KnowledgeBaseID,
+		"knowledge_base_name": k.KnowledgeBaseName,
+		"origin":              types.LegalOriginLocal,
+	}
+	if k.Upstream {
+		row["origin"] = types.LegalOriginUpstream
+		row["store_name"] = types.FederationUpstreamStoreName
+	}
+	return row
 }
 
 // legalRelatedLabels words an edge as seen from the related document:
@@ -139,7 +210,7 @@ var legalRelatedModeTitles = map[types.LegalRelatedMode]string{
 	types.LegalRelatedBasis:      "Văn bản là căn cứ, được thi hành",
 }
 
-func writeLegalRelatedReport(b *strings.Builder, rep *types.LegalRelatedReport) {
+func writeLegalRelatedReport(b *strings.Builder, rep *types.LegalRelatedReport, upstreamReadable bool) {
 	fmt.Fprintf(b, "## %s\n", legalDocLabel(rep.Document))
 	fmt.Fprintf(b, "- Tình trạng: %s\n", legalOr(rep.Document.Status, "chưa xác định"))
 	fmt.Fprintf(b, "### %s\n", legalRelatedModeTitles[rep.Mode])
@@ -160,8 +231,13 @@ func writeLegalRelatedReport(b *strings.Builder, rep *types.LegalRelatedReport) 
 		indent := strings.Repeat("  ", r.Depth-1)
 		fmt.Fprintf(b, "%s- %s (ban hành %s; %s) — %s %s\n", indent, legalDocLabel(doc),
 			legalDate(doc.IssuedOn), legalOr(doc.Status, "chưa rõ tình trạng"), verb, labels[r.ParentID])
-		for _, k := range r.Knowledge {
+		for _, k := range legalRelatedCopyRefs(r.Knowledge) {
 			held++
+			if k.Upstream {
+				fmt.Fprintf(b, "%s  - Có trong %s: knowledge_id=\"%s\"%s\n",
+					indent, legalUpstreamStoreLabel(k), k.KnowledgeID, legalUpstreamReadHint(upstreamReadable))
+				continue
+			}
 			fmt.Fprintf(b, "%s  - Có trong kho \"%s\": knowledge_id=\"%s\"\n", indent, k.KnowledgeBaseName, k.KnowledgeID)
 		}
 	}

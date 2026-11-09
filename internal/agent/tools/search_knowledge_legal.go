@@ -99,7 +99,9 @@ func applyCurrentWordingRows(ctx context.Context, fn CurrentWordingFunc, rows []
 // whole, is searched with the same query and its best chunk is added after
 // the hits.
 // The others — expired, not held, or outside the search scope — are only
-// named in the returned note: their content is not current law here.
+// named in the returned note: their content is not current law here. One
+// only the upstream server holds is named with its tw- knowledge id, so the
+// model can open it with read_document / search_document_section.
 func (t *SearchKnowledgeTool) expandLegalRelations(
 	ctx context.Context, query, mode string, kbModes map[string]kbSearchMode,
 	kbList []*types.KnowledgeBase, kbTypeMap map[string]string, searchTargets types.SearchTargets,
@@ -149,7 +151,13 @@ func (t *SearchKnowledgeTool) expandLegalRelations(
 			case hit:
 				continue // already among the hits
 			case ref == nil:
-				reason = "ngoài phạm vi tìm kiếm"
+				// only the upstream server holds it: readable from here by
+				// its tw- id (the federated search brings its own passages)
+				if up := upstreamOnlyLegalCopy(r.Knowledge); up != nil && t.upstreamReadable(ctx) {
+					reason = legalUpstreamCopyReason(*up)
+				} else {
+					reason = "ngoài phạm vi tìm kiếm"
+				}
 			default:
 				byKB[ref.KnowledgeBaseID] = append(byKB[ref.KnowledgeBaseID], ref.KnowledgeID)
 				relatedOf[ref.KnowledgeID] = e
@@ -201,6 +209,7 @@ func (t *SearchKnowledgeTool) expandLegalRelations(
 
 // searchableLegalCopy picks the copy of a related document to search: one
 // in a KB the search covers whole. hit reports a copy already among the hits.
+// Upstream copies are never searched from here.
 func searchableLegalCopy(
 	refs []types.LegalKnowledgeRef, held map[string]bool, wholeKB map[string]*types.SearchTarget,
 ) (ref *types.LegalKnowledgeRef, hit bool) {
@@ -210,11 +219,61 @@ func searchableLegalCopy(
 		}
 	}
 	for i := range refs {
-		if wholeKB[refs[i].KnowledgeBaseID] != nil {
+		if !refs[i].Upstream && wholeKB[refs[i].KnowledgeBaseID] != nil {
 			return &refs[i], false
 		}
 	}
 	return nil, false
+}
+
+// upstreamOnlyLegalCopy returns the first upstream copy of a related
+// document that has no copy on this server, else nil: a local copy, even
+// outside the search scope, wins.
+func upstreamOnlyLegalCopy(refs []types.LegalKnowledgeRef) *types.LegalKnowledgeRef {
+	var up *types.LegalKnowledgeRef
+	for i := range refs {
+		if !refs[i].Upstream {
+			return nil
+		}
+		if up == nil {
+			up = &refs[i]
+		}
+	}
+	return up
+}
+
+// legalUpstreamStoreLabel names where an upstream copy lives:
+// "Kho pháp luật trung ương" plus the upstream KB name when known.
+func legalUpstreamStoreLabel(ref types.LegalKnowledgeRef) string {
+	label := "\"" + types.FederationUpstreamStoreName + "\""
+	if name := strings.TrimSpace(ref.KnowledgeBaseName); name != "" {
+		label += " (kho \"" + name + "\")"
+	}
+	return label
+}
+
+// legalUpstreamReadHint tells the model how to open an upstream copy:
+// read_document / search_document_section when this turn may read the
+// upstream, else that the full text stays on the upstream server.
+func legalUpstreamReadHint(readable bool) string {
+	if readable {
+		return " — mở bằng read_document hoặc search_document_section"
+	}
+	return " — toàn văn nằm trên máy chủ cấp trên, kênh này không mở được"
+}
+
+// legalUpstreamCopyReason is the catalogue-only note of a related document
+// only the upstream server holds.
+func legalUpstreamCopyReason(ref types.LegalKnowledgeRef) string {
+	return fmt.Sprintf("có toàn văn trong %s, knowledge_id=\"%s\"%s",
+		legalUpstreamStoreLabel(ref), ref.KnowledgeID, legalUpstreamReadHint(true))
+}
+
+// upstreamReadable reports whether this turn may read upstream documents
+// (read_document admits "tw-" ids under the same scope rule). Otherwise an
+// upstream-only related document stays "ngoài phạm vi tìm kiếm".
+func (t *SearchKnowledgeTool) upstreamReadable(ctx context.Context) bool {
+	return t.upstream != nil && t.upstreamInScope && !t.queryResolved && !types.NoUpstreamFanOut(ctx)
 }
 
 // legalExpansionRelation words how a related document stands to the hit.

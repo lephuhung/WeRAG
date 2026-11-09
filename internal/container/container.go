@@ -727,6 +727,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		reviews interfaces.LegalReviewRepository, feed *service.LegalFeedService, mcpServer *mcpserver.Server,
 		drafts interfaces.LegalDraftService, forwarder *service.FederationRequestForwarder,
 		packs *service.DomainPackReconciler, holdings *service.LegalUpstreamHoldings,
+		legalReviewSvc interfaces.LegalReviewService,
 	) {
 		type legalRequestUser interface {
 			SetLegalRequests(interfaces.LegalRequestRepository, interfaces.LegalReviewRepository)
@@ -747,6 +748,13 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		mcpServer.SetLegalDrafts(drafts)
 		// a pack's catalogue document held by the upstream server is held
 		packs.SetUpstreamHoldings(holdings)
+		// a newer document held by the upstream server counts as held in
+		// the review payload and the validity notes
+		if u, ok := legalReviewSvc.(interface {
+			SetUpstreamHoldings(*service.LegalUpstreamHoldings)
+		}); ok {
+			u.SetUpstreamHoldings(holdings)
+		}
 	}))
 	// nightly / after-boot catalogue sync from the upstream server (idle
 	// without one)
