@@ -97,8 +97,12 @@ func (t *CheckLegalStatusTool) Execute(ctx context.Context, args json.RawMessage
 	data := map[string]interface{}{"matches": len(reports), "reports": reports}
 	if len(reports) > 1 {
 		fmt.Fprintf(&b, "%d documents match; ask the user which one they mean if it is unclear.\n\n", len(reports))
-		// a bare number ("53"): the user picks on a card, the turn ends
-		if !strings.Contains(input.DocumentNumber, "/") {
+		// a bare number ("53"): the user picks on a card, the turn ends. A
+		// lookup by title only has no number to quote and its matches are
+		// title hits (the law and the documents amending it), not documents
+		// sharing a number: the report below goes to the model, which
+		// answers or asks.
+		if number := strings.TrimSpace(input.DocumentNumber); number != "" && !strings.Contains(number, "/") {
 			docs := make([]*types.LegalDocument, 0, len(reports))
 			for _, rep := range reports {
 				if rep.Document != nil {

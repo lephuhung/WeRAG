@@ -94,7 +94,10 @@ func markUngrounded(ctx context.Context, steps []types.AgentStep) context.Contex
 
 // upstreamGapUngrounded: the upstream (central) legal store could not be
 // reached (upstreamAttemptsLeftGap), no search_knowledge call of the turn
-// returned a hit and no upstream read succeeded. A national-law question
+// returned a hit, no upstream read succeeded and the web (when the user
+// enabled it) gave nothing: a web_search with hits or a web_fetch with
+// text lifts the gate like a knowledge hit (the answer then carries the
+// outage warning, as any gap turn does). A national-law question
 // on a provincial server then has nothing to rest on, whether or not the
 // turn was marked grounding-required, and a successful read of an
 // unrelated LOCAL document does not change that: Qwen read the only local
@@ -113,7 +116,10 @@ func upstreamGapUngrounded(steps []types.AgentStep) bool {
 				continue
 			}
 			name := tc.ExecutionName()
-			if name == agenttools.ToolSearchKnowledge && evidenceCount(r.Data) > 0 {
+			if (name == agenttools.ToolSearchKnowledge || name == agenttools.ToolWebSearch) && evidenceCount(r.Data) > 0 {
+				return false
+			}
+			if name == agenttools.ToolWebFetch && strings.TrimSpace(r.Output) != "" {
 				return false
 			}
 			if readerEvidenceTools[name] && strings.TrimSpace(r.Output) != "" && upstreamAnswered(r.Data) {

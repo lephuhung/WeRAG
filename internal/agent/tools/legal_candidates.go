@@ -168,9 +168,11 @@ func BuildLegalCandidates(ctx context.Context, svc interfaces.LegalCatalogServic
 }
 
 // LegalCandidatesFromDocs builds the card from documents a tool already
-// found (check_legal_status with several matches).
+// found (check_legal_status with several matches). The card asks which
+// document "mang số này", so it needs the bare number the documents share:
+// nil without one.
 func LegalCandidatesFromDocs(query, reference string, docs []*types.LegalDocument) *LegalCandidatesCard {
-	if len(docs) < 2 {
+	if len(docs) < 2 || strings.TrimSpace(reference) == "" {
 		return nil
 	}
 	query = norm.NFC.String(query)

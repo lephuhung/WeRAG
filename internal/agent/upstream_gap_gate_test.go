@@ -87,6 +87,35 @@ func TestUpstreamGapUngrounded(t *testing.T) {
 		ungroundedAnswerFor(markUngrounded(rec, transcriptSteps())))
 }
 
+// webSearch is a successful web_search with n hits.
+func webSearch(n int) types.ToolCall {
+	return types.ToolCall{Name: agenttools.ToolWebSearch, Args: map[string]interface{}{"query": "trợ giúp pháp lý hộ nghèo"},
+		Result: &types.ToolResult{Success: true, Output: "Web search results",
+			Data: map[string]interface{}{"count": n}}}
+}
+
+func webFetch(output string) types.ToolCall {
+	return types.ToolCall{Name: agenttools.ToolWebFetch,
+		Result: &types.ToolResult{Success: true, Output: output, Data: map[string]interface{}{}}}
+}
+
+func TestUpstreamGapWebEvidence(t *testing.T) {
+	with := func(c types.ToolCall) []types.AgentStep {
+		return append(transcriptSteps(), types.AgentStep{ToolCalls: []types.ToolCall{c}})
+	}
+	assert.False(t, upstreamGapUngrounded(with(webSearch(3))), "web_search with hits lifts the gate")
+	assert.True(t, upstreamGapUngrounded(with(webSearch(0))), "web_search without hits does not")
+	assert.False(t, upstreamGapUngrounded(with(webFetch("Điều 7. Người được trợ giúp pháp lý …"))), "web_fetch with text lifts the gate")
+	assert.True(t, upstreamGapUngrounded(with(webFetch("  "))), "empty web_fetch does not")
+	failed := webSearch(3)
+	failed.Result.Success = false
+	assert.True(t, upstreamGapUngrounded(with(failed)), "a failed web_search does not")
+	section := types.ToolCall{Name: agenttools.ToolSearchDocumentSection,
+		Result: &types.ToolResult{Success: true, Output: "Điều 1 Luật Cư trú", Data: map[string]interface{}{}}}
+	assert.True(t, upstreamGapUngrounded(with(section)), "a local section read does not")
+	assert.True(t, upstreamGapUngrounded(transcriptSteps()), "transcript (local read only) still gated")
+}
+
 // collectTurn records the final-answer text and the tool results of an engine.
 func collectTurn(engine *AgentEngine) (answer func() string, toolData func() []map[string]interface{}) {
 	var mu sync.Mutex
@@ -141,6 +170,30 @@ func TestUpstreamGapGateOnNaturalStop(t *testing.T) {
 		_, err := engine.executeLoop(context.Background(), state, "q", emptyMessages(), engine.buildToolsForLLM(), "sess", "msg")
 		require.NoError(t, err)
 		assert.Equal(t, "Theo tài liệu tỉnh…"+upstreamWarningBlock, state.FinalAnswer)
+	})
+	t.Run("gap + empty knowledge searches + web hits: answer + warning", func(t *testing.T) {
+		model := &mockChat{responses: []mockResponse{{chunks: []types.StreamResponse{
+			{ResponseType: types.ResponseTypeAnswer, Content: "Theo kết quả tìm kiếm web…", Done: true, FinishReason: "stop"},
+		}}}}
+		engine := newTestEngine(t, model)
+		engine.toolRegistry = agentRegistryForTest(t, "counting_tool")
+		steps := append(transcriptSteps(), types.AgentStep{ToolCalls: []types.ToolCall{webSearch(4)}})
+		state := &types.AgentState{RoundSteps: steps}
+		_, err := engine.executeLoop(context.Background(), state, "q", emptyMessages(), engine.buildToolsForLLM(), "sess", "msg")
+		require.NoError(t, err)
+		assert.Equal(t, "Theo kết quả tìm kiếm web…"+upstreamWarningBlock, state.FinalAnswer)
+	})
+	t.Run("gap + web search without hits: fixed sentence", func(t *testing.T) {
+		model := &scriptedChat{id: "gap-web0", replies: []*types.ChatResponse{
+			{Content: inventedAnswer, FinishReason: "stop"},
+		}}
+		engine := newTestEngine(t, model)
+		engine.toolRegistry = agentRegistryForTest(t, "counting_tool")
+		steps := append(transcriptSteps(), types.AgentStep{ToolCalls: []types.ToolCall{webSearch(0)}})
+		state := &types.AgentState{RoundSteps: steps}
+		_, err := engine.executeLoop(context.Background(), state, "q", emptyMessages(), engine.buildToolsForLLM(), "sess", "msg")
+		require.NoError(t, err)
+		assert.Equal(t, upstreamUngroundedAnswer, state.FinalAnswer)
 	})
 	t.Run("a card tool call goes ahead and its card is emitted", func(t *testing.T) {
 		call := types.LLMToolCall{ID: "c1", Type: "function",
