@@ -284,16 +284,6 @@ var registry = map[string]settingSpec{
 			"Dùng để tương thích hành vi cũ \"tạo tổ chức là cấp API key mặc định\" (công tắc quay lui cho thay đổi phá vỡ tương thích). " +
 			"Đọc trực tiếp mỗi lần tạo tổ chức, có hiệu lực ngay. Mặc định false (không tự tạo, phải tạo tường minh trong quản lý API key).",
 	},
-	// tenant.auto_accept_invitation: invite = auto-join switch (default false).
-	"tenant.auto_accept_invitation": {
-		Type:     "bool",
-		EnvName:  "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION",
-		Default:  false,
-		Category: "tenant",
-		Description: "Công tắc toàn cục: khi bật, lúc quản trị tổ chức mời người dùng đã đăng ký qua email, " +
-			"người được mời sẽ được thêm ngay (ghi thẳng quan hệ thành viên), không cần chấp nhận trong hộp thư và không tạo bản ghi lời mời chờ. " +
-			"Khi tắt giữ nguyên luồng \"gửi lời mời → người được mời xác nhận trong hộp thư\". Đọc trực tiếp mỗi lần mời, có hiệu lực ngay. Mặc định false.",
-	},
 	"asynq.core_concurrency": {
 		Type:            "int",
 		EnvName:         "WEKNORA_ASYNQ_CORE_CONCURRENCY",

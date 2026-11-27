@@ -913,6 +913,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		c.SetFeedbackStore(f)
 	}))
 	logger.Infof(ctx, "[Container] Container initialization completed successfully")
+	// The meter counts turns a person's own package pays inside an
+	// organization where the guard checks that package (guest scope); linked
+	// once everything both depend on is provided.
+	must(container.Invoke(service.LinkUsageMeterPayer))
+
 	return container
 }
 

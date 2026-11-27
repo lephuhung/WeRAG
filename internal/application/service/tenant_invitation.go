@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	"gorm.io/gorm"
 )
 
 // Sentinel errors returned by tenantInvitationService. Callers compare
@@ -54,10 +56,17 @@ var (
 	// a single sentinel so an attacker can't probe which slots used
 	// to exist.
 	ErrInvitationTokenInvalid = errors.New("invitation token is invalid or has been revoked")
+
+	// ErrInvitationTenantGone is returned by Create when the organization
+	// does not exist (deleted) or is not one people join (a configuration
+	// profile, the public portal). Accept and the share-link paths treat a
+	// deleted organization as a missing invitation instead.
+	ErrInvitationTenantGone = errors.New("organization not found")
 )
 
-// defaultInvitationTTL is the lifetime of a pending invitation before
-// the lazy sweep transitions it to expired. Operator override is via
+// defaultInvitationTTL is the lifetime of a pending SHARE LINK before the
+// lazy sweep transitions it to expired (a per-person invitation lasts
+// types.OrgInvitationTTL, 3 days, like its notice). Operator override is via
 // the WEKNORA_INVITATION_TTL env var (Go duration: "168h", "7d-ish");
 // keeping this out of TenantConfig avoids a yaml migration for a knob
 // that almost nobody is going to tweak.
@@ -88,24 +97,214 @@ type tenantInvitationService struct {
 	repo      interfaces.TenantInvitationRepository
 	memberSvc interfaces.TenantMemberService
 	audit     interfaces.AuditLogService // optional; nil ⇒ no audit, business ops still succeed
-	now       func() time.Time           // injection seam for tests
+	// notices, tenants and users are optional (nil in unit tests): the
+	// in-app notices of an invitation and its answer, and the names they
+	// carry. tenants also keeps invitations of a deleted organization from
+	// being sent or accepted.
+	notices interfaces.UserNotificationRepository
+	tenants interfaces.TenantRepository
+	users   interfaces.UserRepository
+	now     func() time.Time // injection seam for tests
 }
 
 // NewTenantInvitationService wires the dependencies. memberSvc is
-// required (Accept must create the tenant_members row); audit is
-// optional and matches the same nil-safe pattern tenantMemberService
-// uses.
+// required (Accept must create the tenant_members row); audit, notices,
+// tenants and users are optional and follow the nil-safe pattern
+// tenantMemberService uses.
 func NewTenantInvitationService(
 	repo interfaces.TenantInvitationRepository,
 	memberSvc interfaces.TenantMemberService,
 	audit interfaces.AuditLogService,
+	notices interfaces.UserNotificationRepository,
+	tenants interfaces.TenantRepository,
+	users interfaces.UserRepository,
 ) interfaces.TenantInvitationService {
 	return &tenantInvitationService{
 		repo:      repo,
 		memberSvc: memberSvc,
 		audit:     audit,
+		notices:   notices,
+		tenants:   tenants,
+		users:     users,
 		now:       time.Now,
 	}
+}
+
+// joinableTenant loads the organization an invitation is for. ok=false when
+// it was deleted or is a hidden tenant (configuration profile, public
+// portal), which nobody joins; err only for a failed lookup. Without a
+// tenant repository (unit tests) every tenant counts as joinable.
+func (s *tenantInvitationService) joinableTenant(ctx context.Context, tenantID uint64) (*types.Tenant, bool, error) {
+	if s.tenants == nil {
+		return nil, true, nil
+	}
+	t, err := s.tenants.GetTenantByID(ctx, tenantID)
+	if errors.Is(err, apprepo.ErrTenantNotFound) || errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && t == nil) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	if t.IsHiddenTenant() {
+		return t, false, nil
+	}
+	return t, true, nil
+}
+
+// invitationRoleLabel is the role as the notices name it.
+func invitationRoleLabel(role types.TenantRole) string {
+	if role.IsTenantAdmin() {
+		return "Quản trị viên"
+	}
+	return "Thành viên"
+}
+
+// displayName is the name a notice shows for a person: username, else email.
+func displayName(u *types.User) string {
+	if u == nil {
+		return ""
+	}
+	if n := strings.TrimSpace(u.Username); n != "" {
+		return n
+	}
+	return strings.TrimSpace(u.Email)
+}
+
+func (s *tenantInvitationService) userName(ctx context.Context, userID *string) string {
+	if s.users == nil || userID == nil || *userID == "" {
+		return ""
+	}
+	u, err := s.users.GetUserByID(ctx, *userID)
+	if err != nil {
+		return ""
+	}
+	return displayName(u)
+}
+
+func (s *tenantInvitationService) createNotice(ctx context.Context, n *types.UserNotification) {
+	if s.notices == nil || n.UserID == "" {
+		return
+	}
+	if _, err := s.notices.Create(ctx, n); err != nil {
+		logger.Warnf(ctx, "tenant_invitation: notice %s for %s not written: %v", n.Kind, n.UserID, err)
+	}
+}
+
+// notifyInvitee tells the invited person that an organization waits for
+// their answer. Joining only adds the organization's documents: the notice
+// says so, since their own chats and package stay in "Cá nhân".
+func (s *tenantInvitationService) notifyInvitee(ctx context.Context, inv *types.TenantInvitation, tenant *types.Tenant) {
+	name := ""
+	if tenant != nil {
+		name = tenant.Name
+	}
+	title := "Lời mời tham gia tổ chức"
+	if name != "" {
+		title = fmt.Sprintf("Lời mời tham gia tổ chức %s", name)
+	}
+	body := fmt.Sprintf("Vai trò: %s.", invitationRoleLabel(inv.Role))
+	if inviter := s.userName(ctx, inv.InvitedBy); inviter != "" {
+		body = fmt.Sprintf("%s mời bạn tham gia với vai trò %s.", inviter, invitationRoleLabel(inv.Role))
+	}
+	body += " Tham gia chỉ thêm quyền tra cứu văn bản của tổ chức; trò chuyện, tài liệu và gói của bạn vẫn ở mục Cá nhân."
+	payload, _ := json.Marshal(types.UserNotificationOrgInvitationPayload{
+		InvitationID: inv.ID, TenantID: inv.TenantID, TenantName: name, Role: inv.Role,
+	})
+	expires := inv.ExpiresAt
+	s.createNotice(ctx, &types.UserNotification{
+		TenantID: inv.TenantID, UserID: inv.InviteeUserID, Kind: types.UserNotificationOrgInvitation,
+		Title: title, Body: body, Link: types.OrgInvitationsPath, Payload: types.JSON(payload),
+		DedupeKey: inviteeNoticeKey(inv.ID), ExpiresAt: &expires,
+	})
+}
+
+func inviteeNoticeKey(invID uint64) string { return fmt.Sprintf("org_invitation:%d", invID) }
+
+// closeInviteeNotice closes the invitee's notice once the invitation is
+// settled (answered, revoked, or the person joined another way), so the
+// bell no longer points at a dead invitation.
+func (s *tenantInvitationService) closeInviteeNotice(ctx context.Context, inv *types.TenantInvitation) {
+	if s.notices == nil || inv == nil || inv.InviteeUserID == "" {
+		return
+	}
+	if err := s.notices.CloseByDedupeKey(ctx, inv.InviteeUserID, inviteeNoticeKey(inv.ID), s.now()); err != nil {
+		logger.Warnf(ctx, "tenant_invitation: notice of invitation %d not closed: %v", inv.ID, err)
+	}
+}
+
+// NotifyAdminAssigned tells a person a SuperAdmin made them the admin of an
+// organization (no answer needed). An invitation of theirs to it that was
+// still waiting is revoked (superseded: they did not accept it, and its
+// role is not the one they hold), with its notice closed.
+func (s *tenantInvitationService) NotifyAdminAssigned(
+	ctx context.Context, tenantID uint64, userID string, assignedBy *string,
+) {
+	if inv, err := s.repo.GetPendingByPair(ctx, tenantID, userID); err == nil && inv != nil {
+		if err := s.Revoke(ctx, inv.ID); err != nil {
+			logger.Warnf(ctx, "tenant_invitation: invitation %d not superseded by the admin assignment: %v", inv.ID, err)
+		}
+	}
+	name := ""
+	if t, ok, _ := s.joinableTenant(ctx, tenantID); ok && t != nil {
+		name = t.Name
+	}
+	title := "Bạn được chỉ định làm quản trị tổ chức"
+	if name != "" {
+		title = fmt.Sprintf("Bạn được chỉ định làm quản trị tổ chức %s", name)
+	}
+	body := "Quản trị hệ thống đã chỉ định bạn."
+	if by := s.userName(ctx, assignedBy); by != "" {
+		body = fmt.Sprintf("%s đã chỉ định bạn.", by)
+	}
+	body += " Chuyển sang tổ chức trong menu tài khoản để quản lý thành viên và văn bản; mục Cá nhân của bạn vẫn giữ nguyên."
+	payload, _ := json.Marshal(types.UserNotificationOrgInvitationPayload{
+		TenantID: tenantID, TenantName: name, Role: types.TenantRoleAdmin,
+	})
+	expires := s.now().Add(types.OrgNoticeTTL)
+	s.createNotice(ctx, &types.UserNotification{
+		TenantID: tenantID, UserID: userID, Kind: types.UserNotificationOrgAdminAssigned,
+		Title: title, Body: body, Link: types.OrgMembersPath, Payload: types.JSON(payload),
+		// one notice per assignment: the same pair may be assigned again
+		// after a removal
+		DedupeKey: fmt.Sprintf("org_admin_assigned:%d:%s:%d", tenantID, userID, s.now().UnixNano()), ExpiresAt: &expires,
+	})
+}
+
+// notifyInviter tells whoever sent a per-person invitation how it was
+// answered.
+func (s *tenantInvitationService) notifyInviter(ctx context.Context, inv *types.TenantInvitation, accepted bool) {
+	if inv.InvitedBy == nil || *inv.InvitedBy == "" || *inv.InvitedBy == inv.InviteeUserID {
+		return
+	}
+	invitee := s.userName(ctx, &inv.InviteeUserID)
+	if invitee == "" {
+		invitee = "Người được mời"
+	}
+	tenantName := ""
+	if t, ok, _ := s.joinableTenant(ctx, inv.TenantID); ok && t != nil {
+		tenantName = t.Name
+	}
+	expires := s.now().Add(types.OrgNoticeTTL)
+	verb := "đã từ chối lời mời"
+	if accepted {
+		verb = "đã đồng ý tham gia"
+	}
+	title := fmt.Sprintf("%s %s", invitee, verb)
+	if tenantName != "" {
+		title = fmt.Sprintf("%s %s %s", invitee, verb, tenantName)
+	}
+	payload, _ := json.Marshal(types.UserNotificationOrgInvitationPayload{
+		InvitationID: inv.ID, TenantID: inv.TenantID, TenantName: tenantName, Role: inv.Role,
+		InviteeName: invitee, Accepted: &accepted,
+	})
+	s.createNotice(ctx, &types.UserNotification{
+		TenantID: inv.TenantID, UserID: *inv.InvitedBy, Kind: types.UserNotificationOrgInvitationAnswered,
+		Title: title, Body: fmt.Sprintf("Vai trò: %s.", invitationRoleLabel(inv.Role)),
+		Link:      types.OrgMembersPath,
+		Payload:   types.JSON(payload),
+		DedupeKey: fmt.Sprintf("org_invitation_answered:%d", inv.ID),
+		ExpiresAt: &expires,
+	})
 }
 
 // emitAudit is the best-effort audit hook; mirrors tenantMemberService.
@@ -156,6 +355,13 @@ func (s *tenantInvitationService) Create(
 		return nil, err
 	}
 	role = effectiveRole
+	tenant, ok, err := s.joinableTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, ErrInvitationTenantGone
+	}
 	// Reject early if the invitee is already an active member; the
 	// handler renders this as "they're already in" rather than the
 	// generic conflict.
@@ -175,7 +381,8 @@ func (s *tenantInvitationService) Create(
 		Role:          role,
 		Status:        types.TenantInvitationStatusPending,
 		Message:       message,
-		ExpiresAt:     now.Add(invitationTTL()),
+		// a per-person invitation lasts as long as its notice: 3 days
+		ExpiresAt: now.Add(types.OrgInvitationTTL),
 	}
 	if err := s.repo.Create(ctx, inv); err != nil {
 		if errors.Is(err, apprepo.ErrPendingInvitationExists) {
@@ -195,6 +402,7 @@ func (s *tenantInvitationService) Create(
 		Outcome:      types.AuditOutcomeSuccess,
 		Details:      detailsFor(inv.ID, role),
 	})
+	s.notifyInvitee(ctx, inv, tenant)
 	return inv, nil
 }
 
@@ -235,6 +443,12 @@ func (s *tenantInvitationService) Accept(
 		// Treat it as expired regardless.
 		return nil, ErrInvitationExpired
 	}
+	// An invitation of an organization deleted since is no invitation.
+	if _, ok, err := s.joinableTenant(ctx, inv.TenantID); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, ErrInvitationNotFound
+	}
 
 	now := s.now()
 	if err := s.repo.MarkStatusIfPending(ctx, invID, types.TenantInvitationStatusAccepted, now); err != nil {
@@ -257,6 +471,8 @@ func (s *tenantInvitationService) Accept(
 			existing, getErr := s.memberSvc.GetMembership(ctx, inv.InviteeUserID, inv.TenantID)
 			if getErr == nil && existing != nil {
 				s.emitInvitationAccepted(ctx, inv)
+				s.closeInviteeNotice(ctx, inv)
+				s.notifyInviter(ctx, inv, true)
 				return existing, nil
 			}
 		}
@@ -267,11 +483,13 @@ func (s *tenantInvitationService) Accept(
 	}
 
 	s.emitInvitationAccepted(ctx, inv)
+	s.closeInviteeNotice(ctx, inv)
+	s.notifyInviter(ctx, inv, true)
 	return member, nil
 }
 
 // MarkPendingAcceptedIfExists reconciles a stale per-user pending row when
-// tenant.auto_accept_invitation joins the invitee directly. member_added
+// another join path (a share link) already made the invitee a member. member_added
 // audit from AddMember is the authoritative trail; we only flip status here.
 func (s *tenantInvitationService) MarkPendingAcceptedIfExists(
 	ctx context.Context,
@@ -286,7 +504,11 @@ func (s *tenantInvitationService) MarkPendingAcceptedIfExists(
 	if inv == nil {
 		return nil
 	}
-	return s.repo.MarkStatusIfPending(ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now())
+	if err := s.repo.MarkStatusIfPending(ctx, inv.ID, types.TenantInvitationStatusAccepted, s.now()); err != nil {
+		return err
+	}
+	s.closeInviteeNotice(ctx, inv)
+	return nil
 }
 
 // reconcilePendingInvitation closes a per-user invitation after another
@@ -364,6 +586,8 @@ func (s *tenantInvitationService) Decline(
 		Outcome:      types.AuditOutcomeSuccess,
 		Details:      detailsFor(inv.ID, inv.Role),
 	})
+	s.closeInviteeNotice(ctx, inv)
+	s.notifyInviter(ctx, inv, false)
 	return nil
 }
 
@@ -399,6 +623,7 @@ func (s *tenantInvitationService) Revoke(ctx context.Context, invID uint64) erro
 		Outcome:      types.AuditOutcomeSuccess,
 		Details:      detailsFor(inv.ID, inv.Role),
 	})
+	s.closeInviteeNotice(ctx, inv)
 	return nil
 }
 
@@ -518,6 +743,11 @@ func (s *tenantInvitationService) CreateShareLink(
 		return nil, "", err
 	}
 	role = effectiveRole
+	if _, ok, err := s.joinableTenant(ctx, tenantID); err != nil {
+		return nil, "", err
+	} else if !ok {
+		return nil, "", ErrInvitationTenantGone
+	}
 	token, err := generateShareLinkToken()
 	if err != nil {
 		return nil, "", err
@@ -572,6 +802,12 @@ func (s *tenantInvitationService) LookupByToken(
 		return nil, ErrInvitationTokenInvalid
 	}
 	if inv.IsExpired(s.now()) {
+		return nil, ErrInvitationTokenInvalid
+	}
+	// The link of a deleted organization is dead like a revoked one.
+	if _, ok, err := s.joinableTenant(ctx, inv.TenantID); err != nil {
+		return nil, err
+	} else if !ok {
 		return nil, ErrInvitationTokenInvalid
 	}
 	return inv, nil

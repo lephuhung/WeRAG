@@ -29,6 +29,9 @@ type UserNotificationRepository interface {
 	MarkRead(ctx context.Context, userID, id string, at time.Time) (bool, error)
 	// MarkAllRead reads every unread notification of the user.
 	MarkAllRead(ctx context.Context, userID string, at time.Time) (int64, error)
+	// CloseByDedupeKey marks the person's unread notice with that dedupe key
+	// read: what it asked for is settled.
+	CloseByDedupeKey(ctx context.Context, userID, dedupeKey string, at time.Time) error
 	// UpsertOpenDigest keeps one unread digest per n.DedupeKey, which must be
 	// an open key (types.UserNotificationOpenKey): it inserts n when no
 	// unread row holds the key; otherwise it locks that row, calls

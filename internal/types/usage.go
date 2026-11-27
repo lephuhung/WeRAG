@@ -25,11 +25,12 @@ const (
 	// every aggregate over usage_counters filters by scope_type, so these
 	// rows never add into organization or person totals.
 	UsageScopeSession = "session"
-	// UsageScopeGuest counts a person's guest-chat turns in the public portal
-	// (scope_id = user id) apart from their "user" counters, so the guest
-	// plan and a seat or personal package never draw on each other's
-	// questions: a member removed from a Tổ chức starts the guest day at 0,
-	// and guest turns do not eat a later seat cap.
+	// UsageScopeGuest counts the turns a person's OWN package pays (scope_id
+	// = user id): their chats in the public portal ("Cá nhân") and, inside
+	// an organization that does not cover them, the turns their bought or
+	// sign-up package pays. Kept apart from their "user" counters (the
+	// turns an organization's seat or pool pays), so the two never draw on
+	// each other's questions and one personal package is one budget.
 	UsageScopeGuest = "guest"
 	// UsagePeriodAll is the period key of lifetime counters (session scope).
 	UsagePeriodAll = "all"
@@ -132,6 +133,13 @@ type UsageIncrement struct {
 
 // UsageTenantScopeID is the scope_id of an organization counter.
 func UsageTenantScopeID(tenantID uint64) string { return strconv.FormatUint(tenantID, 10) }
+
+// UsagePersonalPaidTenantScopeID is the tenant-scope counter row of the
+// turns a person's own package paid inside an organization that does not
+// cover them: kept off that organization's counters (pool limit, usage
+// page, member report) yet summed into the platform totals with every
+// other tenant row. No organization has this id.
+const UsagePersonalPaidTenantScopeID = "personal"
 
 // UsagePeriodTotals are the metrics of one scope in one period.
 type UsagePeriodTotals struct {

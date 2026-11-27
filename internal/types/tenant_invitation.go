@@ -92,8 +92,9 @@ type TenantInvitation struct {
 	// Message is an optional free-text note the Owner can include in
 	// the invitation (e.g. "joining the design squad — welcome!").
 	Message string `json:"message,omitempty" gorm:"type:varchar(500)"`
-	// ExpiresAt is when this row auto-flips to expired if still pending.
-	// Set at creation time from RBAC_INVITATION_TTL (default 7d).
+	// ExpiresAt is when this row auto-flips to expired if still pending:
+	// 3 days for a per-person invitation (OrgInvitationTTL), the
+	// WEKNORA_INVITATION_TTL lifetime (default 7 days) for a share link.
 	ExpiresAt time.Time `json:"expires_at"`
 	// RespondedAt records when the row left pending. Nil while pending.
 	RespondedAt *time.Time     `json:"responded_at,omitempty"`

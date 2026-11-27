@@ -43,6 +43,11 @@ type TenantInvitationService interface {
 	// method does not re-check role).
 	Revoke(ctx context.Context, invID uint64) error
 
+	// NotifyAdminAssigned tells userID a SuperAdmin made them the admin of
+	// tenantID (an in-app notice, no answer needed) and settles any
+	// invitation of theirs to it that was still pending.
+	NotifyAdminAssigned(ctx context.Context, tenantID uint64, userID string, assignedBy *string)
+
 	// GetByID returns an invitation or (nil, nil). Used by handlers to
 	// authorise per-row operations (e.g. is the caller the invitee?).
 	GetByID(ctx context.Context, invID uint64) (*types.TenantInvitation, error)

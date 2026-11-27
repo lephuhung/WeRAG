@@ -157,11 +157,14 @@ func TestUsageGuardLapsedTenantPackageYieldsToOwnPackage(t *testing.T) {
 		"user/user-1":  own,
 	}}
 	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
-		"user/user-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 2}},
+		// the own package's turns, wherever it paid (guest scope)
+		"guest/user-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 2}},
+		// turns an organization paid do not draw on it
+		"user/user-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 4}},
 	}}
 	g := newGuard(plans, counters, true)
 
-	// the person's own current package governs, counted on their counters
+	// the person's own current package governs, counted on their own counters
 	require.NoError(t, checkTurn(g, context.Background(), 10003, "user-1"))
 	ent, err := g.Entitlement(context.Background(), 10003, "user-1")
 	require.NoError(t, err)
@@ -258,13 +261,88 @@ func TestUsageGuardSeatModeNeedsSeatAndCountsUser(t *testing.T) {
 	require.NoError(t, checkTurn(g, context.Background(), 10003, "system-10003"))
 }
 
+// A seat package that gives the person no seat does not cover them: their
+// own current package pays (joining an organization never takes it away);
+// without one the refusal stays "no seat".
+func TestUsageGuardSeatlessMemberFallsBackToOwnPackage(t *testing.T) {
+	later := guardNow.Add(48 * time.Hour)
+	own := &types.UsageSubscription{ID: "sub-u", Mode: "pool", Status: "active", EndsAt: &later,
+		Plan: &types.UsagePlan{Name: "Cơ bản cá nhân", Code: "co-ban-ca-nhan", ScopeKind: "user",
+			Limits: types.UsageLimits{{Metric: "questions", Period: "day", Limit: 5}}}}
+	plans := &fakeUsagePlanRepo{
+		active: map[string]*types.UsageSubscription{
+			"tenant/10003": {ID: "sub-t", Mode: "seat", Seats: 2, Status: "active",
+				Plan: poolPlan(types.UsageLimit{Metric: "questions", Period: "month", Limit: 100})},
+			"user/user-2": own,
+		},
+		seats: map[string]bool{"sub-t/user-1": true},
+	}
+	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
+		"guest/user-2": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 1}},
+	}}
+	g := newGuard(plans, counters, true)
+
+	ent, err := g.Entitlement(context.Background(), 10003, "user-2")
+	require.NoError(t, err)
+	require.Equal(t, "user", ent.Source)
+	require.Equal(t, "sub-u", ent.SubscriptionID)
+	require.True(t, ent.HasSeat)
+	require.Nil(t, ent.LapsedTenant)
+	require.Equal(t, int64(4), ent.Limits[0].Remaining)
+	require.NoError(t, checkTurn(g, context.Background(), 10003, "user-2"))
+	// the meter counts those turns where the package is checked
+	require.True(t, g.PersonalPackagePays(context.Background(), 10003, "user-2"))
+	require.False(t, g.PersonalPackagePays(context.Background(), 10003, "user-1"), "seat holder: organization pays")
+	require.False(t, g.PersonalPackagePays(context.Background(), 10003, "system-10003"))
+	// the person's side lands in the guest scope; the organization's
+	// counters (and its member report) stay out of it, the platform row
+	// keeps the turn in the totals
+	inc := buildUsageIncrements(context.Background(), 10003, "user-2", "s1", guardNow,
+		map[string]int64{types.UsageMetricQuestions: 1}, g)
+	got := map[string]bool{}
+	for _, i := range inc {
+		got[i.ScopeType+"/"+i.ScopeID] = true
+	}
+	require.True(t, got["guest/user-2"])
+	require.True(t, got["tenant/"+types.UsagePersonalPaidTenantScopeID])
+	require.True(t, got["session/s1"])
+	require.False(t, got["tenant/10003"])
+	require.False(t, got["user/user-2"])
+	require.False(t, got["member/"+types.UsageMemberScopeID(10003, "user-2")])
+	// the seat holder's turn is the organization's
+	inc = buildUsageIncrements(context.Background(), 10003, "user-1", "", guardNow,
+		map[string]int64{types.UsageMetricQuestions: 1}, g)
+	got = map[string]bool{}
+	for _, i := range inc {
+		got[i.ScopeType+"/"+i.ScopeID] = true
+	}
+	require.True(t, got["tenant/10003"])
+	require.True(t, got["user/user-1"])
+	require.True(t, got["member/"+types.UsageMemberScopeID(10003, "user-1")])
+
+	// the seat holder stays on the Tổ chức package
+	ent, err = g.Entitlement(context.Background(), 10003, "user-1")
+	require.NoError(t, err)
+	require.Equal(t, "sub-t", ent.SubscriptionID)
+
+	// an own package that ended: still "no seat"
+	ended := guardNow.Add(-time.Minute)
+	own.EndsAt = &ended
+	require.Equal(t, types.UsageDenialNoSeat, denialReason(t, checkTurn(g, context.Background(), 10003, "user-2")))
+
+	// a guest plan never stands in for a seat
+	own.EndsAt = &later
+	own.Plan = &types.UsagePlan{ID: types.UsageGuestPlanID, Name: "Khách", ScopeKind: "user"}
+	require.Equal(t, types.UsageDenialNoSeat, denialReason(t, checkTurn(g, context.Background(), 10003, "user-2")))
+}
+
 func TestUsageGuardPersonalSubscriptionWhenWorkspaceHasNone(t *testing.T) {
 	plans := &fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{
 		"user/user-1": {ID: "sub-u", Mode: "pool", Status: "active",
 			Plan: &types.UsagePlan{Code: "personal", ScopeKind: "user", Limits: types.UsageLimits{{Metric: "questions", Period: "day", Limit: 5}}}},
 	}}
 	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
-		"user/user-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 5}},
+		"guest/user-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 5}},
 	}}
 	g := newGuard(plans, counters, true)
 	err := checkTurn(g, context.Background(), 10003, "user-1")

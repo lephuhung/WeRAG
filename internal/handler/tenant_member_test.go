@@ -158,7 +158,6 @@ func memberTestRouterWithCfg(h *TenantMemberHandler, cfg *config.Config) *gin.En
 	r.Use(errorCapture()) // defined in auth_register_invite_only_test.go
 	tenantByID := r.Group("/tenants/:id", middleware.RequirePathTenantMatch(cfg))
 	tenantByID.GET("/members", h.ListMembers)
-	tenantByID.POST("/members", h.AddMember)
 	tenantByID.PUT("/members/:user_id", h.UpdateMemberRole)
 	tenantByID.DELETE("/members/:user_id", h.RemoveMember)
 	tenantByID.POST("/leave", h.LeaveTenant)
@@ -320,90 +319,6 @@ func TestTenantMember_ListMembers_RejectsInvalidPage(t *testing.T) {
 }
 
 // ---------- AddMember ----------
-
-func TestTenantMember_AddMember_HappyPath(t *testing.T) {
-	caller := "u-owner"
-	now := time.Now()
-	ms := &stubMemberService{
-		add: func(_ context.Context, userID string, tenantID uint64, role types.TenantRole, invitedBy *string) (*types.TenantMember, error) {
-			if invitedBy == nil || *invitedBy != caller {
-				t.Fatalf("invited_by must be the caller, got %v", invitedBy)
-			}
-			return &types.TenantMember{UserID: userID, TenantID: tenantID, Role: role, Status: types.TenantMemberStatusActive, JoinedAt: now, InvitedBy: invitedBy}, nil
-		},
-	}
-	us := &stubMemberUserService{
-		getByEmail: func(_ context.Context, email string) (*types.User, error) {
-			return &types.User{ID: "u-bob", Email: email, Username: "bob"}, nil
-		},
-	}
-	h := newTestMemberHandler(ms, us)
-
-	body := map[string]any{"email": "bob@x.com", "role": "member"}
-	w := doJSON(t, memberTestRouter(h), http.MethodPost, "/tenants/1/members", body, caller)
-	if w.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d body=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestTenantMember_AddMember_UnknownEmailReturns404(t *testing.T) {
-	// PR 3 requires the invitee to already have an account; mapping
-	// ErrUserNotFound to 404 lets the UI prompt "ask them to sign up
-	// first" rather than the generic "something failed".
-	us := &stubMemberUserService{
-		getByEmail: func(_ context.Context, _ string) (*types.User, error) {
-			return nil, apprepo.ErrUserNotFound
-		},
-	}
-	h := newTestMemberHandler(&stubMemberService{}, us)
-
-	body := map[string]any{"email": "ghost@x.com", "role": "member"}
-	w := doJSON(t, memberTestRouter(h), http.MethodPost, "/tenants/1/members", body, "u-owner")
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("unknown email must surface as 404, got %d body=%s", w.Code, w.Body.String())
-	}
-}
-
-func TestTenantMember_AddMember_DuplicateMaps409(t *testing.T) {
-	ms := &stubMemberService{
-		add: func(_ context.Context, _ string, _ uint64, _ types.TenantRole, _ *string) (*types.TenantMember, error) {
-			return nil, service.ErrMembershipAlreadyExists
-		},
-	}
-	us := &stubMemberUserService{
-		getByEmail: func(_ context.Context, _ string) (*types.User, error) {
-			return &types.User{ID: "u-bob", Email: "bob@x.com"}, nil
-		},
-	}
-	h := newTestMemberHandler(ms, us)
-
-	body := map[string]any{"email": "bob@x.com", "role": "member"}
-	w := doJSON(t, memberTestRouter(h), http.MethodPost, "/tenants/1/members", body, "u-owner")
-	if w.Code != http.StatusConflict {
-		t.Fatalf("duplicate must surface as 409, got %d", w.Code)
-	}
-}
-
-func TestTenantMember_AddMember_InvalidRoleRejectedUpfront(t *testing.T) {
-	// Reject obviously bogus roles before paying for the user lookup.
-	called := false
-	us := &stubMemberUserService{
-		getByEmail: func(_ context.Context, _ string) (*types.User, error) {
-			called = true
-			return &types.User{ID: "u-bob"}, nil
-		},
-	}
-	h := newTestMemberHandler(&stubMemberService{}, us)
-
-	body := map[string]any{"email": "bob@x.com", "role": "wizard"}
-	w := doJSON(t, memberTestRouter(h), http.MethodPost, "/tenants/1/members", body, "u-owner")
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("invalid role must 400, got %d", w.Code)
-	}
-	if called {
-		t.Fatalf("user lookup must not run for invalid role")
-	}
-}
 
 // ---------- UpdateMemberRole ----------
 
@@ -583,32 +498,6 @@ func TestTenantMember_RejectsCrossTenantURL_List(t *testing.T) {
 	}
 }
 
-func TestTenantMember_RejectsCrossTenantURL_Add(t *testing.T) {
-	called := false
-	ms := &stubMemberService{
-		add: func(_ context.Context, _ string, _ uint64, _ types.TenantRole, _ *string) (*types.TenantMember, error) {
-			called = true
-			return nil, nil
-		},
-	}
-	us := &stubMemberUserService{
-		getByEmail: func(_ context.Context, _ string) (*types.User, error) {
-			t.Fatalf("user lookup must not run when :id is rejected upfront")
-			return nil, nil
-		},
-	}
-	h := newTestMemberHandler(ms, us)
-	body := map[string]any{"email": "bob@x.com", "role": "member"}
-	w := doJSONWithCtx(t, memberTestRouter(h), http.MethodPost, "/tenants/5/members", body,
-		memberCtxOpts{callerID: "u1", tenantID: 1})
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("expected 403 on cross-tenant add, got %d body=%s", w.Code, w.Body.String())
-	}
-	if called {
-		t.Fatalf("AddMember must NOT be reached")
-	}
-}
-
 func TestTenantMember_RejectsCrossTenantURL_Update(t *testing.T) {
 	ms := &stubMemberService{updateRole: func(context.Context, string, uint64, types.TenantRole) error {
 		t.Fatalf("UpdateRole must not be reached")
@@ -763,57 +652,7 @@ func TestTenantMember_ListMembers_UsesBatchedUserLookup(t *testing.T) {
 	}
 }
 
-func TestTenantMember_AddMember_SyntheticCallerLeavesInvitedByNull(t *testing.T) {
-	// X-API-Key path attaches a synthetic "system-<tenantID>" user.
-	// Recording that as invited_by would permanently break any future
-	// join-with-users UX; the handler must skip it.
-	captured := struct{ invited *string }{}
-	ms := &stubMemberService{
-		add: func(_ context.Context, _ string, _ uint64, _ types.TenantRole, invitedBy *string) (*types.TenantMember, error) {
-			captured.invited = invitedBy
-			return &types.TenantMember{UserID: "u-bob", TenantID: 1, Role: types.TenantRoleMember, Status: types.TenantMemberStatusActive, JoinedAt: time.Now()}, nil
-		},
-	}
-	us := &stubMemberUserService{
-		getByEmail: func(_ context.Context, _ string) (*types.User, error) {
-			return &types.User{ID: "u-bob", Email: "bob@x.com"}, nil
-		},
-	}
-	h := newTestMemberHandler(ms, us)
-	body := map[string]any{"email": "bob@x.com", "role": "member"}
-	w := doJSON(t, memberTestRouter(h), http.MethodPost, "/tenants/1/members", body, "system-1")
-	if w.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d body=%s", w.Code, w.Body.String())
-	}
-	if captured.invited != nil {
-		t.Fatalf("invited_by must be nil for synthetic caller; got %q", *captured.invited)
-	}
-}
-
 // ---------- Owner-role escalation guards ----------
-
-func TestTenantMember_AddMember_OwnerRoleRetired(t *testing.T) {
-	// The owner role is retired: assignment is rejected with 400 even
-	// for a Tenant Admin caller (service returns ErrOwnerRoleRetired).
-	ms := &stubMemberService{
-		add: func(_ context.Context, _ string, _ uint64, _ types.TenantRole, _ *string) (*types.TenantMember, error) {
-			t.Fatal("AddMember service must not run for a retired role")
-			return nil, nil
-		},
-	}
-	us := &stubMemberUserService{
-		getByEmail: func(_ context.Context, _ string) (*types.User, error) {
-			return &types.User{ID: "u-bob", Email: "bob@x.com"}, nil
-		},
-	}
-	h := newTestMemberHandler(ms, us)
-	body := map[string]any{"email": "bob@x.com", "role": "owner"}
-	w := doJSONWithCtx(t, memberTestRouter(h), http.MethodPost, "/tenants/1/members", body,
-		memberCtxOpts{callerID: "u-admin", role: types.TenantRoleAdmin})
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("assigning retired owner must 400, got %d body=%s", w.Code, w.Body.String())
-	}
-}
 
 func TestTenantMember_UpdateRole_OwnerRoleRetired(t *testing.T) {
 	// Assigning the retired owner role via update is rejected with 400

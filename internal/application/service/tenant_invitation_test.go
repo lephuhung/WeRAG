@@ -220,7 +220,7 @@ func newInvitationSvc() (
 ) {
 	invRepo := newFakeInvitationRepo()
 	memberSvc, _ := newServiceWithRepo()
-	svc := NewTenantInvitationService(invRepo, memberSvc, nil)
+	svc := NewTenantInvitationService(invRepo, memberSvc, nil, nil, nil, nil)
 	return svc, invRepo, memberSvc
 }
 

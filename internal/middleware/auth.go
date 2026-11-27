@@ -517,6 +517,12 @@ func authenticateJWTUser(
 ) bool {
 	ctx := c.Request.Context()
 
+	// "Cá nhân": a member chose their own space (their chats, uploads and
+	// package as a Guest) instead of an organization.
+	if handled, ok := servePersonalSpace(c, tenantService, user); handled {
+		return ok
+	}
+
 	targetTenantID, tenant, crossTenantSwitch, ok := resolveTargetTenant(c, tenantService, memberService, cfg, user, jwtTenantID)
 	if !ok {
 		return false

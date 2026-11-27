@@ -27,6 +27,9 @@ type UserNotification struct {
 	CreatedAt time.Time  `json:"created_at"`
 	SeenAt    *time.Time `json:"seen_at"`
 	ReadAt    *time.Time `json:"read_at"    gorm:"index:idx_user_notifications_user_read,priority:2"`
+	// ExpiresAt: after it the notice leaves the list and the unread count
+	// (migration 000205); nil never expires.
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // TableName returns the table name.
@@ -87,7 +90,49 @@ const (
 	// rows matched, so nothing about a slow search points at it — the last
 	// time, the index reached 187 segments unnoticed.
 	UserNotificationSearchIndexAlert = "search_index_alert"
+
+	// UserNotificationOrgInvitation: an organization invited the person;
+	// joining needs their answer on the invitations page (payload:
+	// UserNotificationOrgInvitationPayload).
+	UserNotificationOrgInvitation = "org_invitation"
+	// UserNotificationOrgInvitationAnswered: the person an organization
+	// invited accepted or declined; sent to whoever invited them (payload:
+	// UserNotificationOrgInvitationPayload with Accepted set).
+	UserNotificationOrgInvitationAnswered = "org_invitation_answered"
+	// UserNotificationOrgAdminAssigned: a SuperAdmin made the person the
+	// admin of an organization (no answer needed; payload:
+	// UserNotificationOrgInvitationPayload without an invitation id).
+	UserNotificationOrgAdminAssigned = "org_admin_assigned"
 )
+
+// OrgNoticeTTL is how long the organization notices last (invitation,
+// answer, admin assignment): 3 days.
+const OrgNoticeTTL = 3 * 24 * time.Hour
+
+// OrgInvitationTTL is how long a per-person invitation stays open: as long
+// as its notice. Share links keep their own lifetime.
+const OrgInvitationTTL = OrgNoticeTTL
+
+// OrgInvitationsPath is the web page where a person answers the invitations
+// of organizations (frontend-next app/platform/(app)/invitations).
+const OrgInvitationsPath = "/platform/invitations"
+
+// OrgMembersPath is the members page of the selected organization (the
+// settings deep link of frontend-next), where an inviter sees the answer.
+const OrgMembersPath = "/platform/system/workspace/members"
+
+// UserNotificationOrgInvitationPayload is the payload of org_invitation and
+// org_invitation_answered.
+type UserNotificationOrgInvitationPayload struct {
+	InvitationID uint64     `json:"invitation_id"`
+	TenantID     uint64     `json:"tenant_id"`
+	TenantName   string     `json:"tenant_name,omitempty"`
+	Role         TenantRole `json:"role"`
+	// InviteeName names the invited person (org_invitation_answered only).
+	InviteeName string `json:"invitee_name,omitempty"`
+	// Accepted: the answer (org_invitation_answered only).
+	Accepted *bool `json:"accepted,omitempty"`
+}
 
 // UserNotificationSearchIndexAlertPayload is the payload of a
 // search_index_alert digest. Signature names the index rather than its

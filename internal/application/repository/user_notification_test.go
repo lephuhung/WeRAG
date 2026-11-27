@@ -162,3 +162,39 @@ func TestUserNotificationSetPayload(t *testing.T) {
 	require.JSONEq(t, `{"x":2}`, string(got.Payload))
 	require.Nil(t, got.SeenAt, "not marked seen")
 }
+
+// An expired notice leaves the list and the count and is purged; a settled
+// one is closed by its dedupe key.
+func TestUserNotificationsExpiryAndCloseByKey(t *testing.T) {
+	repo := newUserNotificationRepo(t)
+	ctx := context.Background()
+	past, future := time.Now().Add(-time.Minute), time.Now().Add(72*time.Hour)
+	for _, n := range []*types.UserNotification{
+		{UserID: "a", Kind: "org_invitation", DedupeKey: "gone", ExpiresAt: &past},
+		{UserID: "a", Kind: "org_invitation", DedupeKey: "open", ExpiresAt: &future},
+		{UserID: "a", Kind: "k", DedupeKey: "forever"},
+	} {
+		ok, err := repo.Create(ctx, n)
+		require.NoError(t, err)
+		require.True(t, ok)
+	}
+	rows, err := repo.List(ctx, "a", false, nil, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	unread, _, err := repo.CountUnread(ctx, "a")
+	require.NoError(t, err)
+	require.EqualValues(t, 2, unread)
+
+	require.NoError(t, repo.CloseByDedupeKey(ctx, "b", "open", time.Now()), "another person's key changes nothing")
+	unread, _, _ = repo.CountUnread(ctx, "a")
+	require.EqualValues(t, 2, unread)
+	require.NoError(t, repo.CloseByDedupeKey(ctx, "a", "open", time.Now()))
+	unread, unseen, err := repo.CountUnread(ctx, "a")
+	require.NoError(t, err)
+	require.EqualValues(t, 1, unread)
+	require.EqualValues(t, 1, unseen)
+
+	purged, err := repo.PurgeRead(ctx, time.Now().Add(-time.Second), 10)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, purged, "only the expired notice is old enough")
+}

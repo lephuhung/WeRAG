@@ -65,10 +65,12 @@ func TestUsagePlanServiceListsGuestPlans(t *testing.T) {
 	users := &guestUserRepo{guests: []*types.User{
 		{ID: "asked", Username: "asked"}, {ID: "bought", Username: "bought"}, {ID: "new", Username: "new"},
 	}}
-	// a member's own package keeps the personal counters
+	// a member's own package reads the guest counters too (one package, one
+	// budget wherever it pays); the turns an organization paid stay in user
 	plans.active["user/member"] = &types.UsageSubscription{ID: "sub-member", ScopeType: "user", ScopeID: "member",
 		PlanID: own.ID, Plan: own, Mode: "pool", Status: "active"}
-	counters.rows["user/member"] = []*types.UsageCounter{{Metric: "questions", PeriodKey: "2026-10-13", Value: 5}}
+	counters.rows["guest/member"] = []*types.UsageCounter{{Metric: "questions", PeriodKey: "2026-10-13", Value: 5}}
+	counters.rows["user/member"] = []*types.UsageCounter{{Metric: "questions", PeriodKey: "2026-10-13", Value: 30}}
 	clock := func() time.Time { return guardNow }
 	s := &usagePlanService{repo: plans, counters: counters, users: users, now: clock,
 		guard: &usageGuard{plans: plans, counters: counters, settings: enforcingSettings{on: true}, now: clock}}

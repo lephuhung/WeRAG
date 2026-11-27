@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -92,6 +93,33 @@ func (s *provisionMemberService) RemoveMember(_ context.Context, userID string, 
 	return nil
 }
 
+// provisionInvitationService records the invitations a SuperAdmin sends to
+// existing accounts.
+type provisionInvitationService struct {
+	interfaces.TenantInvitationService
+	createErr error
+	sent      []types.TenantInvitation
+	admins    []string // tenant/user told they were made admin
+}
+
+func (s *provisionInvitationService) NotifyAdminAssigned(_ context.Context, tenantID uint64, userID string, _ *string) {
+	s.admins = append(s.admins, fmt.Sprintf("%d/%s", tenantID, userID))
+}
+
+func (s *provisionInvitationService) Create(
+	_ context.Context, tenantID uint64, inviteeUserID string, role types.TenantRole, invitedBy *string, _ string,
+) (*types.TenantInvitation, error) {
+	if s.createErr != nil {
+		return nil, s.createErr
+	}
+	inv := types.TenantInvitation{
+		ID: uint64(500 + len(s.sent)), TenantID: tenantID, InviteeUserID: inviteeUserID,
+		Role: role, InvitedBy: invitedBy, Status: types.TenantInvitationStatusPending,
+	}
+	s.sent = append(s.sent, inv)
+	return &inv, nil
+}
+
 func systemTenantRouter(h *SystemHandler) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -123,6 +151,13 @@ func doSystemTenantJSON(t *testing.T, r *gin.Engine, method, path string, body a
 }
 
 func newProvisionFixture() (*SystemHandler, *provisionUserService, *provisionTenantService, *provisionMemberService) {
+	h, users, tenants, members, _ := newProvisionFixtureWithInvites()
+	return h, users, tenants, members
+}
+
+func newProvisionFixtureWithInvites() (
+	*SystemHandler, *provisionUserService, *provisionTenantService, *provisionMemberService, *provisionInvitationService,
+) {
 	existing := &types.User{ID: "u-existing", Username: "canbo", Email: "canbo@hue.gov.vn"}
 	users := &provisionUserService{
 		createUserService: createUserService{
@@ -134,34 +169,9 @@ func newProvisionFixture() (*SystemHandler, *provisionUserService, *provisionTen
 	}
 	tenants := &provisionTenantService{}
 	members := &provisionMemberService{}
-	h := &SystemHandler{userSvc: users, tenantSvc: tenants, memberSvc: members, cfg: &config.Config{}}
-	return h, users, tenants, members
-}
-
-func TestProvisionTenantAssignsExistingUserAsAdmin(t *testing.T) {
-	h, _, tenants, members := newProvisionFixture()
-	w := doSystemTenantJSON(t, systemTenantRouter(h), http.MethodPost, "/system/admin/tenants", map[string]any{
-		"name": "Sở B", "admin": map[string]any{"email": "canbo@hue.gov.vn"},
-	})
-	if w.Code != http.StatusCreated {
-		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
-	}
-	if len(tenants.created) != 1 || tenants.created[0].StorageQuota <= 0 {
-		t.Fatalf("tenant not created with a quota: %+v", tenants.created)
-	}
-	if len(members.added) != 1 {
-		t.Fatalf("want exactly one membership, got %+v", members.added)
-	}
-	m := members.added[0]
-	if m.UserID != "u-existing" || m.Role != types.TenantRoleAdmin || m.TenantID != tenants.created[0].ID {
-		t.Fatalf("unexpected membership %+v", m)
-	}
-	// The calling SuperAdmin must not join the workspace.
-	for _, a := range members.added {
-		if a.UserID == "super-admin" {
-			t.Fatal("SuperAdmin was added to the provisioned workspace")
-		}
-	}
+	invites := &provisionInvitationService{}
+	h := &SystemHandler{userSvc: users, tenantSvc: tenants, memberSvc: members, invitationSvc: invites, cfg: &config.Config{}}
+	return h, users, tenants, members, invites
 }
 
 func TestProvisionTenantCreatesTenantlessAdminAccount(t *testing.T) {
@@ -254,7 +264,7 @@ func TestProvisionTenantRollsBackWhenAdminAssignmentFails(t *testing.T) {
 	h, _, tenants, members := newProvisionFixture()
 	members.addErr = errors.New("db down")
 	w := doSystemTenantJSON(t, systemTenantRouter(h), http.MethodPost, "/system/admin/tenants", map[string]any{
-		"name": "Sở E", "admin": map[string]any{"user_id": "u-existing"},
+		"name": "Sở E", "admin": map[string]any{"new_user": map[string]any{"username": "admin-soe", "email": "admin@soe.gov.vn"}},
 	})
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
@@ -265,17 +275,39 @@ func TestProvisionTenantRollsBackWhenAdminAssignmentFails(t *testing.T) {
 }
 
 func TestAddSystemTenantMember(t *testing.T) {
-	h, _, _, members := newProvisionFixture()
+	h, _, _, members, invites := newProvisionFixtureWithInvites()
 	r := systemTenantRouter(h)
 
+	// an existing account is invited, not added
 	w := doSystemTenantJSON(t, r, http.MethodPost, "/system/admin/tenants/7/members", map[string]any{
 		"user_id": "u-existing", "role": "member",
 	})
 	if w.Code != http.StatusCreated {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
-	if len(members.added) != 1 || members.added[0].TenantID != 7 || members.added[0].Role != types.TenantRoleMember {
-		t.Fatalf("unexpected memberships %+v", members.added)
+	if len(members.added) != 0 {
+		t.Fatalf("existing account joined without consent: %+v", members.added)
+	}
+	if len(invites.sent) != 1 || invites.sent[0].TenantID != 7 || invites.sent[0].Role != types.TenantRoleMember {
+		t.Fatalf("unexpected invitations %+v", invites.sent)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["invited"] != true {
+		t.Fatalf("response does not say invited: %s", w.Body.String())
+	}
+
+	// an account created for this organization joins at once
+	w = doSystemTenantJSON(t, r, http.MethodPost, "/system/admin/tenants/7/members", map[string]any{
+		"new_user": map[string]any{"username": "admin-sob", "email": "admin@sob.gov.vn"}, "role": "member",
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(members.added) != 1 || members.added[0].UserID != "u-new" || members.added[0].TenantID != 7 {
+		t.Fatalf("new account not added: %+v", members.added)
 	}
 
 	if w := doSystemTenantJSON(t, r, http.MethodPost, "/system/admin/tenants/7/members", map[string]any{
@@ -289,11 +321,30 @@ func TestAddSystemTenantMember(t *testing.T) {
 		t.Fatalf("unknown tenant: status=%d", w.Code)
 	}
 
-	members.addErr = service.ErrMembershipAlreadyExists
+	// an existing account picked as admin joins at once and is told
 	if w := doSystemTenantJSON(t, r, http.MethodPost, "/system/admin/tenants/7/members", map[string]any{
 		"user_id": "u-existing", "role": "admin",
+	}); w.Code != http.StatusCreated {
+		t.Fatalf("admin: status=%d", w.Code)
+	}
+	if last := members.added[len(members.added)-1]; last.UserID != "u-existing" || last.Role != types.TenantRoleAdmin {
+		t.Fatalf("admin not added: %+v", members.added)
+	}
+	if len(invites.admins) != 1 || invites.admins[0] != "7/u-existing" {
+		t.Fatalf("admin not told: %v", invites.admins)
+	}
+
+	invites.createErr = service.ErrAlreadyMember
+	if w := doSystemTenantJSON(t, r, http.MethodPost, "/system/admin/tenants/7/members", map[string]any{
+		"user_id": "u-existing", "role": "member",
 	}); w.Code != http.StatusConflict {
-		t.Fatalf("duplicate membership: status=%d", w.Code)
+		t.Fatalf("already a member: status=%d", w.Code)
+	}
+	invites.createErr = service.ErrPendingInvitationExists
+	if w := doSystemTenantJSON(t, r, http.MethodPost, "/system/admin/tenants/7/members", map[string]any{
+		"user_id": "u-existing", "role": "member",
+	}); w.Code != http.StatusConflict {
+		t.Fatalf("pending invitation: status=%d", w.Code)
 	}
 }
 
@@ -332,5 +383,38 @@ func TestTenantSelfServiceCreationDefaultsOff(t *testing.T) {
 	}
 	if resolveTenantSelfServiceCreationEnabled(context.Background(), &config.Config{Tenant: &config.TenantConfig{}}, nil) {
 		t.Fatal("unset tenant config must keep self-service disabled")
+	}
+}
+
+// The admin a SuperAdmin picks is admin at once, an existing account too;
+// it is told by an in-app notice.
+func TestProvisionTenantMakesExistingUserAdminAtOnce(t *testing.T) {
+	h, _, tenants, members, invites := newProvisionFixtureWithInvites()
+	w := doSystemTenantJSON(t, systemTenantRouter(h), http.MethodPost, "/system/admin/tenants", map[string]any{
+		"name": "Sở B", "admin": map[string]any{"email": "canbo@hue.gov.vn"},
+	})
+	if w.Code != http.StatusCreated {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	if len(tenants.created) != 1 || tenants.created[0].StorageQuota <= 0 {
+		t.Fatalf("tenant not created with a quota: %+v", tenants.created)
+	}
+	if len(members.added) != 1 {
+		t.Fatalf("want exactly one membership, got %+v", members.added)
+	}
+	m := members.added[0]
+	if m.UserID != "u-existing" || m.Role != types.TenantRoleAdmin || m.TenantID != tenants.created[0].ID {
+		t.Fatalf("unexpected membership %+v", m)
+	}
+	if len(invites.sent) != 0 {
+		t.Fatalf("no invitation for a SuperAdmin-picked admin: %+v", invites.sent)
+	}
+	if want := fmt.Sprintf("%d/u-existing", tenants.created[0].ID); len(invites.admins) != 1 || invites.admins[0] != want {
+		t.Fatalf("admin not told: %v", invites.admins)
+	}
+	for _, a := range members.added {
+		if a.UserID == "super-admin" {
+			t.Fatal("SuperAdmin was added to the provisioned workspace")
+		}
 	}
 }

@@ -18,8 +18,8 @@ import (
 //   - DELETE /:id         Owner+ (also normally a CanAccessAllTenants op)
 //   - GET/POST/PUT/DELETE /:id/api-keys   Owner+ (scoped API key management)
 //   - GET    /:id/members            Viewer+ (any member can see who else is in)
-//   - POST   /:id/members            Admin+ (membership management is the admin duty;
-//     the owner role itself still requires Owner — enforced in the handler)
+//   - POST   /:id/members            Admin+, sends an invitation (= POST /:id/invitations;
+//     the person joins only when they accept it)
 //   - PUT    /:id/members/:user_id   Admin+ (same owner-protection caveat)
 //   - DELETE /:id/members/:user_id   Admin+ (same owner-protection caveat)
 //   - POST   /:id/leave              Viewer+ (any member can quit on their own)
@@ -118,7 +118,6 @@ func RegisterTenantRoutes(
 			// it would leave the tenant without an Admin.
 			if memberHandler != nil {
 				g.apiKeyRoute(tenantByID, http.MethodGet, "/members", apiKeyManageMembers(apiKeyFullAccess()), g.Member(), memberHandler.ListMembers)
-				g.apiKeyRoute(tenantByID, http.MethodPost, "/members", apiKeyManageMembers(apiKeyFullAccess()), g.TenantAdmin(), memberHandler.AddMember)
 				g.apiKeyRoute(tenantByID, http.MethodPut, "/members/:user_id", apiKeyManageMembers(apiKeyFullAccess()), g.TenantAdmin(), memberHandler.UpdateMemberRole)
 				g.apiKeyRoute(tenantByID, http.MethodDelete, "/members/:user_id", apiKeyManageMembers(apiKeyFullAccess()), g.TenantAdmin(), memberHandler.RemoveMember)
 				tenantByID.POST("/leave", g.Member(), memberHandler.LeaveTenant)
@@ -136,6 +135,10 @@ func RegisterTenantRoutes(
 			if invitationHandler != nil {
 				g.apiKeyRoute(tenantByID, http.MethodGet, "/invitations", apiKeyManageMembers(apiKeyFullAccess()), g.Member(), invitationHandler.ListTenantInvitations)
 				g.apiKeyRoute(tenantByID, http.MethodPost, "/invitations", apiKeyManageMembers(apiKeyFullAccess()), g.TenantAdmin(), invitationHandler.CreateInvitation)
+				// Adding a member is inviting them: an existing account joins
+				// only when the person accepts (in-app notice +
+				// /me/invitations), so POST /members is the same invitation.
+				g.apiKeyRoute(tenantByID, http.MethodPost, "/members", apiKeyManageMembers(apiKeyFullAccess()), g.TenantAdmin(), invitationHandler.CreateInvitation)
 				g.apiKeyRoute(tenantByID, http.MethodDelete, "/invitations/:inv_id", apiKeyManageMembers(apiKeyFullAccess()), g.TenantAdmin(), invitationHandler.RevokeInvitation)
 				// Share-link create lives under /invite-links so the URL
 				// reads as "create a link" rather than another flavour

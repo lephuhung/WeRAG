@@ -437,12 +437,14 @@ func (s *usagePlanService) view(ctx context.Context, sub *types.UsageSubscriptio
 	return s.viewCounted(ctx, sub, personalCounterScope(sub))
 }
 
-// personalCounterScope is the counter scope a subscription reads when the
-// owner's account kind is not known: a guest plan counts the person's turns
-// in the public portal (guest scope). ListSubscriptions knows the Guests and
-// uses the guest scope for every package a Guest holds.
+// personalCounterScope is the counter scope a subscription's consumption is
+// read from: a person's own package (guest plan, bought or sign-up) counts
+// in the guest scope wherever it pays — the portal ("Cá nhân") and inside an
+// organization that does not cover them (usageGuard.personalEntitlement,
+// usageMeter personCounterScope); a SuperAdmin package and organization
+// packages count in their own scope.
 func personalCounterScope(sub *types.UsageSubscription) string {
-	if sub.ScopeType == types.UsageScopeUser && rolePlan(sub.Plan) == types.UsageGuestPlanCode {
+	if sub.ScopeType == types.UsageScopeUser && rolePlan(sub.Plan) != types.UsageSystemAdminPlanCode {
 		return types.UsageScopeGuest
 	}
 	return sub.ScopeType

@@ -236,6 +236,12 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 		if !realUser {
 			return nil, nil
 		}
+		// A member in "Cá nhân" has no guest plan: only a package of their
+		// own (bought or sign-up) pays, counted where it is counted inside
+		// an organization (guest scope); none → refused "no package".
+		if types.InPersonalSpace(ctx) {
+			return g.personalEntitlement(ctx, userID, false, now)
+		}
 		return g.personalPlanEntitlement(ctx, userID, types.UsageGuestPlanCode, "Khách", now)
 	}
 	if tenantID != 0 {
@@ -267,18 +273,24 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 					return nil, err
 				}
 			}
-			// A Tổ chức package that ended (or has not started) yields to a
-			// current package of the person's own; without one the lapsed
-			// Tổ chức package is reported, so the refusal says "expired".
-			if ent.Expired && realUser {
+			// A Tổ chức package that does not cover the person — it ended
+			// (or has not started), or it is a seat package and they hold
+			// no seat — yields to a current package of the person's own:
+			// joining an organization never takes their own package away.
+			// Without one the Tổ chức package is reported, so the refusal
+			// says "expired" or "no seat".
+			noSeat := sub.Mode == types.UsageModeSeat && !ent.HasSeat
+			if realUser && (ent.Expired || noSeat) {
 				own, err := g.personalEntitlement(ctx, userID, systemAdmin, now)
 				if err != nil {
 					return nil, err
 				}
 				if own != nil && !own.Expired {
-					own.LapsedTenant = &types.UsageLapsedPackage{
-						SubscriptionID: ent.SubscriptionID, PlanID: ent.PlanID,
-						PlanName: ent.PlanName, EndsAt: ent.EndsAt, NotStarted: ent.NotStarted,
+					if ent.Expired {
+						own.LapsedTenant = &types.UsageLapsedPackage{
+							SubscriptionID: ent.SubscriptionID, PlanID: ent.PlanID,
+							PlanName: ent.PlanName, EndsAt: ent.EndsAt, NotStarted: ent.NotStarted,
+						}
 					}
 					return own, nil
 				}
@@ -295,6 +307,12 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 // personalEntitlement is the person's own package outside the portal: nil
 // when they hold none, or only a role package that does not apply (a
 // SuperAdmin package after losing the role, a guest package).
+//
+// A bought (or sign-up) package is counted in the guest scope, wherever it
+// pays: in the portal ("Cá nhân") and inside an organization that does not
+// cover the person alike, so one package is one budget (the meter writes
+// those turns there too, see PersonalPackagePays). A SuperAdmin package
+// keeps the user scope.
 func (g *usageGuard) personalEntitlement(
 	ctx context.Context, userID string, systemAdmin bool, now time.Time,
 ) (*types.UsageEntitlement, error) {
@@ -311,10 +329,48 @@ func (g *usageGuard) personalEntitlement(
 	ent := entitlementFrom(sub, types.UsageScopeUser, now)
 	ent.HasSeat = true
 	ent.CountedScope = types.UsageScopeUser
-	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeUser, userID, now); err != nil {
+	counterScope := types.UsageScopeGuest
+	if role == types.UsageSystemAdminPlanCode {
+		counterScope = types.UsageScopeUser
+	}
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), counterScope, userID, now); err != nil {
 		return nil, err
 	}
 	return ent, nil
+}
+
+// PersonalPackagePays reports whether a turn of userID inside organization
+// tenantID is paid by the person's own package rather than the
+// organization's: the organization's package does not cover them (none,
+// ended or not started, or a seat package without their seat) and they
+// hold a current bought or sign-up package. The meter then counts the
+// person's side of the turn in the guest scope, where that package is
+// checked (personalEntitlement). False for the portal, machine principals,
+// SuperAdmins and on any lookup error (the user scope, as before).
+func (g *usageGuard) PersonalPackagePays(ctx context.Context, tenantID uint64, userID string) bool {
+	if tenantID == 0 || userID == "" || types.IsSyntheticUserID(userID) ||
+		types.IsSystemAdminFromContext(ctx) || portalTenant(ctx, tenantID) {
+		return false
+	}
+	now := g.now()
+	sub, err := g.plans.GetActiveSubscription(ctx, types.UsageScopeTenant, types.UsageTenantScopeID(tenantID))
+	if err != nil {
+		return false
+	}
+	if sub != nil && sub.IsCurrentAt(now) {
+		if sub.Mode != types.UsageModeSeat {
+			return false
+		}
+		has, err := g.plans.HasSeat(ctx, sub.ID, userID)
+		if err != nil || has {
+			return false
+		}
+	}
+	own, err := g.plans.GetActiveSubscription(ctx, types.UsageScopeUser, userID)
+	if err != nil || own == nil || !own.IsCurrentAt(now) {
+		return false
+	}
+	return rolePlan(subPlan(own)) == ""
 }
 
 // portalTenant reports whether tenantID is the public portal the request

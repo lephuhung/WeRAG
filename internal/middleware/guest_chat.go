@@ -227,6 +227,57 @@ func attachPublicPortalGuest(c *gin.Context, tenantService interfaces.TenantServ
 	return true
 }
 
+// PersonalSpaceHeader asks for the caller's own space ("Cá nhân" in the
+// organization switcher) instead of an organization: the public portal
+// where their Guest chats, uploads, documents and personal package live.
+// Joining an organization only adds its documents; the person keeps
+// reaching everything of their own through this header. Value "1".
+const PersonalSpaceHeader = "X-Personal-Space"
+
+// servePersonalSpace handles a request that carries PersonalSpaceHeader.
+// handled=false leaves the request to the normal tenant resolution: no
+// header, or a caller with no personal space (a SuperAdmin, a disabled or
+// synthetic account). When handled, ok reports whether the request may
+// proceed (on false the response is written):
+//   - identity routes (tenant-optional) run tenantless, as for a Guest;
+//   - guest chat routes run in the public portal with no tenant role,
+//     whatever memberships the person holds;
+//   - any other route is refused exactly as for a Guest (409
+//     TENANT_REQUIRED, which the clients already handle in the Guest
+//     screens they show in the personal space): an organization route must
+//     not run in an organization the client did not select.
+func servePersonalSpace(c *gin.Context, tenantService interfaces.TenantService, user *types.User) (handled, ok bool) {
+	if strings.TrimSpace(c.GetHeader(PersonalSpaceHeader)) != "1" {
+		return false, false
+	}
+	if user == nil || !user.IsActive || user.IsSystemAdmin || types.IsSyntheticUserID(user.ID) || tenantService == nil {
+		return false, false
+	}
+	path, method := c.Request.URL.Path, c.Request.Method
+	if isTenantOptionalAPI(path, method) {
+		attachTenantlessUserContext(c, user)
+		return true, true
+	}
+	if IsGuestChatAPI(path, method) {
+		if attachPublicPortalGuest(c, tenantService, user) {
+			// a member, not a Guest: only their own package pays here
+			c.Request = c.Request.WithContext(types.WithPersonalSpace(c.Request.Context()))
+			return true, true
+		}
+		c.JSON(http.StatusConflict, gin.H{"error": "Organization required", "code": "TENANT_REQUIRED"})
+		c.Abort()
+		return true, false
+	}
+	logger.Infof(c.Request.Context(), "[auth] %s %s refused in the personal space of %s", method, path, user.ID)
+	c.JSON(http.StatusConflict, gin.H{
+		"error":          "Organization required",
+		"code":           "TENANT_REQUIRED",
+		"personal_space": true,
+	})
+	c.Abort()
+	return true, false
+}
+
 // tryGuestChat serves a guest chat route in the public portal when the caller
 // is a Guest. Returns true when the session was attached.
 func tryGuestChat(

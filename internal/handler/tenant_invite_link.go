@@ -98,6 +98,10 @@ func (h *TenantInvitationHandler) CreateInviteLink(c *gin.Context) {
 			c.Error(apperrors.NewForbiddenError(err.Error()))
 			return
 		}
+		if errors.Is(err, service.ErrInvitationTenantGone) {
+			c.Error(apperrors.NewNotFoundError(err.Error()))
+			return
+		}
 		logger.Errorf(ctx, "CreateShareLink failed: tenant=%d err=%v", tenantID, err)
 		c.Error(apperrors.NewInternalServerError("failed to create share link").WithDetails(err.Error()))
 		return

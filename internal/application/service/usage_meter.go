@@ -17,7 +17,11 @@ import (
 // pre-flight checks of phase 2 will read the same counters.
 type usageMeter struct {
 	repo interfaces.UsageCounterRepository
-	now  func() time.Time
+	// payer tells a turn the person's own package pays inside an
+	// organization (the usage guard); nil counts every organization turn in
+	// the user scope. Linked after construction (LinkUsageMeterPayer).
+	payer personalPackagePayer
+	now   func() time.Time
 	// retryDelays are the waits before each further attempt of a counter
 	// write that failed; nil means one attempt (tests).
 	retryDelays []time.Duration
@@ -38,6 +42,25 @@ var usageAddRetryDelays = []time.Duration{200 * time.Millisecond, time.Second}
 // cannot hold the question that is being counted.
 const usageAddAttemptTimeout = 5 * time.Second
 
+// personalPackagePayer is the usage guard's PersonalPackagePays.
+type personalPackagePayer interface {
+	PersonalPackagePays(ctx context.Context, tenantID uint64, userID string) bool
+}
+
+// LinkUsageMeterPayer lets the meter count the turns a person's own package
+// pays inside an organization in the guest scope, where the guard checks
+// that package. Both come from the container; the guard does not depend on
+// the meter, so the link is made once both exist.
+func LinkUsageMeterPayer(meter interfaces.UsageMeter, guard interfaces.UsageGuard) {
+	m, ok := meter.(*usageMeter)
+	if !ok {
+		return
+	}
+	if p, ok := guard.(personalPackagePayer); ok {
+		m.payer = p
+	}
+}
+
 // NewUsageMeter creates the meter.
 func NewUsageMeter(repo interfaces.UsageCounterRepository) interfaces.UsageMeter {
 	return &usageMeter{
@@ -49,26 +72,34 @@ func NewUsageMeter(repo interfaces.UsageCounterRepository) interfaces.UsageMeter
 // usageScopes lists the counters a turn belongs to: always the workspace,
 // plus the person when userID is a real account (the IM and API paths run
 // as synthetic system-<tenant> users, which only the workspace scope sees).
-// In the public portal the person is counted under the guest scope instead
-// (personCounterScope).
-func usageScopes(ctx context.Context, tenantID uint64, userID string) [][2]string {
+// In the public portal, and when the person's own package pays inside an
+// organization (personal, see personalPaid), the person is counted under
+// the guest scope instead (one package, one budget).
+func usageScopes(ctx context.Context, tenantID uint64, userID string, personal bool) [][2]string {
 	scopes := make([][2]string, 0, 2)
 	if tenantID != 0 {
 		scopes = append(scopes, [2]string{types.UsageScopeTenant, types.UsageTenantScopeID(tenantID)})
 	}
 	if userID != "" && !types.IsSyntheticUserID(userID) {
-		scopes = append(scopes, [2]string{personCounterScope(ctx, tenantID), userID})
+		person := types.UsageScopeUser
+		if personal || portalTenant(ctx, tenantID) {
+			person = types.UsageScopeGuest
+		}
+		scopes = append(scopes, [2]string{person, userID})
 	}
 	return scopes
 }
 
-// personCounterScope is the scope a person's counters live in for a turn
-// of tenantID: "guest" in the public portal, "user" everywhere else.
-func personCounterScope(ctx context.Context, tenantID uint64) string {
-	if portalTenant(ctx, tenantID) {
-		return types.UsageScopeGuest
+// personalPaid reports whether the person's own package pays this turn
+// inside organization tenantID (usageGuard.PersonalPackagePays); never in
+// the portal, which counts the person in the guest scope by itself. The
+// lookup ignores a cancelled request: the count must not be lost to a
+// client that went away mid-turn.
+func personalPaid(ctx context.Context, tenantID uint64, userID string, payer personalPackagePayer) bool {
+	if payer == nil || tenantID == 0 || userID == "" || types.IsSyntheticUserID(userID) || portalTenant(ctx, tenantID) {
+		return false
 	}
-	return types.UsageScopeUser
+	return payer.PersonalPackagePays(context.WithoutCancel(ctx), tenantID, userID)
 }
 
 // buildUsageIncrements expands metric deltas over every scope and period.
@@ -78,10 +109,20 @@ func personCounterScope(ctx context.Context, tenantID uint64) string {
 // "session", period "all"), which only the per-session caps read.
 func buildUsageIncrements(
 	ctx context.Context, tenantID uint64, userID, sessionID string, at time.Time, deltas map[string]int64,
+	payer personalPackagePayer,
 ) []types.UsageIncrement {
 	keys := types.UsagePeriodKeysAt(at)
-	scopes := usageScopes(ctx, tenantID, userID)
-	memberID := usageMemberScopeID(ctx, tenantID, userID)
+	personal := personalPaid(ctx, tenantID, userID, payer)
+	scopes := usageScopes(ctx, tenantID, userID, personal)
+	memberID := ""
+	if personal {
+		// The organization did not pay: keep the turn off its counters (its
+		// pool limit, usage page and member report) and count it under the
+		// platform-wide personal row instead, so platform totals stay whole.
+		scopes[0][1] = types.UsagePersonalPaidTenantScopeID
+	} else {
+		memberID = usageMemberScopeID(ctx, tenantID, userID)
+	}
 	out := make([]types.UsageIncrement, 0, (len(scopes)*2+3)*len(deltas))
 	for metric, delta := range deltas {
 		if delta <= 0 {
@@ -193,7 +234,7 @@ func describeUsageIncrements(increments []types.UsageIncrement) string {
 func (m *usageMeter) RecordQuestion(ctx context.Context, tenantID uint64, userID, sessionID string) {
 	m.add(ctx, buildUsageIncrements(ctx, tenantID, userID, sessionID, m.now(), map[string]int64{
 		types.UsageMetricQuestions: 1,
-	}))
+	}, m.payer))
 }
 
 func (m *usageMeter) RecordMessageUsage(ctx context.Context, msg *types.Message) {
@@ -223,7 +264,7 @@ func (m *usageMeter) RecordMessageUsage(ctx context.Context, msg *types.Message)
 		// models/pricing); an unpriced model contributes tokens but no money.
 		types.UsageMetricCostMicroVND: u.CostMicroVND,
 	}
-	increments := buildUsageIncrements(ctx, tenantID, userID, msg.SessionID, m.now(), deltas)
+	increments := buildUsageIncrements(ctx, tenantID, userID, msg.SessionID, m.now(), deltas, m.payer)
 	// The mark and the counters commit together: a failure leaves the
 	// message uncounted for the next save to count. A client disconnect
 	// must not lose the count.
@@ -245,7 +286,7 @@ func (m *usageMeter) RecordOCRUsage(
 		types.UsageMetricCompletionTokens: int64(usage.CompletionTokens),
 		types.UsageMetricOCRTokens:        int64(total),
 		types.UsageMetricOCRPages:         int64(pages),
-	}))
+	}, m.payer))
 }
 
 func (m *usageMeter) ResetSession(ctx context.Context, sessionID string) {
@@ -283,7 +324,7 @@ func (m *usageMeter) Summary(ctx context.Context, tenantID uint64, userID string
 	keys := types.UsagePeriodKeysAt(m.now())
 	out := &types.UsageSummary{Timezone: types.UsageTimezone}
 	portal := portalTenant(ctx, tenantID)
-	for _, scope := range usageScopes(ctx, tenantID, userID) {
+	for _, scope := range usageScopes(ctx, tenantID, userID, personalPaid(ctx, tenantID, userID, m.payer)) {
 		// the portal's counters add up every Guest: not this caller's to see
 		if portal && scope[0] == types.UsageScopeTenant {
 			continue

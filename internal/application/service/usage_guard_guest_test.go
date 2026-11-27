@@ -216,11 +216,11 @@ func TestUsageGuardGuestExpiredPackageFallsBackToGuestPlan(t *testing.T) {
 // seat or personal package reads; the portal's shared counters stay out of
 // the Guest's own summary.
 func TestUsageMeterPortalCountsGuestScope(t *testing.T) {
-	scopes := usageScopes(portalCtx(), testPortalID, "guest-1")
+	scopes := usageScopes(portalCtx(), testPortalID, "guest-1", false)
 	require.Equal(t, [][2]string{{types.UsageScopeTenant, types.UsageTenantScopeID(testPortalID)},
 		{types.UsageScopeGuest, "guest-1"}}, scopes)
 	require.Equal(t, [][2]string{{types.UsageScopeTenant, types.UsageTenantScopeID(10003)},
-		{types.UsageScopeUser, "user-1"}}, usageScopes(context.Background(), 10003, "user-1"))
+		{types.UsageScopeUser, "user-1"}}, usageScopes(context.Background(), 10003, "user-1", false))
 
 	repo := &countingRepo{rows: map[string][]*types.UsageCounter{
 		"guest/guest-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 4}},
@@ -231,4 +231,38 @@ func TestUsageMeterPortalCountsGuestScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, sum.Tenant)
 	require.NotNil(t, sum.User)
+}
+
+// A member in "Cá nhân" gets no guest plan: their own package pays,
+// counted on the guest scope; without one they are refused.
+func TestUsageGuardMemberInPersonalSpaceUsesOwnPackageOnly(t *testing.T) {
+	plans := &rolePlanRepo{adminPlanRepo: adminPlanRepo{
+		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{}},
+		plans:             []*types.UsagePlan{poolPlan(), guestPlan()},
+	}}
+	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
+		"guest/member-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 3}},
+	}}
+	g := guestGuard(plans, counters)
+	ctx := types.WithPersonalSpace(portalCtx())
+
+	err := checkTurn(g, ctx, testPortalID, "member-1")
+	require.Equal(t, types.UsageDenialNoSubscription, denialReason(t, err))
+	require.Nil(t, plans.active["user/member-1"], "no guest subscription is created for a member")
+
+	own := &types.UsagePlan{ID: "plan-own", Code: "ca-nhan", Name: "Cá nhân", ScopeKind: "user", Mode: "pool",
+		Limits: types.UsageLimits{{Metric: types.UsageMetricQuestions, Period: types.UsagePeriodDay, Limit: 5}}}
+	plans.active["user/member-1"] = &types.UsageSubscription{ID: "sub-own", ScopeType: "user", ScopeID: "member-1",
+		PlanID: own.ID, Plan: own, Mode: "pool", Status: "active"}
+	ent, err := g.Entitlement(ctx, testPortalID, "member-1")
+	require.NoError(t, err)
+	require.Equal(t, "sub-own", ent.SubscriptionID)
+	require.Equal(t, types.UsageScopeGuest, ent.CounterScopeType)
+	require.Equal(t, int64(2), ent.Limits[0].Remaining)
+
+	// a guest plan they still hold does not count either
+	plans.active["user/member-1"] = &types.UsageSubscription{ID: "sub-guest", ScopeType: "user", ScopeID: "member-1",
+		PlanID: types.UsageGuestPlanID, Plan: guestPlan(), Mode: "pool", Status: "active"}
+	err = checkTurn(g, ctx, testPortalID, "member-1")
+	require.Equal(t, types.UsageDenialNoSubscription, denialReason(t, err))
 }

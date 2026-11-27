@@ -55,7 +55,7 @@ func (r *userNotificationRepository) List(
 	if limit <= 0 || limit > types.UserNotificationListMax {
 		limit = types.UserNotificationListMax
 	}
-	q := r.db.WithContext(ctx).Where("user_id = ?", userID)
+	q := r.db.WithContext(ctx).Where("user_id = ? AND (expires_at IS NULL OR expires_at > ?)", userID, time.Now())
 	if unreadOnly {
 		q = q.Where("read_at IS NULL")
 	}
@@ -74,8 +74,17 @@ func (r *userNotificationRepository) CountUnread(ctx context.Context, userID str
 	}
 	err := r.db.WithContext(ctx).Model(&types.UserNotification{}).
 		Select("COUNT(*) AS unread, COALESCE(SUM(CASE WHEN seen_at IS NULL THEN 1 ELSE 0 END), 0) AS unseen").
-		Where("user_id = ? AND read_at IS NULL", userID).Scan(&row).Error
+		Where("user_id = ? AND read_at IS NULL AND (expires_at IS NULL OR expires_at > ?)", userID, time.Now()).
+		Scan(&row).Error
 	return row.Unread, row.Unseen, err
+}
+
+// CloseByDedupeKey marks the person's notice with that dedupe key read (and
+// seen): what it asked for is settled (an invitation answered or revoked).
+func (r *userNotificationRepository) CloseByDedupeKey(ctx context.Context, userID, dedupeKey string, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&types.UserNotification{}).
+		Where("user_id = ? AND dedupe_key = ? AND read_at IS NULL", userID, dedupeKey).
+		Updates(map[string]any{"read_at": at, "seen_at": gorm.Expr("COALESCE(seen_at, ?)", at)}).Error
 }
 
 func (r *userNotificationRepository) MarkSeen(ctx context.Context, userID string, ids []string, at time.Time) (int64, error) {
@@ -276,7 +285,9 @@ func (r *userNotificationRepository) PurgeRead(ctx context.Context, readBefore t
 	for {
 		// DELETE … LIMIT is not portable: delete a batch of ids at a time
 		res := r.db.WithContext(ctx).Exec(`DELETE FROM user_notifications WHERE id IN (
-			SELECT id FROM user_notifications WHERE read_at IS NOT NULL AND read_at < ? LIMIT ?)`, readBefore, batch)
+			SELECT id FROM user_notifications
+			WHERE (read_at IS NOT NULL AND read_at < ?) OR (expires_at IS NOT NULL AND expires_at < ?) LIMIT ?)`,
+			readBefore, readBefore, batch)
 		if res.Error != nil {
 			return total, res.Error
 		}

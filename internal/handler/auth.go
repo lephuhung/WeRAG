@@ -623,8 +623,6 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 	// Mirrors CreateTenant's catalogManager: the legacy flag grants nothing.
 	canCreateTenant := user.IsSystemAdmin ||
 		resolveTenantSelfServiceCreationEnabled(ctx, h.configInfo, h.systemSettingSvc)
-	autoAcceptInvitation := h.systemSettingSvc != nil &&
-		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
@@ -635,8 +633,7 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 			"membership_state":    types.ResolveMembershipState(user.IsSystemAdmin, memberships),
 			"tenant_required":     tenant == nil,
 			"capabilities": gin.H{
-				"can_create_tenant":      canCreateTenant,
-				"auto_accept_invitation": autoAcceptInvitation,
+				"can_create_tenant": canCreateTenant,
 			},
 		},
 	})

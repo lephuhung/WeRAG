@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -35,9 +34,9 @@ type TenantInvitationHandler struct {
 
 // NewTenantInvitationHandler wires the dependencies. tenantService hydrates
 // tenant names in the inbox view; configInfo supplies FrontendBaseURL for
-// share-link URL composition. memberService + systemSettingSvc back the
-// auto-accept switch (tenant.auto_accept_invitation); both are nil-guarded
-// for tests (production wiring always injects both).
+// share-link URL composition. memberService and systemSettingSvc are kept
+// for the wiring; joining always waits for the invitee's answer (the old
+// tenant.auto_accept_invitation switch is gone).
 func NewTenantInvitationHandler(
 	invitationService interfaces.TenantInvitationService,
 	userService interfaces.UserService,
@@ -255,7 +254,7 @@ func (h *TenantInvitationHandler) ListTenantInvitations(c *gin.Context) {
 
 // CreateInvitation godoc
 // @Summary      Gửi lời mời vào tổ chức
-// @Description  Owner mời người dùng đã đăng ký vào tổ chức qua email. Khi bật tenant.auto_accept_invitation, người được mời tự động tham gia ngay (phản hồi là cấu trúc thành viên); nếu không, họ phải chấp nhận tại /me/invitations mới thành thành viên.
+// @Description  Quản trị viên mời người dùng đã đăng ký vào tổ chức qua email. Người được mời nhận thông báo trong ứng dụng và chỉ thành thành viên khi tự chấp nhận tại /me/invitations. POST /tenants/{id}/members dùng cùng xử lý này.
 // @Tags         Lời mời tổ chức
 // @Accept       json
 // @Produce      json
@@ -304,19 +303,6 @@ func (h *TenantInvitationHandler) CreateInvitation(c *gin.Context) {
 		invitedBy = &caller
 	}
 
-	// Auto-accept switch (tenant.auto_accept_invitation): skip the pending
-	// invitation and add the already-registered invitee as a member.
-	if h.systemSettingSvc != nil &&
-		h.systemSettingSvc.GetBool(ctx, "tenant.auto_accept_invitation", "WEKNORA_TENANT_AUTO_ACCEPT_INVITATION", false) {
-		if h.memberService == nil {
-			logger.Errorf(ctx, "auto_accept_invitation enabled but memberService is nil; tenant=%d", tenantID)
-			c.Error(apperrors.NewInternalServerError("failed to add member"))
-			return
-		}
-		h.autoAcceptInvitationAndRespond(c, ctx, user, tenantID, req.Role, invitedBy)
-		return
-	}
-
 	inv, err := h.invitationService.Create(ctx, tenantID, user.ID, req.Role, invitedBy, req.Message)
 	if err != nil {
 		switch {
@@ -328,6 +314,8 @@ func (h *TenantInvitationHandler) CreateInvitation(c *gin.Context) {
 			c.Error(apperrors.NewConflictError(err.Error()))
 		case errors.Is(err, service.ErrAlreadyMember):
 			c.Error(apperrors.NewConflictError(err.Error()))
+		case errors.Is(err, service.ErrInvitationTenantGone):
+			c.Error(apperrors.NewNotFoundError(err.Error()))
 		default:
 			logger.Errorf(ctx, "CreateInvitation failed: user=%s tenant=%d err=%v",
 				user.ID, tenantID, err)
@@ -349,44 +337,6 @@ func (h *TenantInvitationHandler) CreateInvitation(c *gin.Context) {
 		"success": true,
 		"data":    resp,
 	})
-}
-
-// autoAcceptInvitationAndRespond adds the invitee as an active member,
-// reconciles any stale pending invitation row, and adopts the invited
-// tenant as the invitee's home tenant when they are tenantless (same as
-// AcceptMyInvitation).
-func (h *TenantInvitationHandler) autoAcceptInvitationAndRespond(
-	c *gin.Context,
-	ctx context.Context,
-	user *types.User,
-	tenantID uint64,
-	role types.TenantRole,
-	invitedBy *string,
-) {
-	member, err := h.memberService.AddMember(ctx, user.ID, tenantID, role, invitedBy)
-	if err != nil {
-		writeAddMemberError(c, ctx, user, tenantID, err)
-		return
-	}
-	if h.invitationService != nil {
-		if markErr := h.invitationService.MarkPendingAcceptedIfExists(ctx, tenantID, user.ID); markErr != nil {
-			logger.Warnf(ctx,
-				"auto_accept: failed to reconcile pending invitation for user=%s tenant=%d: %v",
-				user.ID, tenantID, markErr)
-		}
-	}
-	if user.TenantID == 0 {
-		user.TenantID = tenantID
-		if updateErr := h.userService.UpdateUser(ctx, user); updateErr != nil {
-			logger.Errorf(ctx,
-				"auto_accept: member added but default tenant update failed: user=%s tenant=%d err=%v",
-				user.ID, tenantID, updateErr)
-			c.Error(apperrors.NewInternalServerError(
-				"member added but default organization update failed").WithDetails(updateErr.Error()))
-			return
-		}
-	}
-	writeAddMemberSuccess(c, user, member)
 }
 
 // RevokeInvitation godoc

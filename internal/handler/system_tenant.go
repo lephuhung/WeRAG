@@ -34,7 +34,8 @@ type ProvisionTenantRequest struct {
 
 // ProvisionTenantResponse returns the new workspace, its Tenant Admin and,
 // when the admin account was created here without a password, the
-// generated password (shown exactly once).
+// generated password (shown exactly once). The admin a SuperAdmin picks is
+// admin at once, an existing account too (it gets an in-app notice).
 type ProvisionTenantResponse struct {
 	Tenant            *types.Tenant   `json:"tenant"`
 	Admin             *types.UserInfo `json:"admin"`
@@ -110,6 +111,61 @@ func (h *SystemHandler) resolveTenantMemberTarget(
 		return nil, false, "", apperrors.NewNotFoundError("user not found")
 	}
 	return user, false, "", nil
+}
+
+// errInvitationUnavailable: the handler was wired without the invitation
+// service, so an existing account cannot be asked (never added silently).
+var errInvitationUnavailable = errors.New("invitation service unavailable")
+
+// inviteExistingAccount sends the invitation an existing account answers
+// before it joins tenantID as a member; the calling SuperAdmin is the
+// inviter. Joining as a member needs the person's consent; an account
+// created for this organization in the same request, and an admin a
+// SuperAdmin picks, join at once (assignAdmin).
+func (h *SystemHandler) inviteExistingAccount(
+	ctx context.Context, user *types.User, tenantID uint64, role types.TenantRole,
+) (*types.TenantInvitation, error) {
+	if h.invitationSvc == nil {
+		return nil, errInvitationUnavailable
+	}
+	var invitedBy *string
+	if caller, _ := types.UserIDFromContext(ctx); caller != "" && !types.IsSyntheticUserID(caller) {
+		invitedBy = &caller
+	}
+	return h.invitationSvc.Create(ctx, tenantID, user.ID, role, invitedBy, "")
+}
+
+// callerID is the calling human, nil for a machine principal.
+func callerID(ctx context.Context) *string {
+	if caller, _ := types.UserIDFromContext(ctx); caller != "" && !types.IsSyntheticUserID(caller) {
+		return &caller
+	}
+	return nil
+}
+
+// notifyAdminAssigned tells an existing account a SuperAdmin made it the
+// admin of tenantID (best-effort; the membership stands either way).
+func (h *SystemHandler) notifyAdminAssigned(ctx context.Context, tenantID uint64, userID string) {
+	if h.invitationSvc != nil {
+		h.invitationSvc.NotifyAdminAssigned(ctx, tenantID, userID, callerID(ctx))
+	}
+}
+
+// writeInviteExistingAccountError maps inviteExistingAccount failures.
+func writeInviteExistingAccountError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrAlreadyMember):
+		c.Error(apperrors.NewConflictError("user is already a member of this organization"))
+	case errors.Is(err, service.ErrPendingInvitationExists):
+		c.Error(apperrors.NewConflictError("an invitation for this user is already waiting for an answer"))
+	case errors.Is(err, service.ErrInvitationTenantGone):
+		c.Error(apperrors.NewNotFoundError("organization not found"))
+	case errors.Is(err, service.ErrInvalidTenantRole), errors.Is(err, service.ErrOwnerRoleRetired):
+		c.Error(apperrors.NewValidationError(err.Error()))
+	default:
+		logger.Errorf(c.Request.Context(), "invite existing account: %v", err)
+		c.Error(apperrors.NewInternalServerError("failed to invite the user"))
+	}
 }
 
 // writeTenantMemberTargetError maps resolveTenantMemberTarget failures.
@@ -190,9 +246,10 @@ func (h *SystemHandler) ProvisionTenant(c *gin.Context) {
 		return
 	}
 
-	// Without its admin membership the workspace is unreachable, so roll
-	// the tenant back when the assignment fails.
-	if _, err := h.memberSvc.AddMember(ctx, admin.ID, createdTenant.ID, types.TenantRoleAdmin, nil); err != nil {
+	// The admin a SuperAdmin picks is admin at once, an existing account
+	// too (it is told by an in-app notice). Without its admin membership the
+	// workspace is unreachable, so roll the tenant back when it fails.
+	if _, err := h.memberSvc.AddMember(ctx, admin.ID, createdTenant.ID, types.TenantRoleAdmin, callerID(ctx)); err != nil {
 		logger.Errorf(ctx, "ProvisionTenant: assign admin %s to tenant %d: %v — rolling back",
 			admin.ID, createdTenant.ID, err)
 		if delErr := h.tenantSvc.DeleteTenant(ctx, createdTenant.ID); delErr != nil {
@@ -200,6 +257,9 @@ func (h *SystemHandler) ProvisionTenant(c *gin.Context) {
 		}
 		c.Error(apperrors.NewInternalServerError("failed to assign organization admin").WithDetails(err.Error()))
 		return
+	}
+	if !created {
+		h.notifyAdminAssigned(ctx, createdTenant.ID, admin.ID)
 	}
 
 	logger.Infof(ctx, "System admin provisioned tenant %d (%s) with admin %s",
@@ -326,7 +386,30 @@ func (h *SystemHandler) AddSystemTenantMember(c *gin.Context) {
 		writeTenantMemberTargetError(c, err)
 		return
 	}
-	member, err := h.memberSvc.AddMember(ctx, user.ID, tenantID, req.Role, nil)
+	// An existing account added as a member is asked first: it joins when it
+	// accepts. An admin the SuperAdmin picks joins at once.
+	if !created && !req.Role.IsTenantAdmin() {
+		inv, err := h.inviteExistingAccount(ctx, user, tenantID, req.Role)
+		if err != nil {
+			writeInviteExistingAccountError(c, err)
+			return
+		}
+		h.emitAdminAudit(ctx, types.AuditActionSystemTenantMemberAdded, user, map[string]any{
+			"tenant_id":     tenantID,
+			"role":          inv.Role,
+			"invited":       true,
+			"invitation_id": inv.ID,
+		})
+		c.JSON(http.StatusCreated, gin.H{
+			"invited":       true,
+			"invitation_id": inv.ID,
+			"role":          inv.Role,
+			"user":          user.ToUserInfo(),
+			"user_created":  false,
+		})
+		return
+	}
+	member, err := h.memberSvc.AddMember(ctx, user.ID, tenantID, req.Role, callerID(ctx))
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrMembershipAlreadyExists):
@@ -340,6 +423,9 @@ func (h *SystemHandler) AddSystemTenantMember(c *gin.Context) {
 		return
 	}
 
+	if !created {
+		h.notifyAdminAssigned(ctx, tenantID, user.ID)
+	}
 	h.emitAdminAudit(ctx, types.AuditActionSystemTenantMemberAdded, user, map[string]any{
 		"tenant_id":    tenantID,
 		"role":         member.Role,

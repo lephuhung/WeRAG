@@ -46,7 +46,12 @@ type SystemHandler struct {
 	// memberSvc lets system admins adjust a user's per-workspace role
 	// (admin/member) without holding a role inside that tenant — the
 	// route group already enforces SystemAdmin.
-	memberSvc        interfaces.TenantMemberService
+	memberSvc interfaces.TenantMemberService
+	// invitationSvc invites an existing account to a workspace: joining
+	// needs the person's own answer, even when a SuperAdmin adds them.
+	// Optional (nil in partially wired tests: existing accounts are then
+	// refused rather than added without consent).
+	invitationSvc    interfaces.TenantInvitationService
 	systemSettingSvc interfaces.SystemSettingService
 	apiKeySvc        interfaces.TenantAPIKeyService
 	// auditSvc is optional — when nil, emitAdminAudit no-ops so unit
@@ -91,6 +96,7 @@ func NewSystemHandler(cfg *config.Config,
 	storageBackendRepo interfaces.StorageBackendRepository,
 	sandboxConfigSvc *service.TenantSandboxConfigService,
 	searchIndexHealth *service.SearchIndexHealth,
+	invitationSvc interfaces.TenantInvitationService,
 ) *SystemHandler {
 	return &SystemHandler{
 		cfg:            cfg,
@@ -99,6 +105,7 @@ func NewSystemHandler(cfg *config.Config,
 		tenantSvc:      tenantSvc,
 		userSvc:        userSvc,
 		memberSvc:      memberSvc,
+		invitationSvc:  invitationSvc,
 
 		systemSettingSvc:   systemSettingSvc,
 		apiKeySvc:          apiKeySvc,
