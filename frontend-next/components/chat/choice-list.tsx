@@ -2,13 +2,14 @@
  * which meaning of an abbreviation, what an unclear word is. A radio
  * group: ticking one sends the option's message at once and the assistant
  * continues; an option with an input opens a text box sent with Enter or
- * the send button.
+ * the send button. A free text box under the list takes the answer none
+ * of the options gives.
  */
 "use client";
 
 import { useId, useState } from "react";
 import { useT } from "@/lib/i18n";
-import { AGENT_HANDOFF_TYPE, optionMessage, type ChoiceList, type ChoiceOption } from "@/lib/choice-list";
+import { AGENT_HANDOFF_TYPE, optionMessage, otherMessage, type ChoiceList, type ChoiceOption } from "@/lib/choice-list";
 import { availableChatChoices } from "@/lib/mobile-chat-policy";
 import { useMobileChat } from "@/components/use-mobile-chat";
 import { DOCUMENT_EDITOR } from "@/components/doc-workspace/document-layout-policy";
@@ -34,6 +35,26 @@ export function ChoiceListView({
   const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
+  const [otherText, setOtherText] = useState("");
+  const errorText = (e: unknown) => userErrorMessage(e, t, "docws.choice.failed", { prefix: true });
+
+  // the free answer under the options
+  const pickOther = async () => {
+    const other = card.other;
+    const v = otherText.trim();
+    if (!other || !v || working) return;
+    setError(null);
+    setSelected(null);
+    setWorking(true);
+    try {
+      await onPick({ label: v, resend: otherMessage(other, v) });
+      setPicked(v);
+    } catch (e) {
+      setError(errorText(e));
+    } finally {
+      setWorking(false);
+    }
+  };
 
   const pick = async (i: number) => {
     const o = card.options[i];
@@ -51,7 +72,7 @@ export function ChoiceListView({
       await onPick({ ...o, resend: optionMessage(o, text) });
       setPicked(o.input ? `${o.label}: ${text.trim()}` : o.label);
     } catch (e) {
-      setError(userErrorMessage(e, t, "docws.choice.failed", { prefix: true }));
+      setError(errorText(e));
     } finally {
       setWorking(false);
     }
@@ -153,6 +174,33 @@ export function ChoiceListView({
         ))}
       </ul>
       {more > 0 && <p className="caption mt-1 text-muted-soft">{t("docws.choice.more", { n: more })}</p>}
+      {card.other && (
+        <div className="mt-1.5 flex items-center gap-1.5 pl-1">
+          <input
+            type="text"
+            value={otherText}
+            placeholder={t(`docws.choice.other.${card.kind}`)}
+            aria-label={t("docws.choice.otherLabel")}
+            disabled={disabled || working}
+            onChange={(e) => setOtherText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                void pickOther();
+              }
+            }}
+            className="min-w-0 flex-1 rounded-md2 border border-hairline-strong bg-surface-card px-2 py-1 text-[13px] text-ink outline-none placeholder:text-muted-soft focus:border-accent"
+          />
+          <button
+            type="button"
+            disabled={disabled || working || !otherText.trim()}
+            onClick={() => void pickOther()}
+            className="rounded-md2 bg-accent px-2.5 py-1 text-[12.5px] font-semibold text-on-primary disabled:opacity-50"
+          >
+            {t("docws.choice.send")}
+          </button>
+        </div>
+      )}
       {error && <p className="caption mt-2 text-error">{error}</p>}
     </div>
   );
