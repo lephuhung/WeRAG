@@ -333,6 +333,10 @@ const (
 	UsageDenialExpired        = "expired"
 	UsageDenialNoSeat         = "no_seat"
 	UsageDenialLimit          = "limit_exhausted"
+	// UsageDenialNoPersonalPackage: a member in "Cá nhân" (their own space)
+	// holds no package of their own — the guest plan does not apply to
+	// members there, and the organization's package pays only inside it.
+	UsageDenialNoPersonalPackage = "no_personal_package"
 	// UsageDenialSessionLimit: the session used up a per-session cap; a new
 	// session seeded with this one's summary carries on (POST
 	// /sessions/:id/continue).

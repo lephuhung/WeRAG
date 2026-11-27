@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Tencent/WeKnora/internal/types"
@@ -12,7 +13,7 @@ import (
 
 // personalSpaceHarness is guestChatHarness with X-Personal-Space: 1 (and an
 // optional X-Tenant-ID next to it).
-func personalSpaceHarness(t *testing.T, user *types.User, members *fakeMemberService, method, path, tenantHeader string) guestChatResult {
+func personalSpaceHarness(t *testing.T, user *types.User, members *fakeMemberService, method, path, tenantHeader string) personalSpaceResult {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	tenants := &portalTenantService{tenants: map[uint64]*types.Tenant{
@@ -45,9 +46,19 @@ func personalSpaceHarness(t *testing.T, user *types.User, members *fakeMemberSer
 		TenantID uint64 `json:"tenant_id"`
 		Role     string `json:"role"`
 		Code     string `json:"code"`
+		Reason   string `json:"reason"`
+		Error    string `json:"error"`
 	}
 	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	return guestChatResult{code: w.Code, tenantID: body.TenantID, role: body.Role, errCode: body.Code}
+	return personalSpaceResult{
+		guestChatResult: guestChatResult{code: w.Code, tenantID: body.TenantID, role: body.Role, errCode: body.Code},
+		reason:          body.Reason, message: body.Error,
+	}
+}
+
+type personalSpaceResult struct {
+	guestChatResult
+	reason, message string
 }
 
 // A member who picks "Cá nhân" reaches their Guest chats in the portal with
@@ -79,6 +90,9 @@ func TestPersonalSpaceOtherRoutes(t *testing.T) {
 	got := personalSpaceHarness(t, user, members, http.MethodGet, "/api/v1/knowledge-bases", "7")
 	if got.code != http.StatusConflict || got.errCode != "TENANT_REQUIRED" {
 		t.Errorf("organization route = %+v, want 409 TENANT_REQUIRED (as for a Guest)", got)
+	}
+	if got.reason != PersonalSpaceRouteReason || !strings.Contains(got.message, "/api/v1/knowledge-bases") {
+		t.Errorf("refusal does not say what was refused or why: %+v", got)
 	}
 }
 

@@ -1,14 +1,12 @@
 package handler
 
 import (
-	"errors"
 	"net/http"
 	"os"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -94,12 +92,8 @@ func (h *TenantInvitationHandler) CreateInviteLink(c *gin.Context) {
 
 	inv, _, err := h.invitationService.CreateShareLink(ctx, tenantID, req.Role, invitedBy, req.Message)
 	if err != nil {
-		if errors.Is(err, service.ErrAPIKeyCannotAssignAdmin) {
-			c.Error(apperrors.NewForbiddenError(err.Error()))
-			return
-		}
-		if errors.Is(err, service.ErrInvitationTenantGone) {
-			c.Error(apperrors.NewNotFoundError(err.Error()))
+		if appErr, ok := invitationAppError(err); ok {
+			c.Error(appErr)
 			return
 		}
 		logger.Errorf(ctx, "CreateShareLink failed: tenant=%d err=%v", tenantID, err)

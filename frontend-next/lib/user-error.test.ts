@@ -218,3 +218,22 @@ describe("withUserFacingCause", () => {
     await assert.rejects(withUserFacingCause(Promise.reject(own), t, "err.generic"), (e: unknown) => e === own);
   });
 });
+
+describe("personal space refusals", () => {
+  it("names an organization route refused in Cá nhân, not 'join an organization'", () => {
+    const flat = { error: "Mục Cá nhân không dùng được chức năng này (GET /api/v1/knowledge-bases)", code: "TENANT_REQUIRED", reason: "personal_space_route", personal_space: true };
+    assert.deepEqual(classifyUserError(new ApiError(409, "x", flat)), { kind: "key", key: "chat.err.personalSpaceRoute" });
+    // a Guest's plain TENANT_REQUIRED keeps its own line
+    assert.deepEqual(classifyUserError(new ApiError(409, "x", { error: "Organization required", code: "TENANT_REQUIRED" })), { kind: "key", key: "chat.err.tenantRequired" });
+  });
+
+  it("says a member in Cá nhân has no package of their own", () => {
+    const e = new ApiError(429, "x", envelope(1010, "in the personal space only a package of your own pays", { reason: "no_personal_package" }));
+    assert.deepEqual(classifyUserError(e), { kind: "key", key: "chat.err.usage.noPersonalPackage" });
+  });
+
+  it("shows a specific Vietnamese invitation refusal as is", () => {
+    const e = new ApiError(409, "x", envelope(1005, "Lời mời đã hết hạn (lời mời có hiệu lực 3 ngày). Nhờ quản trị tổ chức gửi lại.", { reason: "invitation_expired" }));
+    assert.deepEqual(classifyUserError(e), { kind: "text", text: "Lời mời đã hết hạn (lời mời có hiệu lực 3 ngày). Nhờ quản trị tổ chức gửi lại." });
+  });
+});

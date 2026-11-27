@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -234,6 +235,11 @@ func attachPublicPortalGuest(c *gin.Context, tenantService interfaces.TenantServ
 // reaching everything of their own through this header. Value "1".
 const PersonalSpaceHeader = "X-Personal-Space"
 
+// PersonalSpaceRouteReason is the "reason" of the 409 TENANT_REQUIRED a
+// member gets for an organization route asked for in the personal space
+// (the clients show their own sentence for it).
+const PersonalSpaceRouteReason = "personal_space_route"
+
 // servePersonalSpace handles a request that carries PersonalSpaceHeader.
 // handled=false leaves the request to the normal tenant resolution: no
 // header, or a caller with no personal space (a SuperAdmin, a disabled or
@@ -264,14 +270,21 @@ func servePersonalSpace(c *gin.Context, tenantService interfaces.TenantService, 
 			c.Request = c.Request.WithContext(types.WithPersonalSpace(c.Request.Context()))
 			return true, true
 		}
-		c.JSON(http.StatusConflict, gin.H{"error": "Organization required", "code": "TENANT_REQUIRED"})
+		logger.Warnf(c.Request.Context(), "[auth] personal space of %s unavailable: no public portal", user.ID)
+		c.JSON(http.StatusConflict, gin.H{
+			"error":  "Không mở được mục Cá nhân: hệ thống chưa có không gian công khai (public portal). Báo quản trị hệ thống.",
+			"code":   "TENANT_REQUIRED",
+			"reason": "personal_space_unavailable",
+		})
 		c.Abort()
 		return true, false
 	}
 	logger.Infof(c.Request.Context(), "[auth] %s %s refused in the personal space of %s", method, path, user.ID)
 	c.JSON(http.StatusConflict, gin.H{
-		"error":          "Organization required",
+		"error": fmt.Sprintf("Mục Cá nhân không dùng được chức năng này (%s %s): đây là chức năng của tổ chức. "+
+			"Chuyển sang tổ chức trong menu tài khoản.", method, path),
 		"code":           "TENANT_REQUIRED",
+		"reason":         PersonalSpaceRouteReason,
 		"personal_space": true,
 	})
 	c.Abort()

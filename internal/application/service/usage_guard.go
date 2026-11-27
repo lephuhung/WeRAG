@@ -64,7 +64,7 @@ func (g *usageGuard) CheckTurn(
 			tenantID, userID, err)
 		return &types.UsageTurnGrant{}, nil
 	}
-	if err := usageDenial(ent, userID); err != nil {
+	if err := usageDenial(ctx, ent, userID); err != nil {
 		return nil, err
 	}
 	release, err := g.reserveQuestion(ctx, ent)
@@ -118,7 +118,7 @@ func (g *usageGuard) PreviewSession(
 			preview.Features = ent.Features
 		}
 		// what CheckTurn would refuse, reported instead of raised
-		if err := usageDenial(ent, userID); err != nil {
+		if err := usageDenial(ctx, ent, userID); err != nil {
 			preview.Denied = true
 			if appErr, ok := err.(*apperrors.AppError); ok {
 				if d, ok := appErr.Details.(types.UsageDenial); ok {
@@ -177,7 +177,13 @@ func (g *usageGuard) sessionStatus(
 }
 
 // usageDenial turns an entitlement into the 429 the caller gets, or nil.
-func usageDenial(ent *types.UsageEntitlement, userID string) error {
+func usageDenial(ctx context.Context, ent *types.UsageEntitlement, userID string) error {
+	if ent == nil && types.InPersonalSpace(ctx) {
+		return apperrors.NewTooManyRequestsError(
+			"in the personal space only a package of your own pays, and this account holds none; " +
+				"buy a personal package or switch to an organization").
+			WithDetails(types.UsageDenial{Reason: types.UsageDenialNoPersonalPackage})
+	}
 	if ent == nil {
 		return apperrors.NewTooManyRequestsError("no usage package covers this organization or account").
 			WithDetails(types.UsageDenial{Reason: types.UsageDenialNoSubscription})

@@ -9,7 +9,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	apprepo "github.com/Tencent/WeKnora/internal/application/repository"
-	"github.com/Tencent/WeKnora/internal/application/service"
 	"github.com/Tencent/WeKnora/internal/config"
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -287,8 +286,7 @@ func (h *TenantInvitationHandler) CreateInvitation(c *gin.Context) {
 	user, err := h.userService.GetUserByEmail(ctx, strings.TrimSpace(req.Email))
 	if err != nil {
 		if errors.Is(err, apprepo.ErrUserNotFound) {
-			c.Error(apperrors.NewNotFoundError(
-				"user with this email is not registered; ask them to sign up first"))
+			c.Error(emailNotRegisteredError())
 			return
 		}
 		logger.Errorf(ctx, "GetUserByEmail failed: email=%s err=%v",
@@ -305,18 +303,9 @@ func (h *TenantInvitationHandler) CreateInvitation(c *gin.Context) {
 
 	inv, err := h.invitationService.Create(ctx, tenantID, user.ID, req.Role, invitedBy, req.Message)
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrInvalidTenantRole):
-			c.Error(apperrors.NewValidationError(err.Error()))
-		case errors.Is(err, service.ErrAPIKeyCannotAssignAdmin):
-			c.Error(apperrors.NewForbiddenError(err.Error()))
-		case errors.Is(err, service.ErrPendingInvitationExists):
-			c.Error(apperrors.NewConflictError(err.Error()))
-		case errors.Is(err, service.ErrAlreadyMember):
-			c.Error(apperrors.NewConflictError(err.Error()))
-		case errors.Is(err, service.ErrInvitationTenantGone):
-			c.Error(apperrors.NewNotFoundError(err.Error()))
-		default:
+		if appErr, ok := invitationAppError(err); ok {
+			c.Error(appErr)
+		} else {
 			logger.Errorf(ctx, "CreateInvitation failed: user=%s tenant=%d err=%v",
 				user.ID, tenantID, err)
 			c.Error(apperrors.NewInternalServerError("failed to create invitation").WithDetails(err.Error()))
@@ -384,12 +373,9 @@ func (h *TenantInvitationHandler) RevokeInvitation(c *gin.Context) {
 	}
 
 	if err := h.invitationService.Revoke(ctx, invID); err != nil {
-		switch {
-		case errors.Is(err, service.ErrInvitationNotFound):
-			c.Error(apperrors.NewNotFoundError("invitation not found"))
-		case errors.Is(err, service.ErrInvitationNotPending):
-			c.Error(apperrors.NewConflictError(err.Error()))
-		default:
+		if appErr, ok := invitationAppError(err); ok {
+			c.Error(appErr)
+		} else {
 			logger.Errorf(ctx, "RevokeInvitation failed: id=%d err=%v", invID, err)
 			c.Error(apperrors.NewInternalServerError("failed to revoke invitation").WithDetails(err.Error()))
 		}
@@ -490,16 +476,9 @@ func (h *TenantInvitationHandler) AcceptMyInvitation(c *gin.Context) {
 
 	member, err := h.invitationService.Accept(ctx, invID, caller)
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrInvitationNotFound):
-			c.Error(apperrors.NewNotFoundError("invitation not found"))
-		case errors.Is(err, service.ErrInvitationForbidden):
-			c.Error(apperrors.NewForbiddenError(err.Error()))
-		case errors.Is(err, service.ErrInvitationNotPending):
-			c.Error(apperrors.NewConflictError(err.Error()))
-		case errors.Is(err, service.ErrInvitationExpired):
-			c.Error(apperrors.NewConflictError(err.Error()))
-		default:
+		if appErr, ok := invitationAppError(err); ok {
+			c.Error(appErr)
+		} else {
 			logger.Errorf(ctx, "AcceptMyInvitation failed: id=%d user=%s err=%v",
 				invID, caller, err)
 			c.Error(apperrors.NewInternalServerError("failed to accept invitation").WithDetails(err.Error()))
@@ -571,15 +550,9 @@ func (h *TenantInvitationHandler) AcceptMyInvitationByToken(c *gin.Context) {
 
 	member, err := h.invitationService.AcceptByToken(ctx, token, caller)
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrInvitationTokenInvalid):
-			// Không hợp lệ/hết hạn/đã thu hồi đều trả 410 (thống nhất với LookupInvitationByToken).
-			c.Error(&apperrors.AppError{
-				Code:     apperrors.ErrNotFound,
-				Message:  "invitation link is invalid or has been revoked",
-				HTTPCode: http.StatusGone,
-			})
-		default:
+		if appErr, ok := invitationAppError(err); ok {
+			c.Error(appErr)
+		} else {
 			logger.Errorf(ctx, "AcceptMyInvitationByToken failed: user=%s err=%v", caller, err)
 			c.Error(apperrors.NewInternalServerError("failed to accept invitation").WithDetails(err.Error()))
 		}
@@ -639,16 +612,9 @@ func (h *TenantInvitationHandler) DeclineMyInvitation(c *gin.Context) {
 	}
 
 	if err := h.invitationService.Decline(ctx, invID, caller); err != nil {
-		switch {
-		case errors.Is(err, service.ErrInvitationNotFound):
-			c.Error(apperrors.NewNotFoundError("invitation not found"))
-		case errors.Is(err, service.ErrInvitationForbidden):
-			c.Error(apperrors.NewForbiddenError(err.Error()))
-		case errors.Is(err, service.ErrInvitationNotPending):
-			c.Error(apperrors.NewConflictError(err.Error()))
-		case errors.Is(err, service.ErrInvitationExpired):
-			c.Error(apperrors.NewConflictError(err.Error()))
-		default:
+		if appErr, ok := invitationAppError(err); ok {
+			c.Error(appErr)
+		} else {
 			logger.Errorf(ctx, "DeclineMyInvitation failed: id=%d user=%s err=%v",
 				invID, caller, err)
 			c.Error(apperrors.NewInternalServerError("failed to decline invitation").WithDetails(err.Error()))

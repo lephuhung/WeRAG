@@ -153,19 +153,12 @@ func (h *SystemHandler) notifyAdminAssigned(ctx context.Context, tenantID uint64
 
 // writeInviteExistingAccountError maps inviteExistingAccount failures.
 func writeInviteExistingAccountError(c *gin.Context, err error) {
-	switch {
-	case errors.Is(err, service.ErrAlreadyMember):
-		c.Error(apperrors.NewConflictError("user is already a member of this organization"))
-	case errors.Is(err, service.ErrPendingInvitationExists):
-		c.Error(apperrors.NewConflictError("an invitation for this user is already waiting for an answer"))
-	case errors.Is(err, service.ErrInvitationTenantGone):
-		c.Error(apperrors.NewNotFoundError("organization not found"))
-	case errors.Is(err, service.ErrInvalidTenantRole), errors.Is(err, service.ErrOwnerRoleRetired):
-		c.Error(apperrors.NewValidationError(err.Error()))
-	default:
-		logger.Errorf(c.Request.Context(), "invite existing account: %v", err)
-		c.Error(apperrors.NewInternalServerError("failed to invite the user"))
+	if appErr, ok := invitationAppError(err); ok {
+		c.Error(appErr)
+		return
 	}
+	logger.Errorf(c.Request.Context(), "invite existing account: %v", err)
+	c.Error(apperrors.NewInternalServerError("failed to invite the user").WithDetails(err.Error()))
 }
 
 // writeTenantMemberTargetError maps resolveTenantMemberTarget failures.

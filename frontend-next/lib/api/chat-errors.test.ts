@@ -214,3 +214,15 @@ describe("chatErrorText by role", () => {
     assert.deepEqual(chatErrorText("chat.err.agentUnavailable", false, new ChatStreamError(404, ERR_AGENT_UNAVAILABLE, "x"), admin), { key: "chat.err.agentUnavailable" });
   });
 });
+
+describe("personal space refusals in chat", () => {
+  it("reads the flat reason and maps it", () => {
+    const body = JSON.stringify({ error: "Mục Cá nhân …", code: "TENANT_REQUIRED", reason: "personal_space_route", personal_space: true });
+    const env = parseErrorEnvelope(body);
+    assert.equal(env.errorCode, "TENANT_REQUIRED");
+    assert.equal(env.reason, "personal_space_route");
+    assert.equal(chatErrorKey(new ChatStreamError(409, env.code, env.message, env.reason, env.errorCode)), "chat.err.personalSpaceRoute");
+    const usage = parseErrorEnvelope(JSON.stringify({ error: { code: 1010, message: "x", details: { reason: "no_personal_package" } } }));
+    assert.equal(chatErrorKey(new ChatStreamError(429, usage.code, usage.message, usage.reason)), "chat.err.usage.noPersonalPackage");
+  });
+});

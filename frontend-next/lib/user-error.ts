@@ -11,7 +11,7 @@
  * Pure: no React, no i18n import at runtime (type only), so it runs under
  * `node --experimental-strip-types --test lib/user-error.test.ts`. */
 import { ApiError } from "./api-client.ts";
-import { ChatStreamError, parseErrorEnvelope, type ErrorEnvelope } from "./api/chat-errors.ts";
+import { ChatStreamError, PERSONAL_SPACE_ROUTE, parseErrorEnvelope, type ErrorEnvelope } from "./api/chat-errors.ts";
 import type { LocaleKey } from "./i18n.tsx";
 
 export type Translate = (k: LocaleKey, vars?: Record<string, string | number>) => string;
@@ -52,6 +52,7 @@ const STRING_CODE_KEYS: Record<string, LocaleKey> = {
 /** Usage-package refusals (HTTP 429, details.reason). */
 const USAGE_REASON_KEYS: Record<string, LocaleKey> = {
   no_subscription: "chat.err.usage.noSubscription",
+  no_personal_package: "chat.err.usage.noPersonalPackage",
   expired: "chat.err.usage.expired",
   not_started: "chat.err.usage.notStarted",
   no_seat: "chat.err.usage.noSeat",
@@ -190,6 +191,10 @@ export function classifyUserError(e: unknown, opts: { anonymous?: boolean } = {}
   // "unauthorized" thrown by the stream client when the refresh failed
   if (status === undefined && message === "unauthorized") status = 401;
 
+  // a member in "Cá nhân" on an organization route
+  if (env.errorCode === "TENANT_REQUIRED" && env.reason === PERSONAL_SPACE_ROUTE) {
+    return { kind: "key", key: "chat.err.personalSpaceRoute" };
+  }
   // a code that names its failure, whatever status carries it
   const stringCodeKey = lookup(STRING_CODE_KEYS, env.errorCode);
   if (stringCodeKey) return { kind: "key", key: stringCodeKey };

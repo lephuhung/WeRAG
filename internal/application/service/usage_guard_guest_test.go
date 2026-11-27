@@ -247,7 +247,7 @@ func TestUsageGuardMemberInPersonalSpaceUsesOwnPackageOnly(t *testing.T) {
 	ctx := types.WithPersonalSpace(portalCtx())
 
 	err := checkTurn(g, ctx, testPortalID, "member-1")
-	require.Equal(t, types.UsageDenialNoSubscription, denialReason(t, err))
+	require.Equal(t, types.UsageDenialNoPersonalPackage, denialReason(t, err), "the refusal says why: no package of their own in Cá nhân")
 	require.Nil(t, plans.active["user/member-1"], "no guest subscription is created for a member")
 
 	own := &types.UsagePlan{ID: "plan-own", Code: "ca-nhan", Name: "Cá nhân", ScopeKind: "user", Mode: "pool",
@@ -264,5 +264,9 @@ func TestUsageGuardMemberInPersonalSpaceUsesOwnPackageOnly(t *testing.T) {
 	plans.active["user/member-1"] = &types.UsageSubscription{ID: "sub-guest", ScopeType: "user", ScopeID: "member-1",
 		PlanID: types.UsageGuestPlanID, Plan: guestPlan(), Mode: "pool", Status: "active"}
 	err = checkTurn(g, ctx, testPortalID, "member-1")
-	require.Equal(t, types.UsageDenialNoSubscription, denialReason(t, err))
+	require.Equal(t, types.UsageDenialNoPersonalPackage, denialReason(t, err))
+	p, err := g.PreviewSession(ctx, testPortalID, "member-1", "", types.SessionCapHard)
+	require.NoError(t, err)
+	require.True(t, p.Denied)
+	require.Equal(t, types.UsageDenialNoPersonalPackage, p.DenialReason)
 }

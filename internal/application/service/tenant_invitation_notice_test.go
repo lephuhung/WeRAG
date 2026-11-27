@@ -170,7 +170,7 @@ func TestInvitationDeletedOrHiddenTenant(t *testing.T) {
 
 	delete(tenants.tenants, 1) // the organization is deleted
 	_, err = svc.Accept(ctx, inv.ID, "u-bob")
-	require.ErrorIs(t, err, ErrInvitationNotFound)
+	require.ErrorIs(t, err, ErrInvitationTenantGone)
 	_, err = svc.LookupByToken(ctx, token)
 	require.ErrorIs(t, err, ErrInvitationTokenInvalid)
 	_, err = svc.AcceptByToken(ctx, token, "u-dave")

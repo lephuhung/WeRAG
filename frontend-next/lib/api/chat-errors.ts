@@ -17,10 +17,16 @@ export const ERR_AGENT_UNAVAILABLE = 2104;
  * retired public-lookup assistant). */
 export const ERR_PUBLIC_LOOKUP_UNAVAILABLE = 2105;
 
+/** The reason of the 409 TENANT_REQUIRED a member gets for an organization
+ * route in "Cá nhân" (internal/middleware/guest_chat.go). */
+export const PERSONAL_SPACE_ROUTE = "personal_space_route";
+
 export type ChatErrorKey =
   | "chat.err.turnRunning"
   | "chat.err.tenantRequired"
+  | "chat.err.personalSpaceRoute"
   | "chat.err.usage.noSubscription"
+  | "chat.err.usage.noPersonalPackage"
   | "chat.err.usage.expired"
   | "chat.err.usage.notStarted"
   | "chat.err.usage.noSeat"
@@ -86,8 +92,10 @@ export type ErrorEnvelope = {
  * → `errorCode`) or `{"message"}` from a body. */
 export function parseErrorEnvelope(body: string): ErrorEnvelope {
   try {
-    const p = JSON.parse(body) as { error?: unknown; message?: unknown; code?: unknown };
+    const p = JSON.parse(body) as { error?: unknown; message?: unknown; code?: unknown; reason?: unknown };
     const flat: ErrorEnvelope = typeof p?.code === "string" && p.code ? { errorCode: p.code } : {};
+    // the auth middleware's flat body may name its case (personal_space_route)
+    if (flat.errorCode && typeof p.reason === "string" && p.reason) flat.reason = p.reason;
     if (p && typeof p.error === "object" && p.error) {
       const e = p.error as { code?: unknown; message?: unknown; details?: unknown };
       const details =
@@ -125,6 +133,7 @@ export function parseErrorEnvelope(body: string): ErrorEnvelope {
 /** Usage-package refusals (HTTP 429 with details.reason) by reason. */
 const USAGE_REASON_KEYS: Record<string, ChatErrorKey> = {
   no_subscription: "chat.err.usage.noSubscription",
+  no_personal_package: "chat.err.usage.noPersonalPackage",
   expired: "chat.err.usage.expired",
   not_started: "chat.err.usage.notStarted",
   no_seat: "chat.err.usage.noSeat",
@@ -148,6 +157,8 @@ function byCode(code?: number): ChatErrorKey | null {
 function byStatus(status: number, code?: number, reason?: string, errorCode?: string): ChatErrorKey {
   // a Guest (or a stale organization) on an organization-only route; checked
   // before the 409 default below, as the flat body carries no number code
+  // a member in "Cá nhân" on an organization route: say so, not "join one"
+  if (errorCode === TENANT_REQUIRED && reason === PERSONAL_SPACE_ROUTE) return "chat.err.personalSpaceRoute";
   if (errorCode === TENANT_REQUIRED || errorCode === TENANT_MEMBERSHIP_REQUIRED) return "chat.err.tenantRequired";
   const known = byCode(code);
   if (known) return known;

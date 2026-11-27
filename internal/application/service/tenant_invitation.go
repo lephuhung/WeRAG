@@ -443,11 +443,12 @@ func (s *tenantInvitationService) Accept(
 		// Treat it as expired regardless.
 		return nil, ErrInvitationExpired
 	}
-	// An invitation of an organization deleted since is no invitation.
+	// An invitation of an organization deleted since cannot be accepted.
 	if _, ok, err := s.joinableTenant(ctx, inv.TenantID); err != nil {
 		return nil, err
 	} else if !ok {
-		return nil, ErrInvitationNotFound
+		logger.Infof(ctx, "tenant_invitation: invitation %d refused: organization %d is gone", invID, inv.TenantID)
+		return nil, ErrInvitationTenantGone
 	}
 
 	now := s.now()
@@ -798,16 +799,21 @@ func (s *tenantInvitationService) LookupByToken(
 	if err != nil {
 		return nil, err
 	}
+	// The caller only hears "invalid or revoked" (no probing which links
+	// existed); the log says which case it was.
 	if inv == nil {
+		logger.Infof(ctx, "tenant_invitation: invite link refused: unknown, revoked or already expired token")
 		return nil, ErrInvitationTokenInvalid
 	}
 	if inv.IsExpired(s.now()) {
+		logger.Infof(ctx, "tenant_invitation: invite link %d refused: expired at %s", inv.ID, inv.ExpiresAt.Format(time.RFC3339))
 		return nil, ErrInvitationTokenInvalid
 	}
 	// The link of a deleted organization is dead like a revoked one.
 	if _, ok, err := s.joinableTenant(ctx, inv.TenantID); err != nil {
 		return nil, err
 	} else if !ok {
+		logger.Infof(ctx, "tenant_invitation: invite link %d refused: organization %d is gone", inv.ID, inv.TenantID)
 		return nil, ErrInvitationTokenInvalid
 	}
 	return inv, nil
