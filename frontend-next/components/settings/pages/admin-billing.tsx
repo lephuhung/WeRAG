@@ -467,6 +467,16 @@ export default function AdminBilling() {
 
   const planName = (id: string) => plans.find((p) => p.id === id)?.name ?? id;
   const statusKey = (s: UsageOrderStatus): LocaleKey => `bill.status.${s}` as LocaleKey;
+  /* What an order buys, as the server words it (orderWhatLabel: email,
+     Telegram, notifications): "Gói X · 3 tháng · Trợ lý chuyên ngành: A",
+     an add-on order "Trợ lý chuyên ngành: A" (its plan is not bought). */
+  const orderWhat = (o: UsageOrder) => {
+    const names = (o.addons ?? []).map((a) => a.name || a.agent_id).join(", ");
+    if (o.kind === "addon") return t("bill.addonLine", { name: names });
+    if (o.kind === "seats") return `${o.plan_name} · ${t("bill.addSeatsN", { n: o.seats })}${names ? ` · ${names}` : ""}`;
+    const plan = `${o.plan_name} · ${t("bill.monthsN", { n: o.months })}${o.mode === "seat" ? ` · ${t("bill.seatsN", { n: o.seats })}` : ""}`;
+    return names ? `${plan} · ${t("bill.addonLine", { name: names })}` : plan;
+  };
 
   return (
     <SystemSection
@@ -576,11 +586,9 @@ export default function AdminBilling() {
                 {o.scope_name} <span className="caption text-muted-soft">({o.scope_type === "tenant" ? t("usg.scopeTenant") : t("usg.scopeUser")})</span>
               </td>
               <td className="break-words px-5 py-3.5 align-middle text-ink">
-                {o.plan_name} ·{" "}
-                {o.kind === "seats"
-                  ? t("bill.addSeatsN", { n: o.seats })
-                  : `${o.kind === "addon" ? t("bill.addonOrder") : t("bill.monthsN", { n: o.months })}${o.mode === "seat" ? ` · ${t("bill.seatsN", { n: o.seats })}` : ""}`}
-                {(o.addons ?? []).length > 0 ? ` · ${(o.addons ?? []).map((a) => a.name || a.agent_id).join(", ")}` : ""}
+                {/* what was bought, worded as the order's email, Telegram alert and
+                    notification say it: an add-on order is not its plan again */}
+                {orderWhat(o)}
                 {o.promo_code ? <span className="caption block text-muted">{o.promo_code} −{formatPriceVND(o.discount_vnd)}</span> : null}
                 {o.credit_vnd ? <span className="caption block text-muted">{t("bill.credit")} −{formatPriceVND(o.credit_vnd)}</span> : null}
               </td>
