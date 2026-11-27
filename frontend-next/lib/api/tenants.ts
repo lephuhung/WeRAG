@@ -373,17 +373,6 @@ function buildMembersQuery(params: ListMembersParams | undefined): string {
   return qs ? `?${qs}` : "";
 }
 
-export interface AddMemberRequest {
-  email: string;
-  role: TenantRole;
-}
-
-export interface AddMemberResponse {
-  success: boolean;
-  data?: TenantMember;
-  message?: string;
-}
-
 export interface SimpleResponse {
   success: boolean;
   message?: string;
@@ -416,13 +405,6 @@ export async function fetchAllTenantMembers(tenantId: number): Promise<TenantMem
     page++;
   }
   return out;
-}
-
-/* Invite an existing user (by email) with a role. POST (Owner+).
- * 404 when the email matches no registered user — ask them to register
- * first; email-based invites for account-less users aren't supported. */
-export function addMember(tenantId: number, body: AddMemberRequest): Promise<AddMemberResponse> {
-  return apiPost(`/api/v1/tenants/${tenantId}/members`, body);
 }
 
 /* PUT (Owner+). 409 when this would demote the last active Owner. */
@@ -507,9 +489,8 @@ export interface CreateInvitationRequest {
 
 export interface CreateInvitationResponse {
   success: boolean;
-  // With tenant.auto_accept_invitation the backend returns a TenantMember
-  // (user_id set) instead of a pending TenantInvitation.
-  data?: TenantInvitation | TenantMember;
+  /* Always a pending invitation: the person joins only when they accept. */
+  data?: TenantInvitation;
   message?: string;
 }
 

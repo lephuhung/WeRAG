@@ -228,7 +228,6 @@ export interface MembershipInfo {
 
 export interface AuthCapabilities {
   can_create_tenant: boolean;
-  auto_accept_invitation: boolean;
 }
 
 export interface AuthConfigResponse {

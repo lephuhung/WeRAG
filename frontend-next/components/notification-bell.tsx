@@ -16,12 +16,15 @@ import {
   type UserNotification,
 } from "@/lib/api/notifications";
 import {
+  KIND_ORG_ADMIN_ASSIGNED,
+  KIND_ORG_INVITATION_ANSWERED,
   NOTIFICATION_OPENED_EVENT,
   NOTIFICATION_POLL_MS,
   badgeLabel,
   mergeFresh,
   notificationText,
   resolveTarget,
+  safeAppLink,
   shouldPoll,
   toastPlan,
   toastKey,
@@ -38,7 +41,7 @@ import {
  * Known kinds are worded from their payload in the reader's language. */
 export function NotificationBell() {
   const { t, locale } = useT();
-  const { isLoggedIn, tenant, selectedTenantId, memberships } = useAuth();
+  const { isLoggedIn, tenant, selectedTenantId, memberships, switchSpace } = useAuth();
   const { isGuest } = useTenantRole();
   const toast = useToast();
   const router = useRouter();
@@ -114,6 +117,16 @@ export function NotificationBell() {
         setUnread((u) => Math.max(0, u - 1));
       }
       setOpen(false);
+      /* An answered invitation (or an admin assignment) opens the members
+       * page of ITS organization: from "Cá nhân" or another organization,
+       * open that space first. */
+      if ((n.kind === KIND_ORG_INVITATION_ANSWERED || n.kind === KIND_ORG_ADMIN_ASSIGNED) && n.tenant_id) {
+        const current = Number(selectedTenantId ?? tenant?.id ?? 0);
+        if (n.tenant_id !== current && memberships.some((m) => Number(m.tenant_id) === n.tenant_id)) {
+          switchSpace(String(n.tenant_id), safeAppLink(n.link, window.location.origin) || undefined);
+          return;
+        }
+      }
       const target = targetOf(n);
       if (target.path) {
         router.push(target.path);
@@ -121,7 +134,7 @@ export function NotificationBell() {
         window.dispatchEvent(new CustomEvent(NOTIFICATION_OPENED_EVENT, { detail: target.path }));
       }
     },
-    [router, targetOf],
+    [router, targetOf, selectedTenantId, tenant?.id, memberships, switchSpace],
   );
 
   const openList = useCallback(async () => {

@@ -116,6 +116,12 @@ function tenantRequestHeaders(): Record<string, string> {
       headers["Authorization"] = `Bearer ${token}`;
     }
 
+    // "Cá nhân" selected: no space header. These file proxies are not
+    // personal-space routes, so they resolve as the session itself does
+    // (a Guest tenantless, a member in the organization of their token).
+    if (localStorage.getItem("weknora_personal_space") === "1") {
+      return headers;
+    }
     const selectedTenantId = (
       localStorage.getItem("weknora_selected_tenant_id") || ""
     ).trim();

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { resolveOptionalNextPath } from "@/lib/safe-next";
-import { apiPost } from "@/lib/api-client";
+import { apiPost, setPersonalSpaceSelected } from "@/lib/api-client";
 import { Orb } from "@/components/orb";
 import { useT } from "@/lib/i18n";
 import { tenantNameErrorKey } from "@/lib/tenant-name";
@@ -41,6 +41,8 @@ function WorkspaceOnboardingForm() {
         } catch {
           /* ignore */
         }
+        // open the new organization, not "Cá nhân"
+        setPersonalSpaceSelected(false);
       }
       router.push(next || "/platform/knowledge-bases");
     } catch (err) {

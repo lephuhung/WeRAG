@@ -44,6 +44,7 @@ export function clearTokens() {
     "weknora_current_kb",
     "weknora_selected_tenant_id",
     "weknora_selected_tenant_name",
+    PERSONAL_KEY,
     "weknora_memberships",
     "weknora_lite_mode",
   ]) {
@@ -112,6 +113,42 @@ function storedTenantId(): string | null {
   }
 }
 
+/* "Cá nhân": the person's own space (their chats, uploads and package as a
+ * Guest, in the public portal) picked in the organization switcher instead
+ * of an organization. The stored organization stays, so switching back
+ * returns to it; while the flag is set, requests carry X-Personal-Space: 1
+ * instead of that X-Tenant-ID (internal/middleware/guest_chat.go). */
+const PERSONAL_KEY = "weknora_personal_space";
+export const PERSONAL_SPACE_HEADER = "X-Personal-Space";
+
+/** Whether "Cá nhân" is the selected space. */
+export function isPersonalSpaceSelected(): boolean {
+  try {
+    return localStorage.getItem(PERSONAL_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+/** Selects (true) or leaves (false) the personal space. */
+export function setPersonalSpaceSelected(on: boolean): void {
+  try {
+    if (on) localStorage.setItem(PERSONAL_KEY, "1");
+    else localStorage.removeItem(PERSONAL_KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
+/** The space header of a request no organization was named for: the
+ * stored organization's X-Tenant-ID, or X-Personal-Space while "Cá nhân"
+ * is selected (unless organizationScope asks for the organization). */
+export function storedScopeHeaders(organizationScope = false): Record<string, string> {
+  if (!organizationScope && isPersonalSpaceSelected()) return { [PERSONAL_SPACE_HEADER]: "1" };
+  const tenant = storedTenantId();
+  return tenant ? { "X-Tenant-ID": tenant } : {};
+}
+
 /* Paths that belong to another organization than the selected one: the
  * hidden session a SuperAdmin edits a legal OCR draft in lives in the
  * platform organization. Every request under a registered prefix (apiGet &
@@ -153,11 +190,11 @@ export function pathTenantFor(path: string): string | null {
  * go through the async refresh-and-replay path of request()). */
 export function authHeaders(path?: string): Record<string, string> {
   const { token } = getTokens();
-  const tenant = (path ? pathTenantFor(path) : null) ?? storedTenantId();
+  const pathTenant = path ? pathTenantFor(path) : null;
   return {
     ...acceptLanguageHeader(),
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(tenant ? { "X-Tenant-ID": tenant } : {}),
+    ...(pathTenant ? { "X-Tenant-ID": pathTenant } : storedScopeHeaders()),
   };
 }
 
@@ -198,10 +235,30 @@ export type ApiRequestOptions = {
   headers?: Record<string, string>;
   /** Omit X-Tenant-ID even when one is stored (stale-tenant recovery retry). */
   skipTenant?: boolean;
+  /** Send the stored organization even while "Cá nhân" is selected (the
+   * session's /auth/me, which must report the real memberships). */
+  organizationScope?: boolean;
   /** Abort the request after N ms (fetch has no built-in timeout). */
   timeoutMs?: number;
   signal?: AbortSignal;
 };
+
+/* The space headers of a request: an explicit X-Tenant-ID wins, then the
+ * organization registered for the path, then (not for embed calls nor the
+ * stale-tenant retry) the stored space — see storedScopeHeaders. */
+function requestScopeHeaders(
+  path: string,
+  customTenant: string | undefined,
+  isEmbed: boolean,
+  opts?: ApiRequestOptions,
+): Record<string, string> {
+  if (customTenant) return { "X-Tenant-ID": customTenant };
+  if (isEmbed) return {};
+  const pathTenant = pathTenantFor(path);
+  if (pathTenant) return { "X-Tenant-ID": pathTenant };
+  if (opts?.skipTenant) return {};
+  return storedScopeHeaders(opts?.organizationScope === true);
+}
 
 /* Extra opts.headers that are not managed above ride the request verbatim
  * (X-WeKnora-Desktop-Token, X-Embed-Session, ...). Managed names are
@@ -411,8 +468,7 @@ async function request<T>(path: string, init: RequestInit, opts?: ApiRequestOpti
   const isEmbed = path.includes("/api/v1/embed/") || isEmbedAuth;
   const customTenant = lookupCustomHeader(customHeaders, "X-Tenant-ID");
   const authHeader = customAuth ?? (!isEmbed && token ? `Bearer ${token}` : null);
-  const tenantHeader =
-    customTenant ?? (!isEmbed ? pathTenantFor(path) : null) ?? (!isEmbed && !opts?.skipTenant ? storedTenantId() : null);
+  const scopeHeaders = requestScopeHeaders(path, customTenant, isEmbed, opts);
   const controller = new AbortController();
   const res = await fetch(path, {
     ...init,
@@ -426,7 +482,7 @@ async function request<T>(path: string, init: RequestInit, opts?: ApiRequestOpti
         lookupCustomHeader(customHeaders, "Accept-Language") ??
         acceptLanguageHeader()["Accept-Language"],
       ...(authHeader ? { Authorization: authHeader } : {}),
-      ...(tenantHeader ? { "X-Tenant-ID": tenantHeader } : {}),
+      ...scopeHeaders,
       ...(init.headers ?? {}),
       ...passthroughHeaders(customHeaders),
     },
@@ -493,8 +549,7 @@ async function downloadResponse(path: string, init: RequestInit, opts?: ApiReque
   const isEmbed = path.includes("/api/v1/embed/") || isEmbedAuth;
   const customTenant = lookupCustomHeader(customHeaders, "X-Tenant-ID");
   const authHeader = customAuth ?? (!isEmbed && token ? `Bearer ${token}` : null);
-  const tenantHeader =
-    customTenant ?? (!isEmbed ? pathTenantFor(path) : null) ?? (!isEmbed && !opts?.skipTenant ? storedTenantId() : null);
+  const scopeHeaders = requestScopeHeaders(path, customTenant, isEmbed, opts);
   const controller = new AbortController();
   const res = await fetch(path, {
     ...init,
@@ -505,7 +560,7 @@ async function downloadResponse(path: string, init: RequestInit, opts?: ApiReque
         lookupCustomHeader(customHeaders, "Accept-Language") ??
         acceptLanguageHeader()["Accept-Language"],
       ...(authHeader ? { Authorization: authHeader } : {}),
-      ...(tenantHeader ? { "X-Tenant-ID": tenantHeader } : {}),
+      ...scopeHeaders,
       ...(init.headers ?? {}),
       ...passthroughHeaders(customHeaders),
     },
@@ -631,7 +686,9 @@ export function apiUpload<T>(
   const customTenant = lookupCustomHeader(customHeaders, "X-Tenant-ID");
   const storedTenant = tenantId !== null && isValidTenantId(tenantId) ? tenantId.trim() : null;
   const authHeader = customAuth ?? (!isEmbed && token ? `Bearer ${token}` : null);
-  const tenantHeader = customTenant ?? (!isEmbed ? (pathTenantFor(path) ?? storedTenant) : null);
+  const pathTenant = !isEmbed ? pathTenantFor(path) : null;
+  const personal = !customTenant && !isEmbed && !pathTenant && isPersonalSpaceSelected();
+  const tenantHeader = customTenant ?? (!isEmbed && !personal ? (pathTenant ?? storedTenant) : null);
   const requestId =
     lookupCustomHeader(customHeaders, "X-Request-ID") ??
     Math.random().toString(36).slice(2, 14);
@@ -649,6 +706,7 @@ export function apiUpload<T>(
     if (opts?.timeoutMs) xhr.timeout = opts.timeoutMs;
     if (authHeader) xhr.setRequestHeader("Authorization", authHeader);
     if (tenantHeader) xhr.setRequestHeader("X-Tenant-ID", tenantHeader);
+    if (personal) xhr.setRequestHeader(PERSONAL_SPACE_HEADER, "1");
     xhr.setRequestHeader("X-Request-ID", requestId);
     if (acceptLanguage) xhr.setRequestHeader("Accept-Language", acceptLanguage);
     for (const [name, value] of Object.entries(customHeaders)) {

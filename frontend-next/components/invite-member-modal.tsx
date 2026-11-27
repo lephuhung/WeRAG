@@ -6,7 +6,7 @@
 import { useState } from "react";
 import { Modal } from "@/components/modal";
 import { Select } from "@/components/select";
-import { addMember, createInviteLink, type TenantRole } from "@/lib/api/tenants";
+import { createInvitation, createInviteLink, type TenantRole } from "@/lib/api/tenants";
 import { copyToClipboard } from "@/lib/clipboard";
 import type { LocaleKey } from "@/lib/i18n";
 import { useT } from "@/lib/i18n";
@@ -41,6 +41,9 @@ export function InviteMemberModal({
   const [linkCopied, setLinkCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /* The address an invitation was just sent to: the person joins only when
+   * they accept it (in-app notice → Lời mời page). */
+  const [sentTo, setSentTo] = useState("");
 
   const roleOptions = ROLES.map((r) => ({ value: r.id, label: t(r.labelKey) }));
   const roleEntry = ROLES.find((r) => r.id === role);
@@ -53,10 +56,10 @@ export function InviteMemberModal({
     setBusy(true);
     setError("");
     try {
-      const res = await addMember(tenantId, { email: email.trim(), role });
+      const res = await createInvitation(tenantId, { email: email.trim(), role });
       if (res.success) {
+        setSentTo(email.trim());
         setEmail("");
-        onClose();
         onInvited?.();
       } else {
         setError(res.message || t("ui.invm.sendFailed"));
@@ -116,6 +119,11 @@ export function InviteMemberModal({
         </div>
 
         {error && <p className="body-sm text-error">{error}</p>}
+        {sentTo && tab === "email" && (
+          <p className="body-sm text-ink" role="status">
+            {t("ui.invm.sentPending", { email: sentTo })}
+          </p>
+        )}
 
         {tab === "email" ? (
           <form onSubmit={inviteByEmail} className="space-y-4">
@@ -127,7 +135,10 @@ export function InviteMemberModal({
                 placeholder="member@company.com"
                 className="input"
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setSentTo("");
+                }}
               />
             </label>
 

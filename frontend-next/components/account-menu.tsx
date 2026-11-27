@@ -8,6 +8,8 @@
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listAbbreviations } from "@/lib/api/abbreviations";
+import { getMyPendingInvitationCount } from "@/lib/api/tenants";
+import { INVITATIONS_CHANGED_EVENT, INVITATIONS_PATH } from "@/lib/invitations";
 import { formatTokens, getMyUsage, type UsageSummary } from "@/lib/api/usage";
 import { useAuth, useTenantRole } from "@/lib/auth";
 import { useAvatarUrl } from "@/lib/avatar";
@@ -19,6 +21,7 @@ import { UsagePlanPill } from "@/components/usage-plan-pill";
 import { ADMIN_PATH } from "@/components/admin/admin-routes";
 import {
   IconBook,
+  IconCheck,
   IconChevronRight,
   IconChevronUp,
   IconDownload,
@@ -27,6 +30,7 @@ import {
   IconLogout,
   IconPulse,
   IconSettings,
+  IconUser,
 } from "@/components/icons";
 
 const LOCALES: { id: Locale; label: string }[] = [
@@ -35,6 +39,8 @@ const LOCALES: { id: Locale; label: string }[] = [
 ];
 
 const PENDING_POLL_MS = 20_000;
+/** How often the pending organization invitations are counted. */
+const INVITES_POLL_MS = 60_000;
 
 /* The rail's footer opens this upward and has room for the name; a top bar
  * (the administration console) opens it downward from the right edge and
@@ -56,6 +62,8 @@ export function AccountMenu({
   const [settingsSection, setSettingsSection] = useState("general");
   const [wordInstallOpen, setWordInstallOpen] = useState(false);
   const [pending, setPending] = useState(0);
+  /* Organization invitations waiting for this person's answer. */
+  const [invites, setInvites] = useState(0);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -87,6 +95,28 @@ export function AccountMenu({
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [isSystemAdmin, refreshPending]);
+
+  /* Pending invitations: on mount, every minute, on returning to the tab
+   * and after an answer on the invitations page. */
+  useEffect(() => {
+    if (!auth.isLoggedIn) return;
+    const refresh = () =>
+      void getMyPendingInvitationCount()
+        .then((res) => setInvites(res.data?.pending_count ?? 0))
+        .catch(() => {
+          /* non-fatal — the entry just stays stale */
+        });
+    refresh();
+    const timer = window.setInterval(refresh, INVITES_POLL_MS);
+    const onVisible = () => document.visibilityState === "visible" && refresh();
+    window.addEventListener(INVITATIONS_CHANGED_EVENT, refresh);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener(INVITATIONS_CHANGED_EVENT, refresh);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [auth.isLoggedIn]);
 
   useEffect(() => setOpen(false), [pathname]);
 
@@ -162,9 +192,16 @@ export function AccountMenu({
   const name = auth.user?.username ?? "";
   const initials = (name || "?").slice(0, 2).toUpperCase();
   const avatarUrl = useAvatarUrl(auth.user?.avatar);
+  /* Spaces the person can open: "Cá nhân" (a member's own chats, uploads
+   * and package; not for a SuperAdmin) and each organization. */
+  const spaces = auth.memberships.filter((m) => Number(m.tenant_id) > 0);
+  const showSpaces = spaces.length > 0 && (!isSystemAdmin || spaces.length > 1);
+  const currentOrgId = auth.personalSpace ? "" : String(auth.selectedTenantId ?? auth.tenant?.id ?? "");
   const roleLabel = isSystemAdmin
     ? t("acct.roleSystem")
-    : role === "admin" || role === "owner"
+    : auth.personalSpace
+      ? t("space.personal")
+      : role === "admin" || role === "owner"
       ? t("acct.roleAdmin")
       : isGuest
         ? t("acct.roleGuest")
@@ -198,9 +235,9 @@ export function AccountMenu({
             </span>
           </span>
         )}
-        {isSystemAdmin && pending > 0 && (
+        {((isSystemAdmin && pending > 0) || invites > 0) && (
           <span className="badge-pill shrink-0 border border-amber-500/20 bg-amber-500/10 text-amber-600">
-            {pending}
+            {(isSystemAdmin ? pending : 0) + invites}
           </span>
         )}
         <IconChevronUp className={`h-4 w-4 shrink-0 text-muted-soft ${placement === "down" ? "rotate-180" : ""}`} />
@@ -230,6 +267,66 @@ export function AccountMenu({
             </div>
           </div>
           <div className="my-1 border-t border-hairline" />
+
+          {showSpaces && (
+            <>
+              <div className="caption px-3 pb-1 pt-1.5 text-muted">{t("space.title")}</div>
+              {!isSystemAdmin && (
+                <button
+                  type="button"
+                  className="nav-item w-full"
+                  aria-current={auth.personalSpace ? "true" : undefined}
+                  onClick={() => {
+                    setOpen(false);
+                    if (!auth.personalSpace) auth.switchSpace("personal");
+                  }}
+                >
+                  <IconUser className="h-[18px] w-[18px] shrink-0" />
+                  <span className="min-w-0 flex-1 truncate text-left">{t("space.personal")}</span>
+                  {auth.personalSpace && <IconCheck className="h-4 w-4 shrink-0 text-primary" />}
+                </button>
+              )}
+              {spaces.map((m) => {
+                const current = String(m.tenant_id) === currentOrgId;
+                return (
+                  <button
+                    key={m.tenant_id}
+                    type="button"
+                    className="nav-item w-full"
+                    aria-current={current ? "true" : undefined}
+                    onClick={() => {
+                      setOpen(false);
+                      if (!current) auth.switchSpace(String(m.tenant_id));
+                    }}
+                  >
+                    <IconBook className="h-[18px] w-[18px] shrink-0" />
+                    <span className="min-w-0 flex-1 truncate text-left">{m.tenant_name || t("space.orgFallback", { id: m.tenant_id })}</span>
+                    {current && <IconCheck className="h-4 w-4 shrink-0 text-primary" />}
+                  </button>
+                );
+              })}
+              {!isSystemAdmin && <p className="caption px-3 pb-1.5 pt-0.5 text-muted-soft">{t("space.hint")}</p>}
+              <div className="my-1 border-t border-hairline" />
+            </>
+          )}
+
+          {invites > 0 && (
+            <>
+              <button
+                type="button"
+                className="nav-item w-full"
+                onClick={() => {
+                  setOpen(false);
+                  router.push(INVITATIONS_PATH);
+                }}
+              >
+                <IconUser className="h-[18px] w-[18px] shrink-0" />
+                <span className="min-w-0 flex-1 truncate text-left">{t("invites.menu")}</span>
+                <span className="badge-pill shrink-0 border border-amber-500/20 bg-amber-500/10 text-amber-600">{invites}</span>
+              </button>
+              <div className="my-1 border-t border-hairline" />
+            </>
+          )}
 
           {usage?.user && (
             <div className="px-3 py-2">
@@ -280,8 +377,9 @@ export function AccountMenu({
               ) : null}
               {!isSystemAdmin && (
                 <button type="button" className="caption mt-1.5 block w-full text-left text-muted underline hover:text-ink" onClick={() => openSettings("billing")}>
-                  {/* a member covered by the Tổ chức package: a personal one only
-                      applies once the Tổ chức package lapses */}
+                  {/* a member covered by the Tổ chức package: a personal one pays
+                      only where the Tổ chức package does not cover them
+                      (lapsed, no seat) and in "Cá nhân" */}
                   {usage.entitlement?.source === "tenant" && !usage.entitlement.expired && role !== "admin" && role !== "owner"
                     ? t("acct.buyPersonalPlan")
                     : t("acct.buyPlan")}

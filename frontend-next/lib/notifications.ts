@@ -23,6 +23,12 @@ export function linkParam(path: string, name: string): string {
 }
 
 export const KIND_LEGAL_REQUEST_ADDED = "legal_request_added";
+/** An organization invited the person (link: the invitations page). */
+export const KIND_ORG_INVITATION = "org_invitation";
+/** The person someone invited answered (to the inviter; link: members). */
+export const KIND_ORG_INVITATION_ANSWERED = "org_invitation_answered";
+/** A SuperAdmin made the person an organization's admin (link: members). */
+export const KIND_ORG_ADMIN_ASSIGNED = "org_admin_assigned";
 /** SuperAdmins: new abbreviation suggestions wait for review (a digest). */
 export const KIND_ABBREVIATION_PENDING = "abbreviation_pending";
 /** The page listing the suggestions waiting for review. */

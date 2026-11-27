@@ -20,7 +20,7 @@ import type { KnowledgeReferenceItem } from "@/components/chat/references-drawer
  * the same promise, and BOTH rotated tokens are persisted (the backend
  * rotates the refresh token on every call — storing only the access token
  * silently desyncs the next rotation). Embed streams never refresh. */
-import { refreshAccessToken } from "../api-client.ts";
+import { refreshAccessToken, storedScopeHeaders } from "../api-client.ts";
 import { ChatStreamError, parseErrorEnvelope } from "./chat-errors.ts";
 import { clientChannel } from "./client-channel.ts";
 
@@ -256,7 +256,6 @@ async function openChatStream(
   token: string,
   embed: EmbedStreamParams | null,
 ) {
-  const { tenantId } = readTokens();
   const isAgentChat =
     params.agentEnabled === true &&
     Boolean(params.agentId) &&
@@ -274,7 +273,8 @@ async function openChatStream(
       Authorization: embed ? `Embed ${embed.embedToken}` : `Bearer ${token}`,
       "X-Request-ID": Math.random().toString(36).slice(2, 14),
       // Embed visitors have no tenant context — never send X-Tenant-ID.
-      ...(!embed && tenantId ? { "X-Tenant-ID": tenantId } : {}),
+      // Otherwise the selected organization, or "Cá nhân".
+      ...(!embed ? storedScopeHeaders() : {}),
       ...(embed?.sessionSig ? { "X-Embed-Session": embed.sessionSig } : {}),
       ...(embed?.visitorId ? { "X-Embed-Visitor": embed.visitorId } : {}),
     },
@@ -324,7 +324,7 @@ export async function continueStream(params: {
   signal?: AbortSignal;
   onChunk: (c: StreamChunk) => void;
 }): Promise<void> {
-  const { token, refreshToken, tenantId } = readTokens();
+  const { token, refreshToken } = readTokens();
   if (!token) throw new Error("Please sign in again");
   const url = `/api/v1/sessions/continue-stream/${encodeURIComponent(params.sessionId)}?message_id=${encodeURIComponent(params.messageId)}`;
   const open = (authToken: string) =>
@@ -334,7 +334,7 @@ export async function continueStream(params: {
         "Accept-Language": acceptLanguage(),
         Authorization: `Bearer ${authToken}`,
         "X-Request-ID": Math.random().toString(36).slice(2, 14),
-        ...(tenantId ? { "X-Tenant-ID": tenantId } : {}),
+        ...storedScopeHeaders(),
       },
       signal: params.signal,
     });

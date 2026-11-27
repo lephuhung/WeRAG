@@ -275,7 +275,7 @@ export default function AdminTenants() {
       setPerson(emptyPerson);
       setRole("member");
       await loadMembers(selected);
-      toast.success(t("common.saved"));
+      toast.success(res.invited ? t("tnp.memberInvited") : t("common.saved"));
     });
   };
 

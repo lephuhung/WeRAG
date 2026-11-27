@@ -2,7 +2,7 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
-import { apiGet, apiPost, getTokens, setTokens } from "@/lib/api-client";
+import { apiGet, apiPost, getTokens, setPersonalSpaceSelected, setTokens } from "@/lib/api-client";
 import { getAuthConfig, getInvitationByToken } from "@/lib/api/auth";
 import { acceptInvitationByToken } from "@/lib/api/tenants";
 import Link from "next/link";
@@ -124,6 +124,16 @@ function RegisterForm() {
     try {
       const res = await acceptInvitationByToken(token);
       if (!res.success) throw new Error(res.message ?? t("auth.joinFailed"));
+      // open the organization just joined (not "Cá nhân" or another one)
+      const joined = res.data?.membership?.tenant_id;
+      if (joined) {
+        try {
+          localStorage.setItem("weknora_selected_tenant_id", String(joined));
+        } catch {
+          /* private mode */
+        }
+        setPersonalSpaceSelected(false);
+      }
       router.push("/platform/knowledge-bases");
     } catch (err) {
       setError(userErrorMessage(err, t, "auth.joinFailed"));

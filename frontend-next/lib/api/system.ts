@@ -1440,7 +1440,15 @@ export function listSystemTenantMembers(tenantId: number): Promise<SystemTenantM
 export function addSystemTenantMember(
   tenantId: number,
   req: TenantMemberTarget & { role: "admin" | "member" },
-): Promise<{ success?: boolean; user_created?: boolean; generated_password?: string }> {
+): Promise<{
+  success?: boolean;
+  user_created?: boolean;
+  generated_password?: string;
+  /** An existing account added as a member was invited; it joins once it
+   * accepts (an admin the SuperAdmin picks joins at once). */
+  invited?: boolean;
+  invitation_id?: number;
+}> {
   return apiPost(`/api/v1/system/admin/tenants/${tenantId}/members`, req);
 }
 

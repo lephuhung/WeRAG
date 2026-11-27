@@ -1,7 +1,15 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { apiGet, clearTokens, getTokens, setTokens } from "@/lib/api-client";
+import {
+  apiGet,
+  clearTokens,
+  getTokens,
+  isPersonalSpaceSelected,
+  setPersonalSpaceSelected,
+  setTokens,
+} from "@/lib/api-client";
+import { DEFAULT_POST_LOGIN_ROUTE } from "@/lib/safe-next";
 import { isStaleTenantGuest, loadWithStaleTenantRecovery } from "@/lib/auth-recovery";
 import { useT } from "@/lib/i18n";
 import { resolveMembershipState, type MembershipState } from "@/lib/tenant-roles";
@@ -60,6 +68,15 @@ export const AuthContext = createContext<
     refreshMe: () => Promise<boolean>;
     selectedTenantId: string | null;
     setSelectedTenant: (id: string | null) => void;
+    /* "Cá nhân" is the selected space: the person's own chats, uploads and
+     * package (as a Guest), while their organizations stay in
+     * `memberships`. In it `tenant` / `selectedTenantId` are null and
+     * `membershipState` is "guest", so every screen behaves as for a Guest. */
+    personalSpace: boolean;
+    /* Opens a space: an organization id or "personal". Reloads the app (at
+     * `next`, an app path, or the new-chat page) so every list is read
+     * again in the new space. */
+    switchSpace: (space: string, next?: string) => void;
   }
 >({
   user: null,
@@ -74,9 +91,13 @@ export const AuthContext = createContext<
   refreshMe: async () => false,
   selectedTenantId: null,
   setSelectedTenant: () => {},
+  personalSpace: false,
+  switchSpace: () => {},
 });
 
 const TENANT_KEY = "weknora_selected_tenant_id";
+/* api-client.ts PERSONAL_KEY: "Cá nhân" selected. */
+const PERSONAL_SPACE_STORAGE_KEY = "weknora_personal_space";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserInfo | null>(null);
@@ -86,6 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [canCreateTenant, setCanCreateTenant] = useState(false);
   const [ready, setReady] = useState(false);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
+  const [personalSelected, setPersonalSelected] = useState(false);
   const { setLocale } = useT();
 
   useEffect(() => {
@@ -94,6 +116,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       /* ignore */
     }
+    setPersonalSelected(isPersonalSpaceSelected());
     void refreshMe();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -124,7 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             tenant_required?: boolean;
             capabilities?: { can_create_tenant?: boolean };
           };
-        }>("/api/v1/auth/me", skipTenant ? { skipTenant: true } : undefined),
+        }>("/api/v1/auth/me", skipTenant ? { skipTenant: true } : { organizationScope: true }),
       tenantStored,
     );
     if (outcome.kind === "transient") {
@@ -140,13 +163,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setTenant(res.data.tenant ?? null);
         setMemberships(res.data.memberships ?? []);
         setCanCreateTenant(res.data.capabilities?.can_create_tenant === true);
-        setMembershipState(
-          resolveMembershipState({
-            membershipState: res.data.membership_state,
-            isSystemAdmin: res.data.user.is_system_admin === true,
-            memberships: res.data.memberships,
-          }),
-        );
+        const state = resolveMembershipState({
+          membershipState: res.data.membership_state,
+          isSystemAdmin: res.data.user.is_system_admin === true,
+          memberships: res.data.memberships,
+        });
+        setMembershipState(state);
+        /* Only a member has a personal space apart from an organization: a
+         * Guest is always in it, a SuperAdmin has none. */
+        if (state !== "member" && isPersonalSpaceSelected()) {
+          setPersonalSpaceSelected(false);
+        }
+        setPersonalSelected(state === "member" && isPersonalSpaceSelected());
         /* Seed the X-Tenant-ID override from the session tenant when nothing
          * is stored. Without this, weknora_selected_tenant_id stays empty
          * after login and the header is never sent — every request silently
@@ -268,6 +296,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setMembershipState("guest");
     setCanCreateTenant(false);
     setSelectedTenantId(null);
+    setPersonalSelected(false);
+    setPersonalSpaceSelected(false);
     try {
       localStorage.removeItem(TENANT_KEY);
     } catch {
@@ -285,22 +315,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const switchSpace = useCallback((space: string, next?: string) => {
+    if (space === "personal") {
+      setPersonalSpaceSelected(true);
+    } else {
+      setPersonalSpaceSelected(false);
+      try {
+        localStorage.setItem(TENANT_KEY, space);
+      } catch {
+        /* private mode */
+      }
+    }
+    window.location.assign(next && next.startsWith("/platform/") ? next : DEFAULT_POST_LOGIN_ROUTE);
+  }, []);
+
+  /* Another tab switched space or organization: this tab's lists and
+   * pickers belong to the old one, and its requests would now carry the new
+   * space — reload it in the new space rather than mix the two. */
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== PERSONAL_SPACE_STORAGE_KEY && e.key !== TENANT_KEY) return;
+      if (e.oldValue === e.newValue) return;
+      /* sign-out clears both keys; the auth guard handles that tab */
+      if (!getTokens().token) return;
+      window.location.reload();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, []);
+
+  const personalSpace = personalSelected && membershipState === "member";
   const value = useMemo(
     () => ({
       user,
-      tenant,
+      tenant: personalSpace ? null : tenant,
       memberships,
-      membershipState,
+      membershipState: personalSpace ? ("guest" as MembershipState) : membershipState,
       canCreateTenant,
       isLoggedIn: Boolean(user),
       ready,
       login,
       logout,
       refreshMe,
-      selectedTenantId,
+      selectedTenantId: personalSpace ? null : selectedTenantId,
       setSelectedTenant,
+      personalSpace,
+      switchSpace,
     }),
-    [user, tenant, memberships, membershipState, canCreateTenant, ready, login, logout, refreshMe, selectedTenantId, setSelectedTenant],
+    [user, tenant, memberships, membershipState, canCreateTenant, ready, login, logout, refreshMe, selectedTenantId, setSelectedTenant, personalSpace, switchSpace],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
