@@ -193,6 +193,7 @@ func newDocumentWriteFixture(t *testing.T) *documentWriteFixture {
 			&types.KnowledgeTag{},
 			&types.KnowledgeTagRelation{},
 			&types.ChunkRevision{},
+			&types.LegalDocumentLink{}, // deleted knowledge drops its legal links
 		),
 	)
 	repo := &documentKnowledgeSpy{KnowledgeRepository: repository.NewKnowledgeRepository(db)}

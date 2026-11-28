@@ -71,6 +71,8 @@ func setupKnowledgeTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, db.Exec(knowledgesTestDDL).Error)
+	// DeleteKnowledgeList drops the deleted copies' legal links
+	require.NoError(t, db.AutoMigrate(&types.LegalDocumentLink{}))
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	return db
 }

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -373,8 +374,29 @@ func (r *knowledgeRepository) DeleteKnowledge(ctx context.Context, tenantID uint
 }
 
 // DeleteKnowledge deletes knowledge
+// The legal_document_links rows of the deleted copies go with them (every
+// knowledge or KB delete ends here): left behind, an approved link points at
+// a deleted copy, and once its document gets another approved copy the
+// legal data check reports it as a leftover of a replacement. Every reader
+// of the links joins live knowledge only, and the feed reads a reviewer's
+// decision off the old link before it deletes a copy.
 func (r *knowledgeRepository) DeleteKnowledgeList(ctx context.Context, tenantID uint64, ids []string) error {
-	return r.db.WithContext(ctx).Where("tenant_id = ? AND id in ?", tenantID, ids).Delete(&types.Knowledge{}).Error
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var owned []string
+		if err := tx.Model(&types.Knowledge{}).Where("tenant_id = ? AND id IN ?", tenantID, ids).
+			Pluck("id", &owned).Error; err != nil {
+			return err
+		}
+		if len(owned) > 0 {
+			if err := tx.Where("knowledge_id IN ?", owned).Delete(&types.LegalDocumentLink{}).Error; err != nil {
+				return fmt.Errorf("legal links of the deleted knowledge: %w", err)
+			}
+		}
+		return tx.Where("tenant_id = ? AND id IN ?", tenantID, ids).Delete(&types.Knowledge{}).Error
+	})
 }
 
 // GetKnowledgeBatch gets knowledge in batch
