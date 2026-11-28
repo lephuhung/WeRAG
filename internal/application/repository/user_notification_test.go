@@ -162,3 +162,43 @@ func TestUserNotificationSetPayload(t *testing.T) {
 	require.JSONEq(t, `{"x":2}`, string(got.Payload))
 	require.Nil(t, got.SeenAt, "not marked seen")
 }
+
+// CloseByKeyPrefix reads the unread rows of one kind whose key starts with
+// the prefix, for every user; LIKE wildcards in the prefix are literal.
+func TestUserNotificationCloseByKeyPrefix(t *testing.T) {
+	repo := newUserNotificationRepo(t)
+	ctx := context.Background()
+	add := func(user, kind, key string) {
+		t.Helper()
+		_, err := repo.Create(ctx, &types.UserNotification{UserID: user, Kind: kind, DedupeKey: key})
+		require.NoError(t, err)
+	}
+	add("a", "package_expiring", "package_expiring:tenant:7:sub1:1:14:a")
+	add("b", "package_expiring", "package_expiring:tenant:7:sub1:1:14:b")
+	add("a", "package_expiring", "package_expiring:tenant:70:sub2:1:14:a") // another scope sharing the digits
+	add("a", "package_expiring", "package_expiringXtenantX7Xsub3:1:14:a")  // "_" must not match any character
+	add("a", "other", "package_expiring:tenant:7:sub1:1:7:a")              // another kind
+	n, err := repo.CloseByKeyPrefix(ctx, "package_expiring", "package_expiring:tenant:7:", time.Now())
+	require.NoError(t, err)
+	require.EqualValues(t, 2, n)
+	unread := map[string]bool{}
+	for _, u := range []string{"a", "b"} {
+		rows, err := repo.List(ctx, u, true, nil, 50)
+		require.NoError(t, err)
+		for _, r := range rows {
+			unread[r.DedupeKey] = true
+			require.Nil(t, r.SeenAt)
+		}
+	}
+	require.Equal(t, map[string]bool{
+		"package_expiring:tenant:70:sub2:1:14:a": true,
+		"package_expiringXtenantX7Xsub3:1:14:a":  true,
+		"package_expiring:tenant:7:sub1:1:7:a":   true,
+	}, unread)
+	// again: nothing left to read
+	n, err = repo.CloseByKeyPrefix(ctx, "package_expiring", "package_expiring:tenant:7:", time.Now())
+	require.NoError(t, err)
+	require.Zero(t, n)
+	_, err = repo.CloseByKeyPrefix(ctx, "", "x", time.Now())
+	require.Error(t, err)
+}

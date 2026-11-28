@@ -597,8 +597,6 @@ export default function AdminUsage() {
 
   // ---- subscriptions
   const openAssign = (kind: UsageScopeKind, id: string, name: string, existing?: UsageSubscriptionView | null) => {
-    // a Guest's implicit guest plan has no row yet: assigning creates one
-    if (existing?.implicit) existing = null;
     setSubTarget({ kind, id, name, existing });
     const form = subFormFrom(existing, plans, kind);
     setSubForm(form);
@@ -943,18 +941,17 @@ export default function AdminUsage() {
         ) : (
           /* One grid for the whole list (rows are subgrids) so the usage
            * and action columns line up even when a row has no buttons
-           * (cancelled) or only one (implicit guest). */
+           * (cancelled). */
           <div className="divide-y divide-hairline sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(220px,auto)_auto_auto] sm:gap-x-6">
             {personal.map((sub) => (
               <div
-                key={sub.id || `implicit-${sub.scope_id}`}
+                key={sub.id}
                 className={`flex flex-wrap items-center gap-3 py-2.5 text-[14px] sm:col-span-4 sm:grid sm:grid-cols-subgrid sm:gap-x-2 ${ROW_HOVER}`}
               >
                 <div className="min-w-0 flex-1 sm:pr-4">
                   <div className="truncate font-medium text-ink">{sub.scope_name}</div>
                   <div className="caption text-muted">
                     {sub.plan?.name ?? sub.plan_id}
-                    {sub.implicit ? ` · ${t("usg.implicitGuest")}` : ""}
                     {sub.status !== "active" ? ` · ${t("usg.cancelled")}` : !sub.current ? ` · ${notStarted(sub) ? t("usg.notStarted", { date: dateFromStartsAt(sub.starts_at) }) : t("usg.expired")}` : ""}
                     {sub.ends_at ? ` · ${t("usg.endsAt", { date: dateFromEndsAt(sub.ends_at) })}` : ""}
                   </div>
@@ -972,7 +969,7 @@ export default function AdminUsage() {
                   )}
                 </div>
                 <div>
-                  {sub.status === "active" && !sub.implicit && (
+                  {sub.status === "active" && (
                     <button type="button" className="btn btn-row btn-soft-danger w-full min-w-[86px]" disabled={busy} onClick={() => void cancelSub(sub)}>
                       {t("usg.cancelSub")}
                     </button>
@@ -1243,8 +1240,7 @@ export default function AdminUsage() {
           <div className="max-h-96 divide-y divide-hairline overflow-y-auto">
             {userLoading && <Loading label={t("common.loading")} className="py-4" />}
             {userHits.map((u) => {
-              const sub = personal.find((s) => s.scope_id === u.id && s.status === "active" && !s.implicit) ?? null;
-              const guestRow = personal.find((s) => s.scope_id === u.id && s.implicit);
+              const sub = personal.find((s) => s.scope_id === u.id && s.status === "active") ?? null;
               const orgs = (u.memberships ?? []).map((m) => m.tenant_name).filter(Boolean);
               const unit = u.preferences?.work_unit;
               return (
@@ -1280,7 +1276,7 @@ export default function AdminUsage() {
                     )}
                     {!u.is_active && <span className="badge-pill text-[11px]">{t("usg.kindInactive")}</span>}
                     <span className="badge-pill text-[11px] text-muted">
-                      {sub?.plan?.name ?? guestRow?.plan?.name ?? t("usg.noOwnPlan")}
+                      {sub?.plan?.name ?? t("usg.noOwnPlan")}
                     </span>
                   </span>
                 </button>

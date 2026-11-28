@@ -216,11 +216,12 @@ func usageDenial(ent *types.UsageEntitlement, userID string) error {
 // whatever workspace they are in; one promoted after migration 000140 gets
 // that subscription on the first lookup.
 //
-// A Guest in the public portal is governed by their own package alone: the
-// portal holds no subscription, and one without a package of their own gets
-// a subscription to the guest plan on the first lookup. Outside the portal
-// a guest-plan subscription counts for nothing (a Guest who joined a Tổ chức
-// draws on its package).
+// A Guest in the public portal is governed by their own package alone (the
+// sign-up gift, then what they buy): the portal holds no subscription, and
+// the guest plan is retired, so one whose package ended is refused
+// ("expired") until they renew, and one without any package is refused too.
+// A guest-plan subscription counts for nothing anywhere (a Guest who joined
+// a Tổ chức draws on its package).
 func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID string) (*types.UsageEntitlement, error) {
 	now := g.now()
 	realUser := userID != "" && !types.IsSyntheticUserID(userID)
@@ -236,7 +237,7 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 		if !realUser {
 			return nil, nil
 		}
-		return g.personalPlanEntitlement(ctx, userID, types.UsageGuestPlanCode, "Khách", now)
+		return g.portalEntitlement(ctx, userID, now)
 	}
 	if tenantID != 0 {
 		sub, err := g.plans.GetActiveSubscription(ctx, types.UsageScopeTenant, types.UsageTenantScopeID(tenantID))
@@ -324,16 +325,14 @@ func portalTenant(ctx context.Context, tenantID uint64) bool {
 	return ok && tenantID != 0 && t.ID == tenantID && t.IsPublicPortal()
 }
 
-// personalPlanEntitlement is a person's own package, creating the
-// subscription to the plan named by planCode when they have none: the
-// system-admin plan for a SuperAdmin, the guest plan for a Guest. Nil when
-// the plan was deleted: a SuperAdmin then falls back to the ordinary lookup,
-// a Guest is refused (no package).
+// personalPlanEntitlement is a SuperAdmin's own package, creating the
+// subscription to the role plan named by planCode (the system-admin plan)
+// when they have none. Nil when the plan was deleted: the SuperAdmin then
+// falls back to the ordinary lookup.
 //
-// A package the person already holds wins (one they bought), except the
-// other role package — a system-admin one kept after losing the SuperAdmin
-// role, a guest one kept after becoming SuperAdmin — which is closed and
-// replaced (a scope holds one active subscription).
+// A package the person already holds wins (one they bought), except another
+// role package — a guest one kept from before the promotion — which is
+// closed and replaced (a scope holds one active subscription).
 func (g *usageGuard) personalPlanEntitlement(
 	ctx context.Context, userID, planCode, note string, now time.Time,
 ) (*types.UsageEntitlement, error) {
@@ -372,31 +371,30 @@ func (g *usageGuard) personalPlanEntitlement(
 			return nil, err
 		}
 	}
-	// A Guest whose bought package ran out still has the guest plan: its
-	// expired subscription stays the scope's one active row (billing renews
-	// it), so the guest plan applies without a subscription of its own.
-	if planCode == types.UsageGuestPlanCode && !sub.IsCurrentAt(now) &&
-		rolePlan(sub.Plan) != types.UsageGuestPlanCode {
-		plan, err := g.planByCode(ctx, planCode)
-		if err != nil {
-			return nil, err
-		}
-		if plan != nil {
-			sub = &types.UsageSubscription{
-				ScopeType: types.UsageScopeUser, ScopeID: userID, PlanID: plan.ID, Plan: plan,
-				Mode: types.UsageModePool, StartsAt: now, Status: types.UsageSubscriptionActive,
-			}
-		}
+	ent := entitlementFrom(sub, types.UsageScopeUser, now)
+	ent.HasSeat = true
+	ent.CountedScope = types.UsageScopeUser
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeUser, userID, now); err != nil {
+		return nil, err
+	}
+	return ent, nil
+}
+
+// portalEntitlement is a Guest's own package in the public portal: nil when
+// they hold none or only a (retired) guest-plan or SuperAdmin package, the
+// package as it is otherwise — an ended one reads as expired, so the turn is
+// refused and the web shows "expired" with a renew button. Portal turns are
+// counted apart (guest scope, see personCounterScope); the counted scope the
+// web reads stays "user".
+func (g *usageGuard) portalEntitlement(ctx context.Context, userID string, now time.Time) (*types.UsageEntitlement, error) {
+	sub, err := g.plans.GetActiveSubscription(ctx, types.UsageScopeUser, userID)
+	if err != nil || sub == nil || rolePlan(sub.Plan) != "" {
+		return nil, err
 	}
 	ent := entitlementFrom(sub, types.UsageScopeUser, now)
 	ent.HasSeat = true
 	ent.CountedScope = types.UsageScopeUser
-	// in the public portal the person's turns are counted apart (guest scope)
-	counterScope := types.UsageScopeUser
-	if planCode == types.UsageGuestPlanCode {
-		counterScope = types.UsageScopeGuest
-	}
-	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), counterScope, userID, now); err != nil {
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeGuest, userID, now); err != nil {
 		return nil, err
 	}
 	return ent, nil

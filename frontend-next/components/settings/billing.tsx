@@ -1141,7 +1141,12 @@ export function BillingPage() {
             <div className="mt-4">
               <Notice tone="warning">
                 {quote.replaces.ends_at
-                  ? t("bill.replaces", { plan: pn(quote.replaces.plan_name), date: formatLastDay(quote.replaces.ends_at) })
+                  ? t(
+                      // "the unused paid days are taken off below" only when something is
+                      // (a gift or grant is not bought, so nothing is credited)
+                      (quote.credit_vnd ?? 0) + (quote.credit_unused_vnd ?? 0) > 0 ? "bill.replaces" : "bill.replacesNoCredit",
+                      { plan: pn(quote.replaces.plan_name), date: formatLastDay(quote.replaces.ends_at) },
+                    )
                   : t("bill.replacesOpen", { plan: pn(quote.replaces.plan_name) })}
               </Notice>
               {(quote.held_addons ?? []).length > 0 && (

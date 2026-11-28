@@ -210,22 +210,18 @@ export type ChatErrorTextKey =
   | "chat.err.agentAddonExpiredBuy";
 
 /** The text key for a chat error key as this account reads it. A guest has
- * no organization admin to contact: its usage refusals get their own texts
- * (allowance used up; chat not available for the account).
- * Members keep the usage texts as they are. */
+ * no organization admin to contact and buys their own package: no package or
+ * an expired one reads "buy / renew", the allowance used up its own text, a
+ * package bought ahead the "not started" text, anything else "chat not
+ * available for the account". Members keep the usage texts as they are. */
 export function chatErrorTextKey(key: ChatErrorKey, isGuest: boolean): ChatErrorTextKey;
 export function chatErrorTextKey(key: ChatErrorKey | null, isGuest: boolean): ChatErrorTextKey | null;
 export function chatErrorTextKey(key: ChatErrorKey | null, isGuest: boolean): ChatErrorTextKey | null {
   if (!isGuest || !key) return key;
   if (key === "chat.err.usage.limit") return "chat.err.guest.usageLimit";
-  if (
-    key === "chat.err.usage.noSubscription" ||
-    key === "chat.err.usage.expired" ||
-    key === "chat.err.usage.notStarted" ||
-    key === "chat.err.usage.noSeat"
-  ) {
-    return "chat.err.guest.unavailable";
-  }
+  if (key === "chat.err.usage.noSubscription") return "chat.err.usage.noSubscriptionSelf";
+  if (key === "chat.err.usage.expired") return "chat.err.usage.expiredBuy";
+  if (key === "chat.err.usage.noSeat") return "chat.err.guest.unavailable";
   return key;
 }
 
@@ -296,11 +292,18 @@ export function chatErrorText(
   const textKey = chatErrorTextKey(key, isGuest);
   const stream = err instanceof ChatStreamError ? err : null;
   const env = stream ?? (err instanceof ApiError ? parseErrorEnvelope(JSON.stringify(err.payload ?? {})) : null);
-  // a guest's own (personal) package: they buy it themselves, as the banner says
-  if (textKey === "chat.err.guest.usageLimit") return { key: textKey, action: "billing" };
-  // a guest's other refusals have their own texts; an add-on of their own
-  // package that ran out reads as for anyone buying for themselves
-  if (isGuest && textKey !== "chat.err.agentUnavailable") return { key: textKey };
+  // a guest's own (personal) package: they buy or renew it themselves, as
+  // the banner says
+  if (
+    isGuest &&
+    (textKey === "chat.err.guest.usageLimit" || textKey === "chat.err.usage.noSubscriptionSelf" || textKey === "chat.err.usage.expiredBuy")
+  ) {
+    return { key: textKey, action: "billing" };
+  }
+  // a guest's other refusals keep their texts; a package bought ahead names
+  // its start, and an add-on of their own package that ran out reads as for
+  // anyone buying for themselves
+  if (isGuest && textKey !== "chat.err.agentUnavailable" && textKey !== "chat.err.usage.notStarted") return { key: textKey };
   const self = isGuest || !viewer.hasTenant;
   const canBuy = self || !!viewer.isTenantAdmin;
   switch (textKey) {

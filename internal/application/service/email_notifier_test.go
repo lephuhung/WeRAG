@@ -288,14 +288,15 @@ func TestExpiryRemindersOncePerThreshold(t *testing.T) {
 	_, err = f.n.RunExpiryReminders(ctx)
 	require.NoError(t, err)
 	require.Len(t, f.sender.sent, 2)
-	require.Contains(t, f.sender.sent[1].Text, "còn 7 ngày")
+	// counted like the web banner: today and the last day both included
+	require.Contains(t, f.sender.sent[1].Text, "còn 8 ngày")
 
 	// 09/01: 1 day left
 	f.now = vnTime(t, "2027-01-09 10:00")
 	_, err = f.n.RunExpiryReminders(ctx)
 	require.NoError(t, err)
 	require.Len(t, f.sender.sent, 3)
-	require.Contains(t, f.sender.sent[2].Text, "còn 1 ngày")
+	require.Contains(t, f.sender.sent[2].Text, "còn 2 ngày")
 
 	// a renewal moves the end: the new period is reminded afresh
 	f.store.subs[0].EndsAt = endsVN(t, "2027-01-20")
@@ -590,7 +591,7 @@ func TestExpiryReminderPlanNameNotDoubled(t *testing.T) {
 	require.Equal(t, "Gói cơ bản sắp hết hạn (còn 3 ngày)", c.Subject)
 	require.True(t, strings.HasPrefix(c.Intro, "Gói cơ bản của Tổ chức A"), c.Intro)
 	require.NotContains(t, c.Subject+c.Intro, "Gói Gói")
-	c = expiryReminderEmail("Go", "Tổ chức A", end, 0, "https://x")
+	c = expiryReminderEmail("Go", "Tổ chức A", end, 1, "https://x")
 	require.Equal(t, "Gói Go sắp hết hạn (hôm nay là ngày cuối)", c.Subject)
 
 	for name, want := range map[string]string{

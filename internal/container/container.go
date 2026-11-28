@@ -251,6 +251,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewTelegramOrderWatch))
 	must(container.Provide(repository.NewAnswerQualityRepository))
 	must(container.Provide(service.NewLegalRequestNotifier))
+	must(container.Provide(service.NewPackageExpiryNotifier))
 	must(container.Provide(service.NewAbbreviationReviewNotifier))
 	// SuperAdmins' review-queue digests (orders, legal requests, drafts,
 	// links, identities); the order email stays
@@ -528,6 +529,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(startTemporaryDocumentCleanup))
 	must(container.Invoke(startEmailExpiryReminders))
 	must(container.Invoke(startLegalRequestNotices))
+	must(container.Invoke(startPackageExpiryNotices))
 	must(container.Invoke(registerAbbreviationNoticeCleanup))
 
 	// Chat pipeline components for processing chat requests
@@ -984,9 +986,10 @@ var (
 	// in-app notification store relays the SuperAdmin digests to the
 	// Telegram bot; the legal request service
 	// tells the people who asked once a document is added and closes the
-	// SuperAdmins' request digests
+	// SuperAdmins' request digests; a package given or extended by hand
+	// reads its expiry notices (a paid plan order does, in the billing one)
 	notificationDecorators = []any{service.NewBillingNotifications, service.NewLegalRequestNotifications,
-		service.NewTelegramDigestRelay}
+		service.NewTelegramDigestRelay, service.NewPlanPackageNotices}
 	// subChatDecorators: sub-chats ("chat nhỏ") work on their root chat's
 	// documents and uploads
 	subChatDecorators = []any{service.NewSubChatUploads, service.NewSubChatWorkspaces}
@@ -1873,6 +1876,16 @@ func startEmailExpiryReminders(n *service.EmailNotifier, cleaner interfaces.Reso
 	cleaner.RegisterWithName("EmailExpiryReminders", func() error {
 		stop()
 		n.Wait()
+		return nil
+	})
+}
+
+// startPackageExpiryNotices runs the in-app package expiry notices (soon
+// ending / ended, for whoever can renew) and stops them on shutdown.
+func startPackageExpiryNotices(n *service.PackageExpiryNotifier, cleaner interfaces.ResourceCleaner) {
+	stop := n.Start(service.PackageExpiryNoticeInterval)
+	cleaner.RegisterWithName("PackageExpiryNotices", func() error {
+		stop()
 		return nil
 	})
 }

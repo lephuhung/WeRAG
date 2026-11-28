@@ -87,7 +87,31 @@ const (
 	// rows matched, so nothing about a slow search points at it — the last
 	// time, the index reached 187 segments unnoticed.
 	UserNotificationSearchIndexAlert = "search_index_alert"
+
+	// UserNotificationPackageExpiring: a package the person can renew (their
+	// own, or their Tổ chức's as its admin) ends soon — 14, 7 and 1 day(s)
+	// before its last usable day, like the email reminders (payload:
+	// UserNotificationPackageExpiryPayload).
+	UserNotificationPackageExpiring = "package_expiring"
+	// UserNotificationPackageExpired: that package ended without a renewal;
+	// chat is refused until it is renewed (same payload).
+	UserNotificationPackageExpired = "package_expired"
 )
+
+// UserNotificationPackageExpiryPayload is the payload of package_expiring
+// and package_expired. DaysLeft counts today and the last usable day (the
+// web banner's count) when the notice was written, 0 once ended — the web
+// recounts from EndsAt when it shows the notice; OrgName is set for a Tổ
+// chức package.
+type UserNotificationPackageExpiryPayload struct {
+	SubscriptionID string    `json:"subscription_id"`
+	PlanID         string    `json:"plan_id"`
+	PlanName       string    `json:"plan_name"`
+	ScopeType      string    `json:"scope_type"`
+	OrgName        string    `json:"org_name,omitempty"`
+	EndsAt         time.Time `json:"ends_at"`
+	DaysLeft       int       `json:"days_left"`
+}
 
 // UserNotificationSearchIndexAlertPayload is the payload of a
 // search_index_alert digest. Signature names the index rather than its

@@ -21,12 +21,15 @@ type billingQueueNotify struct {
 }
 
 // NewBillingNotifications is the one decorator of the billing service
-// (dig takes one per type): the order emails inside, then the Telegram
-// order alerts, the SuperAdmins' order digests outside.
+// (dig takes one per type): the package expiry notices read on a paid plan
+// order innermost, then the order emails, the Telegram order alerts, the
+// SuperAdmins' order digests outside.
 func NewBillingNotifications(
 	inner interfaces.UsageBillingService, email *EmailNotifier, notices *SuperAdminQueueNotifier, alerts *TelegramAlerts,
+	expiry *PackageExpiryNotifier,
 ) interfaces.UsageBillingService {
-	return NewBillingQueueNotifications(NewBillingTelegramAlerts(NewBillingEmailNotifications(inner, email), alerts), notices)
+	return NewBillingQueueNotifications(
+		NewBillingTelegramAlerts(NewBillingEmailNotifications(NewBillingPackageNotices(inner, expiry), email), alerts), notices)
 }
 
 // NewBillingQueueNotifications wraps the billing service with the order
