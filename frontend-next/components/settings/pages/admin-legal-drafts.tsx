@@ -258,6 +258,11 @@ function DraftCells({
           </div>
         )}
         {d.pdf_file_name && <div className="caption mt-0.5 truncate text-muted">{d.pdf_file_name}</div>}
+        {d.source_meta?.review_note && (
+          <div className="caption mt-0.5 line-clamp-2 text-warning" title={d.source_meta.review_note}>
+            {t("ldraft.review.feedNote", { note: d.source_meta.review_note })}
+          </div>
+        )}
       </td>
       <td className="px-5 py-3.5 align-middle">
         <span className="text-[13px] tabular-nums text-ink">{d.ocr_pages || "—"}</span>
