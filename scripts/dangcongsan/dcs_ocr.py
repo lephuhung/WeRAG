@@ -704,6 +704,85 @@ def gate(entry: dict, rec: dict) -> tuple[bool, dict]:
     return not reasons, info
 
 
+def draft_markdown(rec: dict, pages: dict | None = None) -> str:
+    """The record's text for a review draft: paragraphs, a table row per line
+    (cells by " | "), a phụ lục after its main part; "<!-- page N -->" before
+    the block where page N of the merged PDF starts (pages: (part, block) →
+    N), which the draft editor shows as page marks."""
+    out = []
+    for pi, part in enumerate(rec["parts"]):
+        for bi, (k, v) in enumerate(part["blocks"]):
+            if pages and (pi, bi) in pages:
+                out.append(f"<!-- page {pages[(pi, bi)]} -->")
+            out.append(v if k == "p" else "\n".join(" | ".join(c.strip() for c in row) for row in v))
+    return "\n\n".join(x for x in out if x.strip()) + "\n"
+
+
+def draft_parts(entry: dict, names: list[str]) -> list[dict]:
+    """The entry's parts for the given names, in that order (each part used
+    once: two portals may list files of the same name)."""
+    left = list(entry["parts"])
+    out = []
+    for n in names:
+        p = next((q for q in left if q["name"] == n), None)
+        if p:
+            left.remove(p)
+            out.append(p)
+    return out
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"[^0-9a-z]+", "", strip_marks(s).lower())
+
+
+def page_starts(entry: dict, rec: dict, page_dir: str) -> dict:
+    """(part, block) → page of the merged PDF (draft_parts order) where the
+    block starts: an OCR part's blocks found in its cached page texts (in
+    order, by their opening letters without marks), a typed part's first
+    block at its first page."""
+    import pymupdf
+    marks: dict = {}
+    offset = 0
+    for pi, (part, p) in enumerate(zip(rec["parts"], draft_parts(entry, [q["name"] for q in rec["parts"]]))):
+        try:
+            data = part_bytes(p)
+            n = len(pymupdf.open(stream=data, filetype="pdf")) if clf.sniff(data) == "pdf" else 0
+        except Exception:  # noqa: BLE001
+            n, data = 0, b""
+        if part["source"] == "ocr" and n:
+            sha = hashlib.sha256(data).hexdigest()
+            texts = []
+            for i in range(1, n + 1):
+                f = os.path.join(page_dir, sha[:2], f"{sha}_{i}_{page_tag()}.txt")
+                texts.append(_norm(open(f, encoding="utf-8").read()) if os.path.exists(f) else "")
+            cur = -1
+            for bi, (k, v) in enumerate(part["blocks"]):
+                key = _norm(v if k == "p" else "")[:30]
+                if len(key) < 8:
+                    continue
+                j = next((j for j in range(max(cur, 0), n) if key in texts[j]), None)
+                if j is not None and j != cur:
+                    marks[(pi, bi)] = offset + j + 1
+                    cur = j
+        elif part["blocks"]:
+            marks[(pi, 0)] = offset + 1
+        offset += n
+    return marks
+
+
+def write_draft(entry: dict, rec: dict, info: dict, build_dir: str, page_dir: str) -> None:
+    """A held document's reading for SuperAdmin review: the text with page
+    marks (drafts/), the parts it was read from in that order (no duplicate
+    copy) and why it was held."""
+    sid = entry["metadata"]["source_doc_id"]
+    os.makedirs(os.path.join(build_dir, "drafts"), exist_ok=True)
+    name = os.path.join("drafts", re.sub(r"[^\w.\-]+", "_", sid) + ".md")
+    write_atomic(os.path.join(build_dir, name), draft_markdown(rec, page_starts(entry, rec, page_dir)))
+    info["draft"] = name
+    info["draft_parts"] = [q["name"] for q in rec["parts"]]
+    info["engine_label"] = f"{OCR_MODEL} + {SPELL_MODEL}" if rec.get("spelled") else OCR_MODEL
+
+
 def write_atomic(path: str, text: str) -> None:
     # a temp name of its own: the scheduled sync and a manual run may write
     # the same page at once
@@ -820,6 +899,9 @@ def main(argv=None) -> int:
                     to_text_entry(e, rec, info, a.build_dir)
                 stats["text"] += 1
             else:
+                if rec["parts"] and not a.dry_run:
+                    # for review instead of the TVPL queue
+                    write_draft(e, rec, info, a.build_dir, os.path.join(a.cache_dir, "pages"))
                 e["ocr"] = info
                 stats["held"] += 1
         except Exception as ex:  # noqa: BLE001  one document never fails the run

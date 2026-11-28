@@ -8,6 +8,7 @@ import (
 	"html"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -40,6 +41,9 @@ type LegalFeedDraftMeta struct {
 	SourceURL   string `json:"source_url"`
 	SourceDocID string `json:"source_doc_id"`
 	FileName    string `json:"file_name,omitempty"`
+	// ReviewNote is what the feed asks the reviewer to check (why its own
+	// reading was not published directly), shown on the draft.
+	ReviewNote string `json:"review_note,omitempty"`
 }
 
 // LegalFeedDraftInput is one scan a feed pushes: the PDF (main document and
@@ -49,7 +53,17 @@ type LegalFeedDraftInput struct {
 	PDF      []byte
 	FileName string
 	Metadata map[string]string
+	// OCRMarkdown is the text the feed already read from the scan (its own
+	// OCR): the draft is ready with it at once, no OCR here. "" = OCR here.
+	OCRMarkdown string
+	// OCREngine names the feed's OCR ("screenai-ocr + spellcheck-…").
+	OCREngine string
+	// ReviewNote: see LegalFeedDraftMeta.ReviewNote.
+	ReviewNote string
 }
+
+// LegalFeedDraftTextMaxRunes bounds the text a feed sends with its scan.
+const LegalFeedDraftTextMaxRunes = 1 << 20
 
 // LegalFeedDraftResult answers a pushed scan.
 type LegalFeedDraftResult struct {
@@ -125,6 +139,9 @@ func (s *LegalDraftService) PushFeedDraft(ctx context.Context, in LegalFeedDraft
 	if len(in.PDF) > LegalFeedDraftMaxBytes {
 		return nil, apperrors.NewBadRequestError(fmt.Sprintf("file is larger than %d MB", LegalFeedDraftMaxBytes>>20))
 	}
+	if utf8.RuneCountInString(in.OCRMarkdown) > LegalFeedDraftTextMaxRunes {
+		return nil, apperrors.NewBadRequestError("ocr_markdown is too long")
+	}
 	row, meta, created, err := s.Push.draftRow(ctx, in.Metadata)
 	if err != nil {
 		return nil, err
@@ -152,7 +169,8 @@ func (s *LegalDraftService) PushFeedDraft(ctx context.Context, in LegalFeedDraft
 	if fileName == "" || !strings.HasSuffix(strings.ToLower(fileName), ".pdf") {
 		fileName = strings.ReplaceAll(row.DocumentNumber, "/", "-") + ".pdf"
 	}
-	src, _ := json.Marshal(LegalFeedDraftMeta{Source: meta.feed, SourceURL: meta.feedURL, SourceDocID: meta.feedDocID, FileName: in.FileName})
+	src, _ := json.Marshal(LegalFeedDraftMeta{Source: meta.feed, SourceURL: meta.feedURL, SourceDocID: meta.feedDocID,
+		FileName: in.FileName, ReviewNote: legalCap(strings.TrimSpace(in.ReviewNote), 1000)})
 	by := actor.UserID
 	if by == "" {
 		by = legalCap(actor.EndpointID, 36)
@@ -173,7 +191,15 @@ func (s *LegalDraftService) PushFeedDraft(ctx context.Context, in LegalFeedDraft
 		Detail: map[string]any{"feed": meta.feed, "feed_doc_id": meta.feedDocID, "feed_url": meta.feedURL, "draft_id": draft.ID,
 			"pdf_bytes": len(in.PDF), "catalogue_created": created},
 	})
-	res.Draft, err = s.storeAndOCR(ctx, draft, in.PDF, "legal_draft_"+row.ID+".pdf")
+	if text := strings.TrimSpace(in.OCRMarkdown); text != "" {
+		engine := legalCap(strings.TrimSpace(in.OCREngine), 64)
+		if engine == "" {
+			engine = meta.feed
+		}
+		res.Draft, err = s.storeWithText(ctx, draft, in.PDF, "legal_draft_"+row.ID+".pdf", text, engine)
+	} else {
+		res.Draft, err = s.storeAndOCR(ctx, draft, in.PDF, "legal_draft_"+row.ID+".pdf")
+	}
 	if err != nil {
 		return nil, err
 	}
