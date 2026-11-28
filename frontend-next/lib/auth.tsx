@@ -49,6 +49,9 @@ type AuthState = {
 export type LoginResult = {
   error: string | null;
   twoFactorRequired: boolean;
+  /** Right password, but the address has not been confirmed yet (the
+   * activation mail); the page offers to resend it. */
+  emailVerificationRequired?: boolean;
 };
 
 /* Exported for the Word add-in's browser preview (src/dev/preview-app.tsx
@@ -210,6 +213,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         token?: string;
         refresh_token?: string;
         two_factor_required?: boolean;
+        email_verification_required?: boolean;
         active_tenant?: { id?: number | string };
         tenant?: { id?: number | string };
         user?: { tenant_id?: number | string };
@@ -218,6 +222,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
        * from the authenticator app — no tokens are issued yet. */
       if (data.two_factor_required) {
         return { error: null, twoFactorRequired: true };
+      }
+      if (data.email_verification_required) {
+        return { error: data.message ?? "Email address not confirmed", twoFactorRequired: false, emailVerificationRequired: true };
       }
       if (!res.ok || !data.success || !data.token) {
         return { error: data.message ?? "Sign in failed", twoFactorRequired: false };

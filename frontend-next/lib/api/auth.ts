@@ -572,3 +572,26 @@ export async function disableTwoFactor(code: string): Promise<{ success: boolean
     };
   }
 }
+
+// ---- mailed one-time links (sign-up activation, forgotten password) -----
+// Public endpoints; the address-taking ones answer 200 whether or not the
+// address has an account.
+
+export function resendVerificationEmail(email: string): Promise<{ success: boolean }> {
+  return apiPost<{ success: boolean }>("/api/v1/auth/email/resend", { email });
+}
+
+export function verifyEmailToken(token: string): Promise<{ success: boolean; email?: string }> {
+  return apiPost<{ success: boolean; email?: string }>("/api/v1/auth/email/verify", { token });
+}
+
+export function requestPasswordReset(email: string): Promise<{ success: boolean }> {
+  return apiPost<{ success: boolean }>("/api/v1/auth/password/forgot", { email });
+}
+
+export function resetPasswordWithToken(token: string, newPassword: string): Promise<{ success: boolean; email?: string }> {
+  return apiPost<{ success: boolean; email?: string }>("/api/v1/auth/password/reset", {
+    token,
+    new_password: newPassword,
+  });
+}

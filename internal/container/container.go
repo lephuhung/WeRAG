@@ -242,6 +242,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	// orders are mailed by a decorator, expiry reminders by a ticker
 	must(container.Provide(repository.NewEmailNotificationRepository))
 	must(container.Provide(service.NewEmailNotifier))
+	// mailed one-time links: sign-up activation and forgotten password
+	must(container.Provide(repository.NewUserEmailTokenRepository))
+	must(container.Provide(service.NewAccountEmailService))
+	must(container.Provide(handler.NewAccountEmailHandler))
 	// in-app notifications; people who asked for a legal document are
 	// notified once it is added
 	must(container.Provide(repository.NewUserNotificationRepository))

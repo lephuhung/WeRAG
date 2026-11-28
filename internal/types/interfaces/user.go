@@ -2,6 +2,7 @@ package interfaces
 
 import (
 	"context"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -179,4 +180,22 @@ type AuthTokenRepository interface {
 	DeleteExpiredTokens(ctx context.Context) error
 	// RevokeTokensByUserID revokes all tokens for a user
 	RevokeTokensByUserID(ctx context.Context, userID string) error
+}
+
+// UserEmailTokenRepository stores the mailed one-time links
+// (user_email_tokens): sign-up activation and password reset.
+type UserEmailTokenRepository interface {
+	// Create inserts t after deleting the other unused tokens of the same
+	// user and purpose, so only the latest mail works.
+	Create(ctx context.Context, t *types.UserEmailToken) error
+	// LatestCreatedAt returns when the last unused token of this user and
+	// purpose was made (zero time when none): the resend cooldown.
+	LatestCreatedAt(ctx context.Context, userID, purpose string) (time.Time, error)
+	// FindByHash returns the token of this hash and purpose, used or not,
+	// or nil when there is none.
+	FindByHash(ctx context.Context, purpose, tokenHash string) (*types.UserEmailToken, error)
+	// MarkUsed sets used_at once; false when it was already used (or gone).
+	MarkUsed(ctx context.Context, id string, at time.Time) (bool, error)
+	// DeleteExpired removes tokens that expired before `before`.
+	DeleteExpired(ctx context.Context, before time.Time) (int64, error)
 }

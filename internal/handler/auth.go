@@ -42,6 +42,9 @@ type AuthHandler struct {
 	// required for that endpoint; when nil the endpoint responds 503 so
 	// legacy test fixtures keep constructing the handler without it.
 	fileService interfaces.FileService
+	// accountEmail mails the sign-up activation link; nil (legacy test
+	// fixtures) means accounts are created confirmed.
+	accountEmail *service.AccountEmailService
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services
@@ -60,6 +63,7 @@ func NewAuthHandler(configInfo *config.Config,
 	userService interfaces.UserService, tenantService interfaces.TenantService,
 	systemSettingSvc interfaces.SystemSettingService,
 	invitationSvc interfaces.TenantInvitationService,
+	accountEmail *service.AccountEmailService,
 	fileServices ...interfaces.FileService,
 ) *AuthHandler {
 	// Boot-time guard: a nil-or-empty Auth section silently disables the
@@ -78,6 +82,7 @@ func NewAuthHandler(configInfo *config.Config,
 		tenantService:    tenantService,
 		systemSettingSvc: systemSettingSvc,
 		invitationSvc:    invitationSvc,
+		accountEmail:     accountEmail,
 	}
 	if len(fileServices) > 0 {
 		h.fileService = fileServices[0]
@@ -184,7 +189,11 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	req.Username = secutils.SanitizeForLog(req.Username)
-	req.Email = secutils.SanitizeForLog(req.Email)
+	req.Email = strings.ToLower(secutils.SanitizeForLog(req.Email))
+	// The address is confirmed by the activation mail unless the
+	// deployment does not require (or cannot send) it.
+	verify := h.accountEmail != nil && h.accountEmail.VerificationRequired(ctx)
+	req.EmailVerified = !verify
 	// Call service to register user
 	user, err := h.userService.Register(ctx, &req)
 	if err != nil {
@@ -199,6 +208,15 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Success: true,
 		Message: "Registration successful",
 		User:    user,
+	}
+	if verify {
+		response.EmailVerificationRequired = true
+		if err := h.accountEmail.SendVerification(ctx, user); err != nil {
+			// The account exists; the user can ask for the mail again
+			// from the sign-in page, so this is a note, not a failure.
+			logger.Errorf(ctx, "Activation mail to %s failed: %v", secutils.SanitizeForLog(user.Email), err)
+			response.Message = "Registration successful, but the confirmation email could not be sent"
+		}
 	}
 
 	logger.Infof(ctx, "User registered successfully: %s", secutils.SanitizeForLog(user.Email))

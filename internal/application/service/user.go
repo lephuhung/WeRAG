@@ -43,6 +43,8 @@ var (
 	// the Go error-string convention) on purpose: clients match this exact
 	// string, including the frontend-next login page.
 	ErrUserDisabled = errors.New("Account is disabled")
+	// ErrEmailNotVerified: right password, address not confirmed yet.
+	ErrEmailNotVerified = errors.New("Email address not confirmed")
 	// ErrAPIKeyOwnerDisabled rejects an organization API key whose acting
 	// user (the organization's first user, see UserService.GetUserByTenantID)
 	// is deactivated. Same 401 + code ACCOUNT_DISABLED as ErrUserDisabled;
@@ -145,6 +147,15 @@ func (s *userService) complexPasswordEnabled(ctx context.Context) bool {
 	return ResolveComplexPasswordEnabled(ctx, s.config, s.systemSettingSvc)
 }
 
+// emailVerificationRequired reads the runtime switch of the sign-up
+// activation mail (default on). Same key as AccountEmailService.
+func (s *userService) emailVerificationRequired(ctx context.Context) bool {
+	if s.systemSettingSvc == nil {
+		return true
+	}
+	return s.systemSettingSvc.GetBool(ctx, EmailVerificationRequiredSettingKey, "", true)
+}
+
 // Register creates a new user account
 func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) (*types.User, error) {
 	logger.Info(ctx, "Start user registration")
@@ -154,14 +165,27 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		return nil, errors.New("username, email and password are required")
 	}
 
-	// Check if user already exists
+	// Check if user already exists. An account that never opened its
+	// activation link and is older than the link's lifetime is a dead
+	// sign-up (a typo, or someone else's address): a new self-serve
+	// sign-up of the address (one that will itself be verified, i.e.
+	// !req.EmailVerified) takes the row over — same id, new name and
+	// password — so a mistyped first attempt cannot block the real owner.
+	// Administrators, OIDC and invites (EmailVerified) get the usual
+	// duplicate answer.
+	var stale *types.User
 	existingUser, _ := s.userRepo.GetUserByEmail(ctx, req.Email)
 	if existingUser != nil {
-		return nil, ErrUserEmailExists
+		if existingUser.EmailVerifiedAt == nil && !req.EmailVerified &&
+			time.Since(existingUser.CreatedAt) > types.EmailVerifyTokenTTL {
+			stale = existingUser
+		} else {
+			return nil, ErrUserEmailExists
+		}
 	}
 
 	existingUser, _ = s.userRepo.GetUserByUsername(ctx, req.Username)
-	if existingUser != nil {
+	if existingUser != nil && (stale == nil || existingUser.ID != stale.ID) {
 		return nil, ErrUserUsernameExists
 	}
 
@@ -170,6 +194,25 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 	if err != nil {
 		logger.Errorf(ctx, "Failed to hash password: %v", err)
 		return nil, errors.New("failed to process password")
+	}
+
+	if stale != nil {
+		now := time.Now()
+		stale.Username = req.Username
+		stale.Email = req.Email
+		stale.PasswordHash = string(hashedPassword)
+		stale.CreatedAt = now
+		stale.UpdatedAt = now
+		stale.EmailVerifiedAt = nil
+		if req.EmailVerified {
+			stale.EmailVerifiedAt = &now
+		}
+		if err := s.userRepo.UpdateUser(ctx, stale); err != nil {
+			logger.Errorf(ctx, "Failed to take over stale unverified account %s: %v", stale.ID, err)
+			return nil, errors.New("failed to create user")
+		}
+		logger.Infof(ctx, "Stale unverified account %s re-registered", stale.ID)
+		return stale, nil
 	}
 
 	// An account is just an account: it is created without a tenant and
@@ -187,6 +230,14 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		IsActive:     true,
 		CreatedAt:    time.Now(),
 		UpdatedAt:    time.Now(),
+	}
+	// The address counts as proven when the caller vouches for it (an
+	// administrator, an OIDC provider, verification switched off); the
+	// public sign-up leaves it unconfirmed until the activation link is
+	// opened (AccountEmailService).
+	if req.EmailVerified {
+		at := user.CreatedAt
+		user.EmailVerifiedAt = &at
 	}
 
 	err = s.userRepo.CreateUser(ctx, user)
@@ -247,6 +298,19 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 		}, nil
 	}
 	logger.Info(ctx, "Password verification successful")
+
+	// Unconfirmed address: the password is right, so saying so leaks
+	// nothing the caller does not know; the client offers to resend the
+	// activation mail. Checked after the password so a stranger cannot
+	// probe which addresses have unconfirmed accounts.
+	if user.EmailVerifiedAt == nil && s.emailVerificationRequired(ctx) {
+		logger.Warn(ctx, "Login refused: email not confirmed")
+		return &types.LoginResponse{
+			Success:                   false,
+			Message:                   ErrEmailNotVerified.Error(),
+			EmailVerificationRequired: true,
+		}, nil
+	}
 
 	// Two-factor gate. The password is already verified, so a missing or
 	// wrong code must NOT leak which part failed beyond the 2FA signal —
@@ -523,6 +587,16 @@ func (s *userService) LoginWithOIDC(
 
 	if !user.IsActive {
 		return &types.OIDCCallbackResponse{Success: false, Message: ErrUserDisabled.Error()}, nil
+	}
+	// The identity provider vouched for the address: an account that
+	// never opened its activation link counts as confirmed from now on.
+	if user.EmailVerifiedAt == nil {
+		at := time.Now()
+		user.EmailVerifiedAt = &at
+		user.UpdatedAt = at
+		if err := s.userRepo.UpdateUser(ctx, user); err != nil {
+			logger.Warnf(ctx, "Failed to mark OIDC user %s as email-verified: %v", user.ID, err)
+		}
 	}
 
 	// Resolve target tenant once so the JWT claim and the tenant we
@@ -824,9 +898,10 @@ func (s *userService) AdminCreateUser(
 	}
 
 	user, err := s.Register(ctx, &types.RegisterRequest{
-		Username: strings.TrimSpace(req.Username),
-		Email:    strings.TrimSpace(req.Email),
-		Password: password,
+		Username:      strings.TrimSpace(req.Username),
+		Email:         strings.TrimSpace(req.Email),
+		Password:      password,
+		EmailVerified: true, // typed by an administrator
 	})
 	// WARN: idempotency is sequential only. Two concurrent creates of the
 	// same identity can race past Register's check; the loser gets a 500,
@@ -1810,9 +1885,10 @@ func (s *userService) provisionOIDCUser(
 	}
 
 	user, err := s.Register(ctx, &types.RegisterRequest{
-		Username: username,
-		Email:    info.Email,
-		Password: randomPassword,
+		Username:      username,
+		Email:         info.Email,
+		Password:      randomPassword,
+		EmailVerified: true, // the identity provider vouches for it
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to auto-provision OIDC user: %w", err)

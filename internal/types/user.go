@@ -132,6 +132,10 @@ type User struct {
 	// JSON array of bcrypt hashes of the one-time recovery codes minted
 	// when 2FA was enabled. Empty when no codes are minted or all used.
 	TwoFactorRecoveryCodes string `json:"-" gorm:"type:text;not null;default:''"`
+	// EmailVerifiedAt is when the user proved the address (activation link
+	// or password reset by mail). nil = not yet; Login refuses the account
+	// while auth.email_verification_required is on (migration 000205).
+	EmailVerifiedAt *time.Time `json:"email_verified_at"`
 	// Creation time of the user
 	CreatedAt time.Time `json:"created_at"`
 	// Last updated time of the user
@@ -222,6 +226,10 @@ type RegisterRequest struct {
 	Username string `json:"username" binding:"required,min=2,max=50"`
 	Email    string `json:"email"    binding:"required,email"`
 	Password string `json:"password" binding:"required,min=6"`
+	// EmailVerified marks the address as already proven (an administrator
+	// typed it, an OIDC provider vouched for it, or verification is off).
+	// Never read from the request body: the public sign-up decides it.
+	EmailVerified bool `json:"-"`
 }
 
 // AdminCreateUserRequest is the payload for a SystemAdmin provisioning a
@@ -244,8 +252,12 @@ type LoginResponse struct {
 	// account has 2FA enabled and no/invalid code was supplied. The
 	// frontend must prompt for a 6-digit code and retry with
 	// two_factor_code set. No tokens are issued in that response.
-	TwoFactorRequired bool  `json:"two_factor_required,omitempty"`
-	User              *User `json:"user,omitempty"`
+	TwoFactorRequired bool `json:"two_factor_required,omitempty"`
+	// EmailVerificationRequired is true when the credentials were correct
+	// but the address of the account has not been confirmed yet (the
+	// activation mail). No tokens are issued; the client offers a resend.
+	EmailVerificationRequired bool  `json:"email_verification_required,omitempty"`
+	User                      *User `json:"user,omitempty"`
 	// ActiveTenant is the organization whose ID is encoded in the issued JWT;
 	// future requests are scoped to it until the client calls /auth/switch-tenant.
 	// Defaults to the user's home organization on a fresh login.
@@ -268,6 +280,9 @@ type RegisterResponse struct {
 	Message string  `json:"message,omitempty"`
 	User    *User   `json:"user,omitempty"`
 	Tenant  *Tenant `json:"tenant,omitempty"`
+	// EmailVerificationRequired: an activation mail was sent and the account
+	// cannot sign in before the link in it is opened.
+	EmailVerificationRequired bool `json:"email_verification_required,omitempty"`
 }
 
 // UserInfo represents user information for API responses

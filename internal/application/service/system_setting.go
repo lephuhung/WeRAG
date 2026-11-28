@@ -181,6 +181,15 @@ var registry = map[string]settingSpec{
 		Description: "Chế độ tự đăng ký. self_serve = ai cũng có thể đăng ký; invite_only = tắt đăng ký công khai, " +
 			"chỉ Owner/Admin mới mời được. Có hiệu lực ngay sau khi thay đổi, nhưng cân nhắc kỹ với self_serve (Internet công khai sẽ nhận spam).",
 	},
+	"auth.email_verification_required": {
+		Type:     "bool",
+		EnvName:  "",
+		Default:  true,
+		Category: "auth",
+		Description: "Yêu cầu xác nhận email khi tự đăng ký. Khi bật, tài khoản mới nhận một email có liên kết kích hoạt (hiệu lực 24 giờ) và chưa đăng nhập được " +
+			"cho tới khi mở liên kết; tránh người dùng điền sai email. Cần cấu hình SMTP (email.*) và FRONTEND_BASE_URL; khi SMTP chưa sẵn sàng, tài khoản mới được tạo như đã xác nhận. " +
+			"Tài khoản do quản trị viên tạo, tài khoản OIDC và tài khoản có từ trước không bị ảnh hưởng.",
+	},
 	"auth.complex_password_enabled": {
 		Type:     "bool",
 		EnvName:  "WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED",

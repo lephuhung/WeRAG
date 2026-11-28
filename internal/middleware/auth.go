@@ -59,6 +59,13 @@ var noAuthAPI = map[string][]string{
 	// Word add-in browser sign-in: the add-in has no token yet.
 	"/api/v1/auth/device/start": {"POST"},
 	"/api/v1/auth/device/poll":  {"POST"},
+	// Mailed one-time links: the caller has no session yet (activating a
+	// sign-up address, resetting a forgotten password). Guarded by the
+	// token in the mail and the IP rate limit.
+	"/api/v1/auth/email/verify":    {"POST"},
+	"/api/v1/auth/email/resend":    {"POST"},
+	"/api/v1/auth/password/forgot": {"POST"},
+	"/api/v1/auth/password/reset":  {"POST"},
 	// IM platforms commonly issue a HEAD request
 	// before GET to validate Content-Type / Content-Length when rendering
 	// image previews — both verbs must be allowed for image links to work.

@@ -519,3 +519,10 @@ func (n *EmailNotifier) StartExpiryReminders(interval time.Duration) (stop func(
 	var once sync.Once
 	return func() { once.Do(func() { close(done) }) }
 }
+
+// SetSenderForTest replaces the SMTP sender (tests of other packages).
+func (n *EmailNotifier) SetSenderForTest(s mailer.Sender) { n.sender = s }
+
+// SetAsyncForTest runs background sends through fn (tests of other packages
+// pass an inline runner).
+func (n *EmailNotifier) SetAsyncForTest(fn func(func())) { n.async = fn }

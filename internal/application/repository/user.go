@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -74,10 +75,12 @@ func (r *userRepository) GetUsersByIDs(ctx context.Context, ids []string) (map[s
 	return out, nil
 }
 
-// GetUserByEmail gets a user by email
+// GetUserByEmail gets a user by email, case-insensitively: sign-up stores
+// the address lower-cased and phones capitalise the first letter at login
+// (index idx_users_email_lower, migration 000206).
 func (r *userRepository) GetUserByEmail(ctx context.Context, email string) (*types.User, error) {
 	var user types.User
-	if err := r.db.WithContext(ctx).Where("email = ?", email).First(&user).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("LOWER(email) = LOWER(?)", strings.TrimSpace(email)).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUserNotFound
 		}

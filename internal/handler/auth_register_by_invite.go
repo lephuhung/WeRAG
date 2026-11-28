@@ -180,6 +180,9 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		Username: req.Username,
 		Email:    req.Email,
 		Password: req.Password,
+		// The invite link is the authorisation and the account signs in at
+		// once below, so the address is taken as given here.
+		EmailVerified: true,
 	})
 	if err != nil {
 		logger.Errorf(ctx, "register-by-invite: user create failed for %s: %v",

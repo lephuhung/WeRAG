@@ -214,7 +214,7 @@ func RegisterMyEnvVarRoutes(r *gin.RouterGroup, h *handler.MeEnvVarHandler, g *r
 }
 
 // RegisterAuthRoutes registers authentication routes
-func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rbacGuards) {
+func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, emailHandler *handler.AccountEmailHandler, g *rbacGuards) {
 	r.POST("/auth/register", handler.Register)
 	// Share-link surfaces are unauthenticated and accept a plaintext
 	// token from the caller; rate-limit by IP to bound brute-force /
@@ -224,6 +224,16 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	publicAuthRL := middleware.PublicAuthRateLimit()
 	r.POST("/auth/register-by-invite", publicAuthRL, handler.RegisterByInvite)
 	r.POST("/auth/invitations/lookup", publicAuthRL, handler.LookupInvitationByToken)
+	// Mailed one-time links: sign-up activation and forgotten password.
+	// Public by nature (the caller has no session), guarded by the token
+	// in the mail and the shared IP rate limit; the address-taking
+	// endpoints answer the same whether or not the address has an account.
+	if emailHandler != nil {
+		r.POST("/auth/email/verify", publicAuthRL, emailHandler.VerifyEmail)
+		r.POST("/auth/email/resend", publicAuthRL, emailHandler.ResendVerification)
+		r.POST("/auth/password/forgot", publicAuthRL, emailHandler.ForgotPassword)
+		r.POST("/auth/password/reset", publicAuthRL, emailHandler.ResetPassword)
+	}
 	r.POST("/auth/login", handler.Login)
 	r.GET("/auth/config", handler.GetAuthConfig)
 	r.POST("/auth/switch-tenant", handler.SwitchTenant)
