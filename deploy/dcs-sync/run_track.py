@@ -129,6 +129,8 @@ def read_text_file(path: str | None) -> str:
 
 _FETCH = re.compile(r"^(\d+) records \((\d+) loaded now\)", re.M)
 _BUILD = re.compile(r"^(\d+) documents: (.*)$", re.M)
+# dcs_ocr.py: "ocr: 767 scanned documents, new 40: text 38, held 2, waiting 727"
+_OCR = re.compile(r"^ocr: (\d+) scanned documents, new (\d+):(.*)$", re.M)
 _PUSH = re.compile(r"^(\d{1,3}) (full|scan|queue)\s", re.M)
 _GAVE_UP = re.compile(r"^GAVE_UP ", re.M)
 
@@ -151,6 +153,15 @@ def summarize(kind: str, text: str) -> dict:
             name, _, n = part.strip().rpartition(" ")
             if name and n.isdigit():
                 out[name] = int(n)
+        o = None
+        for o in _OCR.finditer(text):
+            pass
+        if o:
+            out["ocr_new"] = int(o.group(2))
+            for part in o.group(3).split(","):
+                name, _, n = part.strip().rpartition(" ")
+                if name and n.isdigit():
+                    out["ocr_" + name] = int(n)
         return out
     if kind == "upload":
         out = {"pushed": 0, "queued": 0, "existing": 0, "refused": 0, "failed": 0}

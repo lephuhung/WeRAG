@@ -3,10 +3,14 @@
 #   1. fetch: tải lại DCS_REFRESH_PAGES trang danh sách đầu của mỗi cổng và
 #      trang chi tiết của chúng (văn bản mới, tệp gắn thêm sau); trang sâu
 #      hơn và tệp đã có lấy từ cache;
-#   2. build: phân loại tệp, gộp hai cổng, dựng HTML (dcs_classify, dcs_build);
+#   2. build: phân loại tệp, gộp hai cổng, dựng HTML (dcs_classify, dcs_build),
+#      rồi đọc bản scan bằng OCR (dcs_ocr: Screen AI + soát chính tả, tối đa
+#      DCS_OCR_MAX_DOCS văn bản mới mỗi lần, kết quả cache theo văn bản); bản
+#      OCR qua ngưỡng chất lượng thành văn bản có chữ;
 #   3. upload: đẩy phần chưa đẩy (dcs_push, sổ push-results.jsonl): văn bản
-#      có chữ → toàn văn vào kho "Văn bản của Đảng"; bản scan / không có tệp
-#      → dòng danh mục + đề nghị trong hàng chờ của extension TVPL.
+#      có chữ → toàn văn vào kho "Văn bản của Đảng" (đóng luôn đề nghị trong
+#      hàng chờ); bản scan chưa qua OCR / không có tệp → dòng danh mục + đề
+#      nghị trong hàng chờ của extension TVPL.
 # Mỗi lần chạy được ghi vào legal_sync_runs (worker dcs_sync: bước, số liệu,
 # lỗi) qua API của backend (run_track.py, cùng API key với lệnh đẩy) cho
 # trang SuperAdmin Pháp lý → Thu thập dữ liệu và cảnh báo legal_sync_alert.
@@ -210,6 +214,7 @@ build() {
 		$PY "$APP/dcs_classify.py" "$WORK/run-tulieu/records.jsonl" "$WORK/run-tulieu/classified.jsonl"
 		$PY "$APP/dcs_classify.py" "$WORK/run-org/records.jsonl" "$WORK/run-org/classified.jsonl"
 		$PY "$APP/dcs_build.py" "$WORK/run-tulieu/classified.jsonl" "$WORK/run-org/classified.jsonl" --out-dir "$WORK/build"
+		$PY "$APP/dcs_ocr.py" "$WORK/build" --cache-dir "$WORK/ocr-cache" --max-docs "${DCS_OCR_MAX_DOCS:-40}"
 	} 2>&1 | mask | tee -a "$STEP_LOG"
 }
 upload() {
