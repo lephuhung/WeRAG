@@ -232,3 +232,49 @@ func TestLegalRequestAddedNeedsTheRequestedDocument(t *testing.T) {
 		t.Fatalf("added: %+v %v", item, err)
 	}
 }
+
+// A scan the feed already read: the draft is ready with the feed's text at
+// once (no OCR here) and carries the feed's note for the reviewer.
+func TestLegalFeedDraftWithFeedText(t *testing.T) {
+	svc, db, _, _, _, _, _ := newDraftTestService(t)
+	ctx := superAdminCtx()
+	svc.kbs = draftNamedKBs{}
+	if err := db.Exec(`ALTER TABLE knowledges ADD COLUMN created_at DATETIME`).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc.Push = NewLegalPushService(db, svc.feed, svc.kbs, repository.NewLegalRequestRepository(db), nil)
+	svc.OCR = func(context.Context, []byte, string) (string, int, string, error) {
+		t.Error("no OCR for a scan sent with its text")
+		return "", 0, "", errors.New("no")
+	}
+	text := strings.ReplaceAll(kl114OCR, "<!-- page 2 -->\n\n", "")
+	in := LegalFeedDraftInput{PDF: []byte("%PDF-1.4\nscan"), FileName: "kltw114_signed.pdf", Metadata: legalPartyMeta(),
+		OCRMarkdown: text, OCREngine: "screenai-ocr + spellcheck-gemma4-e4b-v5",
+		ReviewNote: "số hiệu trên trang 114-KL/TW, trong bản OCR 14-KL/TW"}
+	res, err := svc.PushFeedDraft(ctx, in, LegalFeedActor{EndpointID: "apikey:9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Draft.OCRMarkdown != "" {
+		t.Errorf("the answer carries the text: %d runes", len(res.Draft.OCRMarkdown))
+	}
+	item, err := svc.Get(ctx, res.Draft.ID)
+	if err != nil || item.Status != types.LegalDraftReady || item.OCREngine != in.OCREngine ||
+		!strings.Contains(item.OCRMarkdown, "Thống nhất một đầu mối") {
+		t.Fatalf("draft = %+v %v", item, err)
+	}
+	if !strings.Contains(string(item.SourceMeta), "trong bản OCR 14-KL/TW") {
+		t.Fatalf("source meta = %s", item.SourceMeta)
+	}
+	if !strings.Contains(string(item.OCRReport), "read_by_feed") {
+		t.Fatalf("ocr report = %s", item.OCRReport)
+	}
+
+	// a text too thin to review fails the draft (the scan goes back to the queue)
+	m := legalPartyMeta()
+	m["source_doc_id"], m["doc_number"], m["source_url"] = "tulieu-9002", "115-KL/TW", "https://tulieuvankien.dangcongsan.vn/x-9002"
+	thin, err := svc.PushFeedDraft(ctx, LegalFeedDraftInput{PDF: in.PDF, Metadata: m, OCRMarkdown: "a"}, LegalFeedActor{})
+	if err != nil || thin.Draft.Status != types.LegalDraftFailed {
+		t.Fatalf("thin text = %+v %v", thin, err)
+	}
+}
