@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/middleware"
@@ -214,8 +215,10 @@ func RegisterMyEnvVarRoutes(r *gin.RouterGroup, h *handler.MeEnvVarHandler, g *r
 }
 
 // RegisterAuthRoutes registers authentication routes
-func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, emailHandler *handler.AccountEmailHandler, g *rbacGuards) {
-	r.POST("/auth/register", handler.Register)
+func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, emailHandler *handler.AccountEmailHandler, g *rbacGuards, redisClient *redis.Client) {
+	// Per-IP budgets of the sign-in surface (middleware/auth_route_ratelimit.go);
+	// the per-account login throttle lives in the user service.
+	r.POST("/auth/register", middleware.AuthRouteRateLimit(redisClient, middleware.AuthRegisterRateLimit), handler.Register)
 	// Share-link surfaces are unauthenticated and accept a plaintext
 	// token from the caller; rate-limit by IP to bound brute-force /
 	// enumeration / abuse traffic. Limiter is shared across both
@@ -234,7 +237,7 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, emailH
 		r.POST("/auth/password/forgot", publicAuthRL, emailHandler.ForgotPassword)
 		r.POST("/auth/password/reset", publicAuthRL, emailHandler.ResetPassword)
 	}
-	r.POST("/auth/login", handler.Login)
+	r.POST("/auth/login", middleware.AuthRouteRateLimit(redisClient, middleware.AuthLoginRateLimit), handler.Login)
 	r.GET("/auth/config", handler.GetAuthConfig)
 	r.POST("/auth/switch-tenant", handler.SwitchTenant)
 	r.GET("/auth/oidc/config", handler.GetOIDCConfig)
@@ -242,12 +245,12 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, emailH
 	r.GET("/auth/oidc/callback", handler.OIDCRedirectCallback)
 	// /auth/oidc/start: chuyển hướng 302 thẳng tới nhà cung cấp OIDC, cho trường hợp frontend không thể lấy URL bằng JS
 	r.GET("/auth/oidc/start", handler.OIDCStart)
-	r.POST("/auth/refresh", handler.RefreshToken)
+	r.POST("/auth/refresh", middleware.AuthRouteRateLimit(redisClient, middleware.AuthRefreshRateLimit), handler.RefreshToken)
 	// Browser sign-in for the Word add-in (device-code shape): start and
 	// poll are public (poll is guarded by the secret device_code), lookup
 	// and approve need the web session of the user who approves.
 	r.POST("/auth/device/start", publicAuthRL, handler.DeviceLoginStart)
-	r.POST("/auth/device/poll", handler.DeviceLoginPoll)
+	r.POST("/auth/device/poll", middleware.AuthRouteRateLimit(redisClient, middleware.AuthDevicePollRateLimit), handler.DeviceLoginPoll)
 	r.GET("/auth/device/lookup", handler.DeviceLoginLookup)
 	r.POST("/auth/device/approve", handler.DeviceLoginApprove)
 	r.GET("/auth/validate", handler.ValidateToken)

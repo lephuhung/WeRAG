@@ -1,0 +1,64 @@
+package middleware
+
+import (
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
+
+	"github.com/Tencent/WeKnora/internal/ratelimit"
+)
+
+// auth_route_ratelimit.go — per-IP budgets of the public sign-in surface
+// (POST /auth/login, /auth/register, /auth/refresh, /auth/device/poll).
+// Each route has its own bucket so a busy refresh loop of many tabs never
+// eats the login budget. The budgets are sized for an office NAT (many
+// people behind one address); guessing one account's password is stopped
+// by the per-account throttle of the login service, not here — this only
+// bounds how fast one address can spray many accounts.
+//
+// Redis-backed (shared by every backend instance) with the in-memory
+// fallback of internal/ratelimit when Redis is absent.
+
+// AuthRouteLimit is one route's budget per client IP and window.
+type AuthRouteLimit struct {
+	Name   string
+	Max    int
+	Window time.Duration
+}
+
+// The budgets of the sign-in routes.
+var (
+	// 30 sign-ins a minute from one address covers an office starting the
+	// day; a password spray from it is capped at one guess every 2 s.
+	AuthLoginRateLimit = AuthRouteLimit{Name: "login", Max: 30, Window: time.Minute}
+	// Sign-up: a few colleagues registering together, not a bot farm.
+	AuthRegisterRateLimit = AuthRouteLimit{Name: "register", Max: 10, Window: time.Minute}
+	// Every open tab and add-in pane refreshes on its own.
+	AuthRefreshRateLimit = AuthRouteLimit{Name: "refresh", Max: 120, Window: time.Minute}
+	// An add-in polls every 3 s (20 a minute) while one person approves.
+	AuthDevicePollRateLimit = AuthRouteLimit{Name: "device_poll", Max: 120, Window: time.Minute}
+)
+
+const authRouteRateKeyPrefix = "auth:ratelimit:"
+
+// AuthRouteRateLimit returns the IP limiter of one sign-in route.
+func AuthRouteRateLimit(redisClient *redis.Client, limit AuthRouteLimit) gin.HandlerFunc {
+	limiter := ratelimit.New(redisClient, authRouteRateKeyPrefix+limit.Name+":", limit.Window, "")
+	go limiter.StartCleanup(make(chan struct{}))
+	return authRouteRateLimit(limiter, limit)
+}
+
+func authRouteRateLimit(limiter *ratelimit.Limiter, limit AuthRouteLimit) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		ip := c.ClientIP()
+		if ip == "" {
+			ip = "_unknown_"
+		}
+		if !limiter.Allow(c.Request.Context(), ip, limit.Max) {
+			tooManyRequests(c, limit.Window, "too many requests; please retry shortly")
+			return
+		}
+		c.Next()
+	}
+}

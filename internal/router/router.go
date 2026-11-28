@@ -291,7 +291,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		// so that sub-groups inherit it.
 		v1.Use(rbacGuards.apiKeyAuthorizer.Middleware())
 
-		RegisterAuthRoutes(v1, params.AuthHandler, params.AccountEmailHandler, rbacGuards)
+		RegisterAuthRoutes(v1, params.AuthHandler, params.AccountEmailHandler, rbacGuards, params.RedisClient)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, rbacGuards)
 		RegisterTenantUsageRoutes(v1, params.TenantUsageHandler, rbacGuards)
 		RegisterDocumentLabelRoutes(v1, params.DocumentLabelHandler, rbacGuards)
