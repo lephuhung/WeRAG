@@ -283,6 +283,15 @@ class Ocr(unittest.TestCase):
         table = ["Biểu 1", "STT", "1", "2", "Hà Nội"]
         self.assertEqual(o.drop_seal_noise(table), table)  # no signature block: nothing dropped
 
+    def test_split_glued_articles(self):
+        pars = ["Điều 1. Phạm vi", "2. Áp dụng đối với các tổ chức đảng. Điều 2. Mục đích, yêu cầu", "1. Mục đích",
+                "Thực hiện theo quy định. Điều 5. của Quy định khác"]
+        out = o.split_glued_articles(pars)
+        self.assertEqual(out[:4], ["Điều 1. Phạm vi", "2. Áp dụng đối với các tổ chức đảng.", "Điều 2. Mục đích, yêu cầu",
+                                   "1. Mục đích"])
+        self.assertEqual(out[4], "Thực hiện theo quy định. Điều 5. của Quy định khác")  # not the next number: kept
+        self.assertTrue(o.articles_in_order(out))
+
     def test_degenerate(self):
         self.assertTrue(o.degenerate("\n".join(["*"] * 40)))
         self.assertFalse(o.degenerate("\n".join(f"dòng {i}" for i in range(40))))
@@ -357,6 +366,11 @@ class Ocr(unittest.TestCase):
         self.assertIn("không thấy số hiệu", info["held"][0])
         self.assertFalse(o.gate(entry, self.rec(dict_rate=0.8))[0])
         self.assertFalse(o.gate(entry, self.rec(bad_pages=["a.pdf#2"]))[0])
+        gap = self.rec()
+        gap["parts"][0]["blocks"] += [["p", "Điều 1. A"], ["p", "Điều 3. C"]]
+        ok, info = o.gate(entry, gap)
+        self.assertFalse(ok)
+        self.assertIn("số Điều không liền nhau", info["held"][0])
         other_day = {"metadata": {"doc_number": "231-QĐ/TW", "issue_date": "2025-01-17"}}
         self.assertFalse(o.gate(other_day, self.rec())[0])  # same number, another term
 
@@ -369,6 +383,30 @@ class Ocr(unittest.TestCase):
             body = fh.read().split("content: |", 1)[1]
         text = "\n".join(ln[6:] if ln.startswith("      ") else ln.strip() for ln in body.split("\n")).strip()
         self.assertEqual(text, o.SPELL_PROMPT)
+
+
+class OcrBlankPages(unittest.TestCase):
+    def test_blank_page_is_not_misread(self):
+        import tempfile
+        import pymupdf
+        doc = pymupdf.open()
+        doc.new_page()  # blank
+        pg = doc.new_page()
+        pg.draw_rect(pymupdf.Rect(50, 50, 550, 750), color=(0, 0, 0), fill=(0, 0, 0))  # ink
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "a.pdf")
+            doc.save(path)
+            entry = {"parts": [{"name": "a.pdf", "path": path}]}
+            pages = os.path.join(d, "pages")
+            rec = {"parts": [], "bad_pages": ["a.pdf#1", "a.pdf#2"]}
+            self.assertEqual(o.finalize(entry, rec, pages)["bad_pages"], ["a.pdf#2"])
+            # a blank page whose OCR answered with text (looped): still bad
+            with open(path, "rb") as fh:
+                sha = o.hashlib.sha256(fh.read()).hexdigest()
+            os.makedirs(os.path.join(pages, sha[:2]))
+            with open(os.path.join(pages, sha[:2], f"{sha}_1_{o.page_tag()}.txt"), "w") as fh:
+                fh.write("* * * *")
+            self.assertEqual(o.finalize(entry, rec, pages)["bad_pages"], ["a.pdf#1", "a.pdf#2"])
 
 
 class OcrFailures(unittest.TestCase):
