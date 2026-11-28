@@ -25,7 +25,13 @@ type registerByInviteRequest struct {
 	Email    string `json:"email"    binding:"required,email"`
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required,min=6"`
+	// AcceptTerms is the consent checkbox of the sign-up form (required).
+	AcceptTerms bool `json:"accept_terms"`
 }
+
+// ErrTermsNotAccepted is the answer to a sign-up without the consent
+// checkbox; the web app maps it to its own string.
+const ErrTermsNotAccepted = "you must accept the terms of use and the privacy policy to create an account"
 
 // invitationLookupResponse is the public projection of a share-link
 // row returned by /auth/invitations/lookup. Kept narrow on purpose:
@@ -148,6 +154,11 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
+	if !req.AcceptTerms {
+		c.Error(apperrors.NewValidationError(ErrTermsNotAccepted))
+		return
+	}
+
 	inv, err := h.invitationSvc.LookupByToken(ctx, req.Token)
 	if err != nil {
 		c.Error(&apperrors.AppError{
@@ -177,9 +188,10 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	}
 
 	user, err := h.userService.Register(ctx, &types.RegisterRequest{
-		Username: req.Username,
-		Email:    req.Email,
-		Password: req.Password,
+		Username:    req.Username,
+		Email:       req.Email,
+		Password:    req.Password,
+		AcceptTerms: true,
 		// The invite link is the authorisation and the account signs in at
 		// once below, so the address is taken as given here.
 		EmailVerified: true,

@@ -207,6 +207,10 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		if req.EmailVerified {
 			stale.EmailVerifiedAt = &now
 		}
+		stale.TermsAcceptedAt, stale.TermsVersion = nil, ""
+		if req.AcceptTerms {
+			stale.TermsAcceptedAt, stale.TermsVersion = &now, types.TermsVersion
+		}
 		if err := s.userRepo.UpdateUser(ctx, stale); err != nil {
 			logger.Errorf(ctx, "Failed to take over stale unverified account %s: %v", stale.ID, err)
 			return nil, errors.New("failed to create user")
@@ -238,6 +242,14 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 	if req.EmailVerified {
 		at := user.CreatedAt
 		user.EmailVerifiedAt = &at
+	}
+	// Consent to the terms and the privacy policy, given at the public
+	// sign-up and register-by-invite (the handlers refuse without it).
+	// Administrator-made and OIDC accounts leave it empty.
+	if req.AcceptTerms {
+		at := user.CreatedAt
+		user.TermsAcceptedAt = &at
+		user.TermsVersion = types.TermsVersion
 	}
 
 	err = s.userRepo.CreateUser(ctx, user)

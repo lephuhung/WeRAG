@@ -136,6 +136,12 @@ type User struct {
 	// or password reset by mail). nil = not yet; Login refuses the account
 	// while auth.email_verification_required is on (migration 000205).
 	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	// TermsAcceptedAt / TermsVersion record the consent given at sign-up
+	// to the terms of use and the privacy policy (TermsVersion names the
+	// version of those pages). nil/"" for accounts made by an
+	// administrator, through OIDC, or before migration 000209.
+	TermsAcceptedAt *time.Time `json:"terms_accepted_at"`
+	TermsVersion    string     `json:"terms_version"    gorm:"type:varchar(32);not null;default:''"`
 	// Creation time of the user
 	CreatedAt time.Time `json:"created_at"`
 	// Last updated time of the user
@@ -226,6 +232,10 @@ type RegisterRequest struct {
 	Username string `json:"username" binding:"required,min=2,max=50"`
 	Email    string `json:"email"    binding:"required,email"`
 	Password string `json:"password" binding:"required,min=6"`
+	// AcceptTerms is the sign-up consent checkbox; the public sign-up and
+	// register-by-invite refuse the request without it. When true the
+	// account records the time and TermsVersion.
+	AcceptTerms bool `json:"accept_terms"`
 	// EmailVerified marks the address as already proven (an administrator
 	// typed it, an OIDC provider vouched for it, or verification is off).
 	// Never read from the request body: the public sign-up decides it.
