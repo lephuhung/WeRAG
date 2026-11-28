@@ -243,6 +243,11 @@ def main(argv=None) -> int:
             sid = md["source_doc_id"]
             act = action_for(e["case"], a.ocr)
             mh = meta_hash(md)
+            if act == "full" and e.get("text_source") == "ocr" and (sid, "full", mh) in done \
+                    and (sid, "full", "*") not in done:
+                # an OCR text the server refused or that was given up: the
+                # scan goes back to the queue (catalogue row + TVPL request)
+                act = "queue"
             if e["case"] not in cases or is_done(done, sid, act, mh):
                 continue
             if act == "queue" and (sid, "scan", "*") in done:
@@ -261,7 +266,7 @@ def main(argv=None) -> int:
                 print(f"GAVE_UP {act:<9} {md['doc_number']:<20} {res['reason']}", flush=True)
                 continue
             meta_json = json.dumps(md, ensure_ascii=False)
-            if e["case"] == "text":
+            if act == "full":
                 with open(os.path.join(a.plan_dir, e["html"]), "rb") as f:
                     html = f.read()
                 if a.dry_run:

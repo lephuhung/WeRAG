@@ -1135,6 +1135,12 @@ services:
       DCS_SYNC_ON_START: ${DCS_SYNC_ON_START:-0}
       DCS_REFRESH_PAGES: ${DCS_REFRESH_PAGES:-3}
       DCS_DELAY: ${DCS_DELAY:-1}
+      # bản scan đọc bằng OCR (dcs_ocr.py): Screen AI (service screenai-ocr,
+      # profile screenai) + soát chính tả; "off" = chỉ áp kết quả đã cache
+      DCS_OCR_URL: ${DCS_OCR_URL:-http://screenai-ocr:8004/v1}
+      DCS_SPELL_URL: ${DCS_SPELL_URL:-http://10.10.0.240:8001/v1}
+      DCS_SPELL_MODEL: ${DCS_SPELL_MODEL:-spellcheck-gemma4-e4b-v5}
+      DCS_OCR_MAX_DOCS: ${DCS_OCR_MAX_DOCS:-40}
       TZ: Asia/Ho_Chi_Minh
     volumes:
       # same path inside: the crawl records name cached files by absolute path

@@ -421,10 +421,14 @@ def count_articles(blocks: list) -> int:
     return sum(1 for k, v in blocks if k == "p" and ARTICLE_RE.match(re.sub(r"\s+", " ", v).strip()))
 
 
-def build_html(title: str, prefix: str, main_blocks: list, appendices: list[tuple[str, list]]) -> tuple[str, dict]:
+def build_html(title: str, prefix: str, main_blocks: list, appendices: list[tuple[str, list]],
+               structured: bool | None = None) -> tuple[str, dict]:
+    """structured None: by the article count; False: plain paragraphs (an OCR
+    text whose Điều numbers do not follow each other)."""
     report = collections.Counter()
     report["problems"] = []
-    structured = count_articles(main_blocks) >= 2
+    if structured is None:
+        structured = count_articles(main_blocks) >= 2
     seen: dict = {}
     lines = blocks_html(main_blocks, prefix, structured, seen, report)
     for name, blocks in appendices:
