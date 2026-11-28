@@ -404,6 +404,8 @@ def ocr_pages(data: bytes, page_dir: str, workers: int) -> list[str]:
     the rendering (not by the pipeline version: cleaning changes reuse it).
     Empty answers are not cached. Pages are rendered only when not cached."""
     import pymupdf
+    if clf.sniff(data) != "pdf":
+        raise ValueError("OCR reads PDF parts only")
     sha = hashlib.sha256(data).hexdigest()
     d = os.path.join(page_dir, sha[:2])
     os.makedirs(d, exist_ok=True)
@@ -422,9 +424,7 @@ def ocr_pages(data: bytes, page_dir: str, workers: int) -> list[str]:
             png = pg.get_pixmap(dpi=dpi).tobytes("png")
         t = ocr_page(png)
         if t.strip():
-            with open(paths[i] + ".part", "w", encoding="utf-8") as f:
-                f.write(t)
-            os.replace(paths[i] + ".part", paths[i])
+            write_atomic(paths[i], t)
         return t
     return run_all(one, list(range(len(doc))), workers)
 
@@ -541,12 +541,10 @@ def read_document(entry: dict, ocr_workers: int, spell_workers: int, spell: bool
     dups: list[str] = []
     for p in entry["parts"]:
         data = part_bytes(p)
-        if p.get("need") == "text":
-            blocks, scanned = txt.blocks_of(clf.sniff(data), data)
-            if scanned:
-                raise ValueError(f"{p['name']}: trang scan {scanned} trong tệp được coi là có chữ")
+        blocks, scanned = txt.blocks_of(clf.sniff(data), data) if p.get("need") == "text" else ([], [1])
+        if not scanned:
             cur = {"name": p["name"], "source": "text", "blocks": [list(b) for b in blocks], "pages": 0, "bad": []}
-        else:
+        else:  # a scan, or a text PDF with scanned pages: the whole part by OCR
             texts = ocr_pages(data, page_dir, ocr_workers)
             lines, bad = [], []
             for n, t in enumerate(texts, 1):
@@ -595,6 +593,78 @@ def read_document(entry: dict, ocr_workers: int, spell_workers: int, spell: bool
             "vi_quality": clf.vi_quality(text)}
 
 
+# an article heading the OCR glued to the end of the previous paragraph:
+# "… trong Đảng. Điều 2. Mục đích, yêu cầu"
+GLUED_ARTICLE_RE = re.compile(r"(?<=[.;:])\s+(?=(?:Điều|ĐIỀU)\s+(\d{1,3})\s*\.\s*\S)")
+
+
+def split_glued_articles(pars: list[str]) -> list[str]:
+    """Split a paragraph where the next article's heading (the number after
+    the last one seen) follows a sentence end inside it."""
+    out: list[str] = []
+    last = 0
+    for p in pars:
+        rest = p
+        while True:
+            m = OCR_ARTICLE_RE.match(rest)
+            if m:
+                last = int(m.group(1))
+            cut = next((g for g in GLUED_ARTICLE_RE.finditer(rest) if int(g.group(1)) == last + 1), None)
+            if not cut:
+                out.append(rest)
+                break
+            out.append(rest[:cut.start()])
+            rest = rest[cut.end():]
+    return out
+
+
+def page_ink(doc, page: int) -> float:
+    """Share of non-white pixels of a page at 72 dpi. Measured on the Party
+    scans: blank sheets ≤ 0.00006, the sparsest content (a form of dotted
+    lines) ≥ 0.02."""
+    import pymupdf
+    s = doc[page - 1].get_pixmap(dpi=72, colorspace=pymupdf.csGRAY).samples
+    return sum(1 for b in s if b < 200) / max(1, len(s))
+
+
+BLANK_INK = 0.001
+
+
+def finalize(entry: dict, rec: dict, page_dir: str) -> dict:
+    """The cached record made ready for the gate and the HTML (cheap, so a
+    cached record does not need a new OCR or proofreading pass when this
+    improves): glued article headings split; a page the OCR answered empty
+    (empty answers are never cached) that is a blank sheet is not misread.
+    A page with text that was bad (looped, too short) stays bad."""
+    out = dict(rec)
+    parts = [dict(q) for q in rec["parts"]]
+    if parts and parts[0]["source"] == "ocr":
+        parts[0]["blocks"] = [["p", x] for x in split_glued_articles([v for _, v in parts[0]["blocks"]])]
+    out["parts"] = parts
+    files = {p["name"]: p for p in entry["parts"]}
+    opened: dict = {}
+    bad = []
+    for b in rec["bad_pages"]:
+        name, _, n = b.rpartition("#")
+        p = files.get(name)
+        try:
+            if p and n.isdigit():
+                if name not in opened:
+                    import pymupdf
+                    data = part_bytes(p)
+                    sha = hashlib.sha256(data).hexdigest()
+                    opened[name] = (sha, pymupdf.open(stream=data, filetype="pdf"))
+                sha, doc = opened[name]
+                cached = os.path.join(page_dir, sha[:2], f"{sha}_{n}_{page_tag()}.txt")
+                if not os.path.exists(cached) and page_ink(doc, int(n)) < BLANK_INK:
+                    continue  # answered empty and a blank sheet (back of a page, separator)
+        except Exception:  # noqa: BLE001
+            pass
+        bad.append(b)
+    out["bad_pages"] = bad
+    return out
+
+
 def gate(entry: dict, rec: dict) -> tuple[bool, dict]:
     md = entry["metadata"]
     info = {"engine": OCR_MODEL, "spell_model": SPELL_MODEL if rec.get("spelled") else "", "pages": rec["pages"],
@@ -625,27 +695,30 @@ def gate(entry: dict, rec: dict) -> tuple[bool, dict]:
         own = bld.identity_from_text(head_of(main))
         if own.get("issued") and own["issued"] != md.get("issue_date"):
             reasons.append(f"ngày trên trang {md.get('issue_date')}, trong bản OCR {own['issued']}")
+        # the server takes "Điều N." lines only as a v1 structure: articles
+        # out of order (one misread) would be refused, and wrong ids are worse
+        if rec["parts"][0]["source"] == "ocr" and not articles_in_order([v for k, v in main if k == "p"]):
+            reasons.append("số Điều không liền nhau (đọc sai một tiêu đề Điều)")
     if reasons:
         info["held"] = reasons
     return not reasons, info
 
 
 def write_atomic(path: str, text: str) -> None:
-    with open(path + ".part", "w", encoding="utf-8") as f:
+    # a temp name of its own: the scheduled sync and a manual run may write
+    # the same page at once
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.part"
+    with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
-    os.replace(path + ".part", path)
+    os.replace(tmp, path)
 
 
 def to_text_entry(entry: dict, rec: dict, info: dict, build_dir: str) -> None:
     md = entry["metadata"]
     blocks = [[(k, v) for k, v in part["blocks"]] for part in rec["parts"]]
     main_blocks, apps = blocks[0], [(part["name"], b) for part, b in zip(rec["parts"][1:], blocks[1:])]
-    structured = None
-    if rec["parts"][0]["source"] == "ocr" and not articles_in_order([v for k, v in main_blocks if k == "p"]):
-        structured = False
-        info["unstructured"] = "số Điều không liền nhau"
     prefix = f"{bld.SOURCE}-{md['source_doc_id']}"
-    html, report = bld.build_html(md.get("title") or md["doc_number"], prefix, main_blocks, apps, structured)
+    html, report = bld.build_html(md.get("title") or md["doc_number"], prefix, main_blocks, apps)
     name = re.sub(r"[^\w.\-]+", "_", md["source_doc_id"]) + ".html"
     write_atomic(os.path.join(build_dir, "html", name), html)
     entry["case"], entry["why"] = "text", "đọc từ bản scan bằng OCR"
@@ -735,6 +808,7 @@ def main(argv=None) -> int:
                 fresh = True
             else:
                 fresh = False
+            rec = finalize(e, rec, os.path.join(a.cache_dir, "pages"))
             ok, info = gate(e, rec)
             if fresh or not ok or a.verbose:
                 print(f"ocr {'ok  ' if ok else 'held'} {md['doc_number']:18} {md['issue_date']} "
