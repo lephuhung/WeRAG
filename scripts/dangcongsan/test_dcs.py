@@ -204,7 +204,7 @@ class PushGiveUp(unittest.TestCase):
         import json as _json
         import tempfile
         with tempfile.TemporaryDirectory() as d:
-            md = {"source_doc_id": "bad", "doc_number": "01-QĐ/TW", "title": "t"}
+            md = {"source_doc_id": "bad", "doc_number": "01-QĐ/TW", "issue_date": "2026-01-05", "title": "t"}
             with open(os.path.join(d, "plan.jsonl"), "w", encoding="utf-8") as fh:
                 fh.write(_json.dumps({"case": "catalogue", "metadata": md, "why": "no file"}) + "\n")
             mh = p.meta_hash(md)
@@ -442,6 +442,44 @@ class OcrFailures(unittest.TestCase):
             self.assertIsNone(o.spell_batch([(0, "một đoạn văn bản")]))
 
 
+class PushRequestCutoff(unittest.TestCase):
+    def run_push(self, entry: dict, ledger: list) -> list:
+        import json as _json
+        import tempfile
+        from unittest import mock
+        import dcs_push as push
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "plan.jsonl"), "w", encoding="utf-8") as fh:
+                fh.write(_json.dumps(entry, ensure_ascii=False) + "\n")
+            with open(os.path.join(d, "push-results.jsonl"), "w", encoding="utf-8") as fh:
+                for r in ledger:
+                    fh.write(_json.dumps(r) + "\n")
+            calls = []
+            with mock.patch.object(push, "post", lambda api, path, h, fields, *x, **k: calls.append(fields)
+                                   or (200, {"data": {}})), \
+                    mock.patch.dict(os.environ, {"WERAG_API_KEY": "k"}):
+                self.assertEqual(push.main([d]), 0)
+            return calls
+
+    def test_old_document_gets_a_catalogue_row_only(self):
+        md = {"source_doc_id": "tulieu-9", "doc_number": "41-NQ/TW", "issue_date": "2004-11-15", "title": "t"}
+        calls = self.run_push({"case": "catalogue", "why": "không có tệp", "metadata": md}, [])
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["mode"], "catalogue")
+        self.assertNotIn("request_full_text", calls[0]["metadata"])
+
+    def test_old_document_queued_before_is_left_alone(self):
+        md = {"source_doc_id": "tulieu-9", "doc_number": "41-NQ/TW", "issue_date": "2004-11-15", "title": "t"}
+        calls = self.run_push({"case": "catalogue", "why": "x", "metadata": md},
+                              [{"source_doc_id": "tulieu-9", "action": "queue", "ok": True}])
+        self.assertEqual(calls, [])
+
+    def test_recent_document_is_queued(self):
+        md = {"source_doc_id": "tulieu-8", "doc_number": "32-NQ/TW", "issue_date": "2026-11-06", "title": "t"}
+        calls = self.run_push({"case": "ocr", "why": "scan", "metadata": md}, [])
+        self.assertIn('"request_full_text": "true"', calls[0]["metadata"])
+
+
 class PushOcrFallback(unittest.TestCase):
     def test_refused_ocr_text_goes_back_to_queue(self):
         import json as _json
@@ -449,7 +487,7 @@ class PushOcrFallback(unittest.TestCase):
         from unittest import mock
         import dcs_push as push
         with tempfile.TemporaryDirectory() as d:
-            md = {"source_doc_id": "tulieu-1", "doc_number": "231-QĐ/TW", "title": "t"}
+            md = {"source_doc_id": "tulieu-1", "doc_number": "231-QĐ/TW", "issue_date": "2026-11-25", "title": "t"}
             with open(os.path.join(d, "plan.jsonl"), "w", encoding="utf-8") as fh:
                 fh.write(_json.dumps({"case": "text", "text_source": "ocr", "why": "ocr", "html": "h.html",
                                       "metadata": md}, ensure_ascii=False) + "\n")

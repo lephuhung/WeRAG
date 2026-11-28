@@ -123,6 +123,10 @@ FINAL_REFUSALS = {400, 413, 422}
 
 # A document failing in this many runs in a row is given up (see above).
 GIVE_UP_RUNS = 5
+# Documents issued before this day get a catalogue row only, no request in
+# the TVPL queue (2026-11-28: the operators look up only recent documents).
+REQUEST_FROM = os.environ.get("DCS_REQUEST_FROM", "2018-01-01")
+
 # Failures that say nothing about the document: not counted toward giving up.
 NOT_THE_DOCUMENT = {0, 404, 405, 429, 502, 503, 504}
 
@@ -248,6 +252,10 @@ def main(argv=None) -> int:
                 # an OCR text the server refused or that was given up: the
                 # scan goes back to the queue (catalogue row + TVPL request)
                 act = "queue"
+            if act == "queue" and (md.get("issue_date") or "") < REQUEST_FROM:
+                act = "catalogue"  # too old for the queue: the catalogue row alone
+                if (sid, "queue", "*") in done:
+                    continue  # queued before the cut-off: its row is there
             if e["case"] not in cases or is_done(done, sid, act, mh):
                 continue
             if act == "queue" and (sid, "scan", "*") in done:
@@ -289,9 +297,10 @@ def main(argv=None) -> int:
                                   "application/pdf")
             else:
                 if a.dry_run:
-                    print(f"queue {md['doc_number']:<20} {e['case']:<9} {e['why'][:70]}")
+                    print(f"{act:<9} {md['doc_number']:<20} {e['case']:<9} {e['why'][:70]}")
                     continue
-                meta_json = json.dumps({**md, "request_full_text": "true"}, ensure_ascii=False)
+                if act == "queue":
+                    meta_json = json.dumps({**md, "request_full_text": "true"}, ensure_ascii=False)
                 code, body = post(api, "/system/legal-documents/push", headers, {"metadata": meta_json, "mode": "catalogue"})
             data = body.get("data") or {}
             res.update(status=code, ok=200 <= code < 300 or code == 409, answer=data or body)

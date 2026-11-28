@@ -131,7 +131,7 @@ _FETCH = re.compile(r"^(\d+) records \((\d+) loaded now\)", re.M)
 _BUILD = re.compile(r"^(\d+) documents: (.*)$", re.M)
 # dcs_ocr.py: "ocr: 767 scanned documents, new 40: text 38, held 2, waiting 727"
 _OCR = re.compile(r"^ocr: (\d+) scanned documents, new (\d+):(.*)$", re.M)
-_PUSH = re.compile(r"^(\d{1,3}) (full|scan|queue)\s", re.M)
+_PUSH = re.compile(r"^(\d{1,3}) (full|scan|queue|catalogue)\s", re.M)
 _GAVE_UP = re.compile(r"^GAVE_UP ", re.M)
 
 
@@ -168,7 +168,10 @@ def summarize(kind: str, text: str) -> dict:
         for m in _PUSH.finditer(text):
             code, act = int(m.group(1)), m.group(2)
             if 200 <= code < 300:
-                out["queued" if act == "queue" else "pushed"] += 1
+                if act == "catalogue":  # an old document: its catalogue row only
+                    out["catalogued"] = out.get("catalogued", 0) + 1
+                else:
+                    out["queued" if act == "queue" else "pushed"] += 1
             elif code == 409:
                 out["existing"] += 1
             elif code in (400, 422):
