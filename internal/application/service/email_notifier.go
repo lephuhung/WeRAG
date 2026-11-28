@@ -472,7 +472,7 @@ func (n *EmailNotifier) RunExpiryReminders(ctx context.Context) (int, error) {
 		if sub.Plan != nil && sub.Plan.Name != "" {
 			planName = sub.Plan.Name
 		}
-		c := expiryReminderEmail(planName, n.scopeLabel(ctx, sub.ScopeType, sub.ScopeID), *sub.EndsAt, daysLeft,
+		c := expiryReminderEmail(planName, n.scopeLabel(ctx, sub.ScopeType, sub.ScopeID), *sub.EndsAt, daysLeft+1,
 			n.link(emailBuyPlanPath))
 		sent, _ := n.sendEach(ctx, cfg, c, to)
 		if sent == 0 {

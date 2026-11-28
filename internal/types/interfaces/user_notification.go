@@ -42,6 +42,9 @@ type UserNotificationRepository interface {
 	// before `before` (a digest updated later reports something newer);
 	// returns how many.
 	CloseOpenDigests(ctx context.Context, kind string, before, at time.Time) (int64, error)
+	// CloseByKeyPrefix reads every user's unread notification of kind whose
+	// dedupe key starts with prefix (taken literally); returns how many.
+	CloseByKeyPrefix(ctx context.Context, kind, prefix string, at time.Time) (int64, error)
 	// LatestOfKind returns the user's newest notification of kind, read
 	// or not (nil when none).
 	LatestOfKind(ctx context.Context, userID, kind string) (*types.UserNotification, error)

@@ -69,6 +69,14 @@ export const BACKUP_STATUS_PATH = "/platform/admin?section=backups";
 export const KIND_SEARCH_INDEX_ALERT = "search_index_alert";
 /** The SuperAdmin runtime page holding the index card. */
 export const SEARCH_INDEX_PATH = "/platform/admin?section=queues";
+/** A package the person can renew (their own, or their organization's as
+ * its admin) ends soon (14, 7 and 1 day(s) before its last usable day) or
+ * has ended (payload: { subscription_id, plan_id, plan_name, scope_type,
+ * org_name?, ends_at, days_left }; the days are counted when shown, from
+ * ends_at; link: the renew page). */
+export const KIND_PACKAGE_EXPIRING = "package_expiring";
+export const KIND_PACKAGE_EXPIRED = "package_expired";
+export type PackageNoticeState = "expiring" | "lastDay" | "expired";
 export const BACKUP_PROBLEMS = ["failed", "stale", "missing", "unreadable"] as const;
 export type BackupProblem = (typeof BACKUP_PROBLEMS)[number];
 /** A job's note longer than this is cut in the body. */
@@ -284,6 +292,40 @@ export interface NotificationTexts {
   legalSyncProblem: (problem: LegalSyncProblem, step: string, at: string, hours: number, rev?: { image: number; source: number }) => string;
   /** an ISO time in Vietnam time ("14h05 - 16/10/2026"); "" when invalid */
   dateTime: (iso: string) => string;
+  /** a package notice's title; plan without its leading "gói", org "" for
+   * a personal package, days = usable days left now (expiring) */
+  packageTitle: (state: PackageNoticeState, plan: string, org: string, days: number) => string;
+  /** a package notice's body; lastDay = its last usable day, formatted */
+  packageBody: (state: PackageNoticeState, lastDay: string) => string;
+  /** the last usable day of a package ending at endsAt (ISO), formatted; "" when invalid */
+  lastDay: (endsAt: string) => string;
+  /** the word a plan name may start with ("gói" / "package") */
+  planWord: string;
+}
+
+/** Usable days of a package ending at endsAt (the Vietnam midnight after
+ * its last day), today and the last day both counted, as the renewal banner
+ * counts (plan-banner usableDaysLeft): 1 = today is the last day, 0 or less
+ * = over; null when endsAt is not a time. */
+export function usableDaysLeft(now: Date, endsAt: string): number | null {
+  const end = Date.parse(endsAt);
+  if (!Number.isFinite(end)) return null;
+  const vn = 7 * 60 * 60 * 1000;
+  const day = 24 * 60 * 60 * 1000;
+  const today = Math.floor((now.getTime() + vn) / day);
+  const lastDay = Math.floor((end - 1 + vn) / day);
+  return lastDay - today + 1;
+}
+
+/** name without a leading word ("Gói cơ bản" → "cơ bản"), so "Gói {plan}"
+ * never reads "Gói Gói cơ bản" (billing-order planNameAfterWord). */
+function stripPlanWord(name: string, word: string): string {
+  const n = name.trim();
+  const w = word.trim();
+  if (!w) return n;
+  const rest = n.slice(w.length);
+  if (n.slice(0, w.length).toLocaleLowerCase("vi") === w.toLocaleLowerCase("vi") && /^\s+\S/.test(rest)) return rest.trim();
+  return n;
 }
 
 type QueueItem = { ref: string; title: string; count: number; plan: string; amount: number; org: string; untitled: boolean };
@@ -448,6 +490,7 @@ export function notificationText(
   n: NotificationLike,
   texts: NotificationTexts,
   dest?: { hint: NotificationHint; orgName?: string },
+  now: Date = new Date(),
 ): { title: string; body: string } {
   if (n.kind === KIND_ABBREVIATION_PENDING) {
     const items = abbreviationItems(n);
@@ -490,6 +533,18 @@ export function notificationText(
     const workers = legalSyncWorkers(n);
     if (workers.length > 0) {
       return { title: texts.legalSyncAlertTitle(workers.length), body: workers.map((w) => legalSyncWorkerText(w, texts)).join("; ") };
+    }
+  }
+  if (n.kind === KIND_PACKAGE_EXPIRING || n.kind === KIND_PACKAGE_EXPIRED) {
+    const plan = stripPlanWord(payloadString(n, "plan_name"), texts.planWord);
+    const endsAt = payloadString(n, "ends_at");
+    const last = texts.lastDay(endsAt);
+    const days = usableDaysLeft(now, endsAt);
+    if (plan && last && days !== null) {
+      // counted now, not when the notice was written: it reads like the
+      // banner on any later day, and "ended" once the package is over
+      const state: PackageNoticeState = n.kind === KIND_PACKAGE_EXPIRED || days <= 0 ? "expired" : days === 1 ? "lastDay" : "expiring";
+      return { title: texts.packageTitle(state, plan, payloadString(n, "org_name").trim(), days), body: texts.packageBody(state, last) };
     }
   }
   if (n.kind === KIND_LEGAL_REQUEST_ADDED) {
@@ -537,6 +592,12 @@ export function resolveTarget(
   const path = safeAppLink(n.link, ctx.origin);
   const hint = defaultHint(n);
   if (!path) return { path: "", hint, orgName: "" };
+  // a Tổ chức package of another organization than the one worked in: its
+  // renew page would open on the current organization's shop
+  if ((n.kind === KIND_PACKAGE_EXPIRING || n.kind === KIND_PACKAGE_EXPIRED) && payloadString(n, "scope_type") === "tenant") {
+    const other = otherOrg(n, ctx.currentTenantId, ctx.memberships, ctx.isGuest);
+    return other.differs ? { path: "", hint: "otherOrg", orgName: other.orgName } : { path, hint, orgName: "" };
+  }
   if (!path.startsWith("/platform/chat/")) return { path, hint, orgName: "" };
   const other = otherOrg(n, ctx.currentTenantId, ctx.memberships, ctx.isGuest);
   if (!other.differs) return { path, hint, orgName: "" };

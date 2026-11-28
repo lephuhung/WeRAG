@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ClickAwayLayer } from "@/components/click-away-layer";
 import { useToast } from "@/components/toast";
 import { useAuth, useTenantRole } from "@/lib/auth";
-import { formatDateTime } from "@/lib/datetime";
+import { formatDateTime, formatLastDay } from "@/lib/datetime";
 import { useT, type LocaleKey } from "@/lib/i18n";
 import {
   getUnreadNotificationCount,
@@ -89,6 +89,11 @@ export function NotificationBell() {
         (step ? t("notif.legalSync.atStep", { step }) : "") +
         (at ? t("notif.legalSync.runAt", { at }) : ""),
       dateTime: (iso) => formatDateTime(iso, locale),
+      packageTitle: (state, plan, org, days) =>
+        t(`notif.package.${state}Title${org ? "Org" : ""}` as LocaleKey, { plan, org, n: days }),
+      packageBody: (state, date) => t(state === "expired" ? "notif.package.expiredBody" : "notif.package.expiringBody", { date }),
+      lastDay: (endsAt) => formatLastDay(endsAt),
+      planWord: t("bill.planWord"),
     }),
     [t, locale],
   );

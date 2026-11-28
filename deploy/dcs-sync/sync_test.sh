@@ -43,6 +43,10 @@ cat >"$T/app/dcs_build.py" <<'EOF'
 import sys
 print("5 documents: text 2, ocr 1, catalogue 1, skip 1", file=sys.stderr)
 EOF
+cat >"$T/app/dcs_ocr.py" <<'EOF'
+import sys
+print("ocr: 1 scanned documents, new 1: text 1", file=sys.stderr)
+EOF
 cat >"$T/app/dcs_push.py" <<'EOF'
 import os, sys
 print("200 full      01-QĐ/TW             created", flush=True)
@@ -128,7 +132,7 @@ check "opens the run with the default schedule and the key" \
 check "the fetch counts go with the move to build" \
 	has 'POST /api/v1/system/legal-sync/runs/42/step key=sk-test-secret-key {"step": "build", "summary": {"fetch": {"records": 200, "loaded": 50}}}'
 check "the build counts go with the move to upload" \
-	has '{"step": "upload", "summary": {"build": {"planned": 5, "text": 2, "ocr": 1, "catalogue": 1, "skip": 1}}}'
+	has '{"step": "upload", "summary": {"build": {"planned": 5, "text": 2, "ocr": 1, "catalogue": 1, "skip": 1, "ocr_new": 1, "ocr_text": 1}}}'
 check "closes the run ok with the upload counts" \
 	has '/runs/42/finish key=sk-test-secret-key {"status": "ok", "summary": {"upload": {"pushed": 1, "queued": 1, "existing": 1, "refused": 0, "failed": 0}}}'
 check "healthcheck file touched" [ -f "$T/work/.sync.ok" ]

@@ -12,8 +12,9 @@ export const ERR_TURN_RUNNING = 1005;
  * apply to your Tổ chức" (HTTP 404, "Tổ chức áp dụng"). */
 export const ERR_AGENT_UNAVAILABLE = 2104;
 
-/** Backend error code for "a Guest's public lookup cannot run now" (HTTP
- * 503): switched off, or no public knowledge base to read (details.reason). */
+/** Backend error code for "the assistant a Guest named is switched off"
+ * (HTTP 503, details.reason "public_lookup_off"; the name is from the
+ * retired public-lookup assistant). */
 export const ERR_PUBLIC_LOOKUP_UNAVAILABLE = 2105;
 
 export type ChatErrorKey =
@@ -30,7 +31,6 @@ export type ChatErrorKey =
   | "chat.err.notFound"
   | "chat.err.agentUnavailable"
   | "chat.err.publicLookup.off"
-  | "chat.err.publicLookup.noKnowledge"
   | "chat.err.tooMany"
   | "chat.err.tooLarge"
   | "chat.err.server"
@@ -136,14 +136,12 @@ const USAGE_REASON_KEYS: Record<string, ChatErrorKey> = {
  * status carries it, or null for a generic code. Checked before the status
  * so a specific refusal sent with 5xx (or 4xx) is not read as "server
  * unavailable" or "not found". */
-function byCode(code?: number, reason?: string): ChatErrorKey | null {
+function byCode(code?: number): ChatErrorKey | null {
   if (code === ERR_TURN_RUNNING) return "chat.err.turnRunning";
   // the conversation is fine; its assistant is gone for this Tổ chức
   if (code === ERR_AGENT_UNAVAILABLE) return "chat.err.agentUnavailable";
-  // a Guest's lookup: nothing to pick instead, only to wait
-  if (code === ERR_PUBLIC_LOOKUP_UNAVAILABLE) {
-    return reason === "public_lookup_no_knowledge" ? "chat.err.publicLookup.noKnowledge" : "chat.err.publicLookup.off";
-  }
+  // a Guest's assistant is switched off: wait, or pick another one
+  if (code === ERR_PUBLIC_LOOKUP_UNAVAILABLE) return "chat.err.publicLookup.off";
   return null;
 }
 
@@ -151,7 +149,7 @@ function byStatus(status: number, code?: number, reason?: string, errorCode?: st
   // a Guest (or a stale organization) on an organization-only route; checked
   // before the 409 default below, as the flat body carries no number code
   if (errorCode === TENANT_REQUIRED || errorCode === TENANT_MEMBERSHIP_REQUIRED) return "chat.err.tenantRequired";
-  const known = byCode(code, reason);
+  const known = byCode(code);
   if (known) return known;
   if (status === 409 && code === undefined) return "chat.err.turnRunning";
   if (status === 429 && reason && USAGE_REASON_KEYS[reason]) return USAGE_REASON_KEYS[reason];
@@ -212,22 +210,18 @@ export type ChatErrorTextKey =
   | "chat.err.agentAddonExpiredBuy";
 
 /** The text key for a chat error key as this account reads it. A guest has
- * no organization admin to contact: its usage refusals get their own texts
- * (daily allowance used up; public lookup not available for the account).
- * Members keep the usage texts as they are. */
+ * no organization admin to contact and buys their own package: no package or
+ * an expired one reads "buy / renew", the allowance used up its own text, a
+ * package bought ahead the "not started" text, anything else "chat not
+ * available for the account". Members keep the usage texts as they are. */
 export function chatErrorTextKey(key: ChatErrorKey, isGuest: boolean): ChatErrorTextKey;
 export function chatErrorTextKey(key: ChatErrorKey | null, isGuest: boolean): ChatErrorTextKey | null;
 export function chatErrorTextKey(key: ChatErrorKey | null, isGuest: boolean): ChatErrorTextKey | null {
   if (!isGuest || !key) return key;
   if (key === "chat.err.usage.limit") return "chat.err.guest.usageLimit";
-  if (
-    key === "chat.err.usage.noSubscription" ||
-    key === "chat.err.usage.expired" ||
-    key === "chat.err.usage.notStarted" ||
-    key === "chat.err.usage.noSeat"
-  ) {
-    return "chat.err.guest.unavailable";
-  }
+  if (key === "chat.err.usage.noSubscription") return "chat.err.usage.noSubscriptionSelf";
+  if (key === "chat.err.usage.expired") return "chat.err.usage.expiredBuy";
+  if (key === "chat.err.usage.noSeat") return "chat.err.guest.unavailable";
   return key;
 }
 
@@ -298,11 +292,18 @@ export function chatErrorText(
   const textKey = chatErrorTextKey(key, isGuest);
   const stream = err instanceof ChatStreamError ? err : null;
   const env = stream ?? (err instanceof ApiError ? parseErrorEnvelope(JSON.stringify(err.payload ?? {})) : null);
-  // a guest's own (personal) package: they buy it themselves, as the banner says
-  if (textKey === "chat.err.guest.usageLimit") return { key: textKey, action: "billing" };
-  // a guest's other refusals have their own texts; an add-on of their own
-  // package that ran out reads as for anyone buying for themselves
-  if (isGuest && textKey !== "chat.err.agentUnavailable") return { key: textKey };
+  // a guest's own (personal) package: they buy or renew it themselves, as
+  // the banner says
+  if (
+    isGuest &&
+    (textKey === "chat.err.guest.usageLimit" || textKey === "chat.err.usage.noSubscriptionSelf" || textKey === "chat.err.usage.expiredBuy")
+  ) {
+    return { key: textKey, action: "billing" };
+  }
+  // a guest's other refusals keep their texts; a package bought ahead names
+  // its start, and an add-on of their own package that ran out reads as for
+  // anyone buying for themselves
+  if (isGuest && textKey !== "chat.err.agentUnavailable" && textKey !== "chat.err.usage.notStarted") return { key: textKey };
   const self = isGuest || !viewer.hasTenant;
   const canBuy = self || !!viewer.isTenantAdmin;
   switch (textKey) {

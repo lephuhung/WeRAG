@@ -243,6 +243,23 @@ func (r *userNotificationRepository) CloseOpenDigests(ctx context.Context, kind 
 	return res.RowsAffected, res.Error
 }
 
+func (r *userNotificationRepository) CloseByKeyPrefix(ctx context.Context, kind, prefix string, at time.Time) (int64, error) {
+	if kind == "" || prefix == "" {
+		return 0, errors.New("user notification: kind and key prefix are required")
+	}
+	res := r.db.WithContext(ctx).Model(&types.UserNotification{}).
+		Where(`kind = ? AND read_at IS NULL AND dedupe_key LIKE ? ESCAPE '\'`, kind, likePrefix(prefix)).
+		Updates(map[string]any{"read_at": at, "seen_at": gorm.Expr("COALESCE(seen_at, ?)", at)})
+	return res.RowsAffected, res.Error
+}
+
+// likePrefix is prefix as a LIKE pattern (ESCAPE '\') matching it literally
+// at the start.
+func likePrefix(prefix string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(prefix) + "%"
+}
+
 func (r *userNotificationRepository) LatestOfKind(ctx context.Context, userID, kind string) (*types.UserNotification, error) {
 	var n types.UserNotification
 	err := r.db.WithContext(ctx).Where("user_id = ? AND kind = ?", userID, kind).

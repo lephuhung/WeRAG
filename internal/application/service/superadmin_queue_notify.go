@@ -543,7 +543,9 @@ func (n *SuperAdminQueueNotifier) OrderPending(ctx context.Context, v *types.Usa
 		return
 	}
 	id := v.ID
-	item := types.UserNotificationQueueItem{Ref: v.OrderCode, Plan: strings.TrimSpace(v.PlanName), AmountVND: v.TotalVND,
+	// what was bought, as the order's email and Telegram alert say it: an
+	// add-on or seats order is not a purchase of its plan
+	item := types.UserNotificationQueueItem{Ref: v.OrderCode, Plan: strings.TrimSpace(orderWhatLabel(v)), AmountVND: v.TotalVND,
 		Org: strings.TrimSpace(v.ScopeName)}
 	n.notify(ctx, types.UserNotificationPaymentOrderPending, actor,
 		func(ctx context.Context, db *gorm.DB) ([]string, []types.UserNotificationQueueItem, error) {

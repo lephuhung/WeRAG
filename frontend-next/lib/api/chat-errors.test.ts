@@ -40,18 +40,19 @@ describe("chatErrorKey", () => {
     assert.equal(chatErrorKey(new ApiError(404, msg, body)), "chat.err.agentUnavailable");
     assert.equal(chatErrorKey(new ChatStreamError(404, 1003, "Session not found")), "chat.err.notFound");
   });
-  it("tells a Guest the public lookup cannot run, not to pick another assistant", () => {
-    const msg = "Hiện không có kho tri thức công khai nào để trả lời.";
+  it("tells a Guest its assistant is switched off", () => {
+    const msg = "Trợ lý này đang tạm tắt. Hãy thử lại sau, hoặc chọn trợ lý khác để tiếp tục.";
     assert.equal(
-      chatErrorKey(new ChatStreamError(503, ERR_PUBLIC_LOOKUP_UNAVAILABLE, msg, "public_lookup_no_knowledge")),
-      "chat.err.publicLookup.noKnowledge",
-    );
-    assert.equal(
-      chatErrorKey(new ChatStreamError(503, ERR_PUBLIC_LOOKUP_UNAVAILABLE, "tạm tắt", "public_lookup_off")),
+      chatErrorKey(new ChatStreamError(503, ERR_PUBLIC_LOOKUP_UNAVAILABLE, msg, "public_lookup_off")),
       "chat.err.publicLookup.off",
     );
-    const body = { success: false, error: { code: 2105, message: msg, details: { reason: "public_lookup_no_knowledge" } } };
-    assert.equal(chatErrorKey(new ApiError(503, msg, body)), "chat.err.publicLookup.noKnowledge");
+    // the retired no-knowledge reason (an older server) reads the same
+    assert.equal(
+      chatErrorKey(new ChatStreamError(503, ERR_PUBLIC_LOOKUP_UNAVAILABLE, msg, "public_lookup_no_knowledge")),
+      "chat.err.publicLookup.off",
+    );
+    const body = { success: false, error: { code: 2105, message: msg, details: { reason: "public_lookup_off" } } };
+    assert.equal(chatErrorKey(new ApiError(503, msg, body)), "chat.err.publicLookup.off");
     assert.equal(chatErrorTextKey("chat.err.publicLookup.off", true), "chat.err.publicLookup.off");
     assert.equal(chatErrorKey(new ChatStreamError(503, 1008, "busy")), "chat.err.unavailable");
   });
@@ -64,7 +65,7 @@ describe("chatErrorKey", () => {
     const notStarted = parseErrorEnvelope(JSON.stringify({ error: { code: 1006, message: "x", details: { reason: "expired", starts_at: "2026-11-09T17:00:00Z" } } }));
     assert.equal(notStarted.reason, "not_started");
     assert.equal(chatErrorKey(new ChatStreamError(429, 1006, "x", notStarted.reason)), "chat.err.usage.notStarted");
-    assert.equal(chatErrorTextKey("chat.err.usage.notStarted", true), "chat.err.guest.unavailable");
+    assert.equal(chatErrorTextKey("chat.err.usage.notStarted", true), "chat.err.usage.notStarted");
     // the stream error carries the start date: the sentence names it (GMT+7)
     assert.equal(notStarted.startsAt, "2026-11-09T17:00:00Z");
     const withDate = new ChatStreamError(429, 1006, "x", "not_started", undefined, notStarted.startsAt);
@@ -72,9 +73,9 @@ describe("chatErrorKey", () => {
       key: "chat.err.usage.notStartedOn",
       vars: { date: "10/11/2026" },
     });
-    // no date (another error kind): the dateless sentence; a guest keeps its own
+    // no date (another error kind): the dateless sentence; a guest's package bought ahead reads the same
     assert.deepEqual(chatErrorText("chat.err.usage.notStarted", false, new Error("x")), { key: "chat.err.usage.notStarted" });
-    assert.deepEqual(chatErrorText("chat.err.usage.notStarted", true, withDate), { key: "chat.err.guest.unavailable" });
+    assert.deepEqual(chatErrorText("chat.err.usage.notStarted", true, withDate), { key: "chat.err.usage.notStartedOn", vars: { date: "10/11/2026" } });
   });
   it("recognizes the per-session cap", () => {
     const e = new ChatStreamError(429, 1006, "session limit reached", "session_limit");
@@ -117,8 +118,12 @@ describe("organization required", () => {
 describe("chatErrorTextKey", () => {
   it("gives a guest its own usage texts", () => {
     assert.equal(chatErrorTextKey("chat.err.usage.limit", true), "chat.err.guest.usageLimit");
-    assert.equal(chatErrorTextKey("chat.err.usage.noSubscription", true), "chat.err.guest.unavailable");
-    assert.equal(chatErrorTextKey("chat.err.usage.expired", true), "chat.err.guest.unavailable");
+    // the guest plan is retired: no package / an expired one → buy or renew
+    assert.equal(chatErrorTextKey("chat.err.usage.noSubscription", true), "chat.err.usage.noSubscriptionSelf");
+    assert.equal(chatErrorTextKey("chat.err.usage.expired", true), "chat.err.usage.expiredBuy");
+    assert.equal(chatErrorTextKey("chat.err.usage.noSeat", true), "chat.err.guest.unavailable");
+    assert.deepEqual(chatErrorText("chat.err.usage.expired", true, new Error("x")), { key: "chat.err.usage.expiredBuy", action: "billing" });
+    assert.deepEqual(chatErrorText("chat.err.usage.noSubscription", true, new Error("x")), { key: "chat.err.usage.noSubscriptionSelf", action: "billing" });
     assert.equal(chatErrorTextKey("chat.err.turnRunning", true), "chat.err.turnRunning");
     assert.equal(chatErrorTextKey(null, true), null);
   });

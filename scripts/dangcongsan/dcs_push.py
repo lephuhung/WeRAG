@@ -55,6 +55,7 @@ import pymupdf
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # siblings, also under python -I
 import dcs_build  # noqa: E402
+import dcs_ocr  # noqa: E402
 
 SYNC_OCR_PAGES = 20
 
@@ -123,6 +124,10 @@ FINAL_REFUSALS = {400, 413, 422}
 
 # A document failing in this many runs in a row is given up (see above).
 GIVE_UP_RUNS = 5
+# Documents issued before this day get a catalogue row only, no request in
+# the TVPL queue (2026-11-28: the operators look up only recent documents).
+REQUEST_FROM = os.environ.get("DCS_REQUEST_FROM", "2018-01-01")
+
 # Failures that say nothing about the document: not counted toward giving up.
 NOT_THE_DOCUMENT = {0, 404, 405, 429, 502, 503, 504}
 
@@ -243,6 +248,24 @@ def main(argv=None) -> int:
             sid = md["source_doc_id"]
             act = action_for(e["case"], a.ocr)
             mh = meta_hash(md)
+            if act == "full" and e.get("text_source") == "ocr" and (sid, "full", mh) in done \
+                    and (sid, "full", "*") not in done:
+                # an OCR text the server refused or that was given up: the
+                # scan goes back to the queue (catalogue row + TVPL request)
+                act = "queue"
+            held_draft = (e.get("ocr") or {}).get("draft") if e["case"] == "ocr" else None
+            if act == "queue" and held_draft and (md.get("issue_date") or "") >= REQUEST_FROM:
+                # a scan the OCR read but held (number/date to check, a page
+                # it could not read…): a draft a SuperAdmin reviews beside the PDF
+                act = "draft"
+                if (sid, "draft", mh) in done and (sid, "draft", "*") not in done:
+                    act = "queue"  # the draft was refused or given up: back to the TVPL queue
+            if act == "full" and e.get("text_source") == "ocr" and (sid, "draft", "*") in done:
+                continue  # in review already: the reviewer's text, not a second reading on top
+            if act == "queue" and (md.get("issue_date") or "") < REQUEST_FROM:
+                act = "catalogue"  # too old for the queue: the catalogue row alone
+                if (sid, "queue", "*") in done:
+                    continue  # queued before the cut-off: its row is there
             if e["case"] not in cases or is_done(done, sid, act, mh):
                 continue
             if act == "queue" and (sid, "scan", "*") in done:
@@ -261,7 +284,7 @@ def main(argv=None) -> int:
                 print(f"GAVE_UP {act:<9} {md['doc_number']:<20} {res['reason']}", flush=True)
                 continue
             meta_json = json.dumps(md, ensure_ascii=False)
-            if e["case"] == "text":
+            if act == "full":
                 with open(os.path.join(a.plan_dir, e["html"]), "rb") as f:
                     html = f.read()
                 if a.dry_run:
@@ -269,6 +292,25 @@ def main(argv=None) -> int:
                     continue
                 code, body = post(api, "/system/legal-documents/push", headers, {"metadata": meta_json, "mode": "full"},
                                   os.path.basename(e["html"]), html, "text/html; charset=utf-8")
+            elif act == "draft":
+                held = e["ocr"]
+                names = held.get("draft_parts") or [p["name"] for p in e["parts"]]
+                pdf, pages, left = merged_pdf(dcs_ocr.draft_parts(e, names))  # the text's order
+                res["pages"], res["left_out"] = pages, left
+                with open(os.path.join(a.plan_dir, held["draft"]), encoding="utf-8") as f:
+                    text = f.read()
+                if not pdf:
+                    res.update(ok=False, status=0, error="no PDF part")
+                    fres.write(json.dumps(res, ensure_ascii=False) + "\n")
+                    continue
+                note = "Cần kiểm tra: " + "; ".join(held.get("held") or [])
+                if a.dry_run:
+                    print(f"draft {md['doc_number']:<20} {pages:>4} pages {len(text):>7} chars  {note[:70]}")
+                    continue
+                name = re.sub(r"[^\w.\-]+", "_", md["doc_number"]) + ".pdf"
+                code, body = post(api, "/system/legal-documents/push-scan", headers,
+                                  {"metadata": meta_json, "ocr_markdown": text, "ocr_engine": held.get("engine_label", ""),
+                                   "review_note": note}, name, pdf, "application/pdf")
             elif act == "scan":
                 pdf, pages, left = merged_pdf([p for p in e["parts"]])
                 res["pages"], res["left_out"] = pages, left
@@ -284,12 +326,15 @@ def main(argv=None) -> int:
                                   "application/pdf")
             else:
                 if a.dry_run:
-                    print(f"queue {md['doc_number']:<20} {e['case']:<9} {e['why'][:70]}")
+                    print(f"{act:<9} {md['doc_number']:<20} {e['case']:<9} {e['why'][:70]}")
                     continue
-                meta_json = json.dumps({**md, "request_full_text": "true"}, ensure_ascii=False)
+                if act == "queue":
+                    meta_json = json.dumps({**md, "request_full_text": "true"}, ensure_ascii=False)
                 code, body = post(api, "/system/legal-documents/push", headers, {"metadata": meta_json, "mode": "catalogue"})
             data = body.get("data") or {}
             res.update(status=code, ok=200 <= code < 300 or code == 409, answer=data or body)
+            if act == "draft" and (data.get("draft") or {}).get("status") == "failed":
+                res["ok"] = False  # no draft to review: pushed again (given up → queue)
             if code == 409:
                 res["note"] = "đã có toàn văn"
             fres.write(json.dumps(res, ensure_ascii=False) + "\n")

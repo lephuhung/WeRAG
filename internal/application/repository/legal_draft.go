@@ -29,6 +29,8 @@ var legalDraftListColumns = []string{
 	"pdf_bytes", "ocr_pages", "ocr_engine", "ocr_report", "status", "error", "session_id", "attachment_id", "workspace_id",
 	"structure", "approved_knowledge_id", "approved_kb_id", "created_by", "reviewed_by", "approved_by",
 	"approved_at", "created_at", "updated_at",
+	// the feed's word (source, review_note…): small, shown in the list
+	"source_meta",
 }
 
 func (r *legalDraftRepository) Create(ctx context.Context, d *types.LegalDocumentDraft) error {

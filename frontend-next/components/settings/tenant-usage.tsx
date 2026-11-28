@@ -39,8 +39,8 @@ export function TenantUsage() {
   return isGuest ? <PersonalUsage /> : <OrganizationUsage />;
 }
 
-/* A Guest has no organization: their own package (the free guest plan or
- * one they bought) and the way to the purchase page. */
+/* A Guest has no organization: their own package (the sign-up gift or one
+ * they bought) and the way to the purchase page. */
 function PersonalUsage() {
   const { t } = useT();
   const inModalNav = useInModalNav();

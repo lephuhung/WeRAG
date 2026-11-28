@@ -135,9 +135,8 @@ func NewTenantMemberService(
 // just become a member: outside the public portal it counts for nothing
 // (the usage guard ignores it), yet the usage page kept showing it, frozen,
 // with "change" and "cancel". As when a plan change replaces it
-// (CreateSubscription), the row is deleted rather than cancelled: the guard
-// creates a fresh one should the person become a Guest again. A bought
-// package is left alone. Best-effort: the membership stands either way.
+// (CreateSubscription), the row is deleted rather than cancelled (the guest
+// plan is retired: nothing replaces it). A bought package is left alone. Best-effort: the membership stands either way.
 func (s *tenantMemberService) dropGuestPackage(ctx context.Context, userID string) {
 	if s.plans == nil || userID == "" {
 		return

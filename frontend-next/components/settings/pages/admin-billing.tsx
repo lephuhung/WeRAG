@@ -57,12 +57,20 @@ function errDetails(e: unknown): { reason?: string; order_code?: string; receive
 }
 
 type BankForm = {
-  bankBin: string; bankName: string; accountNo: string; accountName: string; orderTTLHours: string; contact: string;
+  bankBin: string; bankName: string; accountNo: string; accountName: string; orderTTLMinutes: string; contact: string;
   sellerName: string; sellerTaxCode: string; sellerAddress: string;
 };
 const emptyBank: BankForm = {
-  bankBin: "", bankName: "", accountNo: "", accountName: "", orderTTLHours: "72", contact: "",
+  bankBin: "", bankName: "", accountNo: "", accountName: "", orderTTLMinutes: "30", contact: "",
   sellerName: "", sellerTaxCode: "", sellerAddress: "",
+};
+
+/* The payment window in minutes as saved: 0 (orders never expire) or 5
+ * minutes to 7 days; 30 when the field is empty or not a number. */
+const orderTTLOf = (v: string) => {
+  const n = Math.round(Number(v.trim()));
+  if (v.trim() === "" || !Number.isFinite(n)) return 30;
+  return n <= 0 ? 0 : Math.min(10080, Math.max(5, n));
 };
 
 /* The order list filter: a status, "" (all), "awaiting" (the orders the
@@ -193,14 +201,14 @@ export default function AdminBilling() {
       const K = BILLING_SETTING_KEYS;
       const [bin, name, no, acct, ttl, contact, secret, sName, sTax, sAddr, pl, pr] = await Promise.all([
         getSystemSetting(K.bankBin), getSystemSetting(K.bankName), getSystemSetting(K.accountNo),
-        getSystemSetting(K.accountName), getSystemSetting(K.orderTTLHours), getSystemSetting(K.contact),
+        getSystemSetting(K.accountName), getSystemSetting(K.orderTTLMinutes), getSystemSetting(K.contact),
         getSystemSetting(K.webhookSecret), getSystemSetting(K.sellerName), getSystemSetting(K.sellerTaxCode),
         getSystemSetting(K.sellerAddress), listUsagePlans(true), listUsagePromos(true),
       ]);
       setSecretMasked(String(secret.value ?? ""));
       const bankForm: BankForm = {
         bankBin: String(bin.value ?? ""), bankName: String(name.value ?? ""), accountNo: String(no.value ?? ""),
-        accountName: String(acct.value ?? ""), orderTTLHours: String(ttl.value ?? "72"), contact: String(contact.value ?? ""),
+        accountName: String(acct.value ?? ""), orderTTLMinutes: String(ttl.value ?? "30"), contact: String(contact.value ?? ""),
         sellerName: String(sName.value ?? ""), sellerTaxCode: String(sTax.value ?? ""), sellerAddress: String(sAddr.value ?? ""),
       };
       setBank(bankForm);
@@ -274,14 +282,14 @@ export default function AdminBilling() {
       await updateSystemSetting(K.bankName, bank.bankName.trim());
       await updateSystemSetting(K.accountNo, bank.accountNo.trim());
       await updateSystemSetting(K.accountName, bank.accountName.trim());
-      await updateSystemSetting(K.orderTTLHours, Math.max(1, Number(bank.orderTTLHours) || 72));
+      await updateSystemSetting(K.orderTTLMinutes, orderTTLOf(bank.orderTTLMinutes));
       await updateSystemSetting(K.contact, bank.contact.trim());
       await updateSystemSetting(K.sellerName, bank.sellerName.trim());
       await updateSystemSetting(K.sellerTaxCode, normalizeTaxCode(bank.sellerTaxCode));
       await updateSystemSetting(K.sellerAddress, bank.sellerAddress.trim());
     });
     if (!ok) return false;
-    setBankBase({ ...bank, orderTTLHours: String(Math.max(1, Number(bank.orderTTLHours) || 72)), sellerTaxCode: normalizeTaxCode(bank.sellerTaxCode) });
+    setBankBase({ ...bank, orderTTLMinutes: String(orderTTLOf(bank.orderTTLMinutes)), sellerTaxCode: normalizeTaxCode(bank.sellerTaxCode) });
     toast.success(t("common.saved"));
     return true;
   };
@@ -459,6 +467,16 @@ export default function AdminBilling() {
 
   const planName = (id: string) => plans.find((p) => p.id === id)?.name ?? id;
   const statusKey = (s: UsageOrderStatus): LocaleKey => `bill.status.${s}` as LocaleKey;
+  /* What an order buys, as the server words it (orderWhatLabel: email,
+     Telegram, notifications): "Gói X · 3 tháng · Trợ lý chuyên ngành: A",
+     an add-on order "Trợ lý chuyên ngành: A" (its plan is not bought). */
+  const orderWhat = (o: UsageOrder) => {
+    const names = (o.addons ?? []).map((a) => a.name || a.agent_id).join(", ");
+    if (o.kind === "addon") return t("bill.addonLine", { name: names });
+    if (o.kind === "seats") return `${o.plan_name} · ${t("bill.addSeatsN", { n: o.seats })}${names ? ` · ${names}` : ""}`;
+    const plan = `${o.plan_name} · ${t("bill.monthsN", { n: o.months })}${o.mode === "seat" ? ` · ${t("bill.seatsN", { n: o.seats })}` : ""}`;
+    return names ? `${plan} · ${t("bill.addonLine", { name: names })}` : plan;
+  };
 
   return (
     <SystemSection
@@ -568,11 +586,9 @@ export default function AdminBilling() {
                 {o.scope_name} <span className="caption text-muted-soft">({o.scope_type === "tenant" ? t("usg.scopeTenant") : t("usg.scopeUser")})</span>
               </td>
               <td className="break-words px-5 py-3.5 align-middle text-ink">
-                {o.plan_name} ·{" "}
-                {o.kind === "seats"
-                  ? t("bill.addSeatsN", { n: o.seats })
-                  : `${o.kind === "addon" ? t("bill.addonOrder") : t("bill.monthsN", { n: o.months })}${o.mode === "seat" ? ` · ${t("bill.seatsN", { n: o.seats })}` : ""}`}
-                {(o.addons ?? []).length > 0 ? ` · ${(o.addons ?? []).map((a) => a.name || a.agent_id).join(", ")}` : ""}
+                {/* what was bought, worded as the order's email, Telegram alert and
+                    notification say it: an add-on order is not its plan again */}
+                {orderWhat(o)}
                 {o.promo_code ? <span className="caption block text-muted">{o.promo_code} −{formatPriceVND(o.discount_vnd)}</span> : null}
                 {o.credit_vnd ? <span className="caption block text-muted">{t("bill.credit")} −{formatPriceVND(o.credit_vnd)}</span> : null}
               </td>
@@ -685,7 +701,7 @@ export default function AdminBilling() {
           </div>
           <div className="min-w-0">
             <FieldLabel htmlFor="bank-ttl">{t("badm.ttl")}</FieldLabel>
-            <input id="bank-ttl" className="input w-full" type="number" min={1} value={bank.orderTTLHours} onChange={(e) => setBank({ ...bank, orderTTLHours: e.target.value })} />
+            <input id="bank-ttl" className="input w-full" type="number" min={0} max={10080} step={5} value={bank.orderTTLMinutes} onChange={(e) => setBank({ ...bank, orderTTLMinutes: e.target.value })} />
           </div>
           <div className="min-w-0">
             <FieldLabel htmlFor="bank-contact">{t("badm.contact")}</FieldLabel>
@@ -827,7 +843,11 @@ export default function AdminBilling() {
               <input id="promo-name" className="input" value={promoForm.name} onChange={(e) => setPromoForm({ ...promoForm, name: e.target.value })} />
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          {/* Two columns at most: in the 460px dialog a third column cut
+           * the type select ("Giảm số tiền cố định") and the long labels
+           * wrapped so the inputs sat at different heights. Hints go under
+           * the inputs, not in the labels. */}
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="block">
               <FieldLabel htmlFor="promo-type">{t("badm.type")}</FieldLabel>
               <select id="promo-type" className="input" value={promoForm.discount_type} onChange={(e) => setPromoForm({ ...promoForm, discount_type: e.target.value as "percent" | "amount" })}>
@@ -839,10 +859,6 @@ export default function AdminBilling() {
               <FieldLabel htmlFor="promo-value">{promoForm.discount_type === "percent" ? "%" : "VNĐ"}</FieldLabel>
               <input id="promo-value" className="input" type="number" min={1} max={promoForm.discount_type === "percent" ? 100 : undefined} value={promoForm.discount_value} onChange={(e) => setPromoForm({ ...promoForm, discount_value: Math.max(0, Number(e.target.value) || 0) })} />
             </div>
-            <div className="block">
-              <FieldLabel htmlFor="promo-max-uses">{t("badm.maxUses")}</FieldLabel>
-              <input id="promo-max-uses" className="input" type="number" min={0} value={promoForm.max_uses} onChange={(e) => setPromoForm({ ...promoForm, max_uses: Math.max(0, Number(e.target.value) || 0) })} />
-            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="block">
@@ -852,19 +868,26 @@ export default function AdminBilling() {
             <div className="block">
               <FieldLabel htmlFor="promo-end">{t("badm.endsAt")}</FieldLabel>
               <input id="promo-end" className="input" type="date" value={promoForm.ends_at} onChange={(e) => setPromoForm({ ...promoForm, ends_at: e.target.value })} />
+              <span className="caption mt-1 block text-muted-soft">{t("badm.endsAtHint")}</span>
+            </div>
+            <div className="block">
+              <FieldLabel htmlFor="promo-max-uses">{t("badm.maxUses")}</FieldLabel>
+              <input id="promo-max-uses" className="input" type="number" min={0} value={promoForm.max_uses} onChange={(e) => setPromoForm({ ...promoForm, max_uses: Math.max(0, Number(e.target.value) || 0) })} />
+              <span className="caption mt-1 block text-muted-soft">{t("badm.maxUsesHint")}</span>
             </div>
           </div>
           <div>
             <span className="caption mb-1 block text-muted">{t("badm.plans")}</span>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {plans.map((p) => (
-                <label key={p.id} className="flex items-center gap-1.5 text-[13.5px]">
+                <label key={p.id} className="caption flex items-center gap-1.5 text-body">
                   <input
                     type="checkbox"
                     checked={promoForm.plan_ids.includes(p.id)}
                     onChange={(e) => setPromoForm({ ...promoForm, plan_ids: e.target.checked ? [...promoForm.plan_ids, p.id] : promoForm.plan_ids.filter((x) => x !== p.id) })}
                   />
-                  {p.name}
+                  {/* the organization and personal plans share names */}
+                  {p.scope_kind === "user" ? t("badm.planPersonal", { name: p.name }) : p.name}
                 </label>
               ))}
             </div>
@@ -876,7 +899,7 @@ export default function AdminBilling() {
           </div>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={promoForm.is_active} onChange={(e) => setPromoForm({ ...promoForm, is_active: e.target.checked })} />
-            <span className="caption text-muted">{t("badm.active")}</span>
+            <span className="caption text-body">{t("badm.active")}</span>
           </label>
           <div className="flex justify-end">
             <button type="submit" className="btn btn-primary" disabled={busy || !promoForm.code.trim() || promoForm.discount_value <= 0}>{t("common.save")}</button>
