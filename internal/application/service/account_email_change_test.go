@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/crypto/bcrypt"
 
 	"github.com/Tencent/WeKnora/internal/types"
 )
@@ -74,10 +75,27 @@ func TestEmailChangeFlow(t *testing.T) {
 	require.NoError(t, f.db.Where("purpose = ?", types.EmailTokenRevertEmail).Take(&row).Error)
 	require.Equal(t, f.now.Add(types.EmailRevertTokenTTL), row.ExpiresAt.UTC())
 
+	// while the revert link works, no second change can void it
+	_, err = f.svc.RequestEmailChange(ctx, u.ID, "third@example.com", "OldPassw0rd", "")
+	var pending *EmailChangeRevertPendingError
+	require.ErrorAs(t, err, &pending)
+	require.Equal(t, row.ExpiresAt.UTC(), pending.Until.UTC())
+	require.Contains(t, err.Error(), "can still be reverted until")
+
+	// someone signs up with the old address meanwhile (unconfirmed, fresh):
+	// the revert takes the address back anyway
+	f.addUser(t, "squatter", "OLD@example.com", false)
+
 	back, err := f.svc.RevertEmailChange(ctx, revert)
 	require.NoError(t, err)
 	require.Equal(t, "old@example.com", back.User.Email)
-	require.Equal(t, "old@example.com", f.reload(t, "u1").Email)
+	restored := f.reload(t, "u1")
+	require.Equal(t, "old@example.com", restored.Email)
+	require.Error(t, bcrypt.CompareHashAndPassword([]byte(restored.PasswordHash), []byte("OldPassw0rd")),
+		"the password is replaced: the owner resets it through the restored mailbox")
+	var squatter types.User
+	require.NoError(t, f.db.Unscoped().Where("id = ?", "squatter").Take(&squatter).Error)
+	require.True(t, squatter.DeletedAt.Valid)
 	_, err = f.svc.RevertEmailChange(ctx, revert)
 	require.ErrorIs(t, err, ErrEmailTokenInvalid, "single use")
 }

@@ -201,4 +201,7 @@ type UserEmailTokenRepository interface {
 	// DeleteUnused removes every unused token of the user (all purposes):
 	// the pending links stop working.
 	DeleteUnused(ctx context.Context, userID string) error
+	// LatestUnused returns the newest unused token of this user and
+	// purpose, or nil.
+	LatestUnused(ctx context.Context, userID, purpose string) (*types.UserEmailToken, error)
 }

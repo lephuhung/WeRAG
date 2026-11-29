@@ -92,3 +92,17 @@ func (r *userEmailTokenRepository) DeleteExpired(ctx context.Context, before tim
 func (r *userEmailTokenRepository) DeleteUnused(ctx context.Context, userID string) error {
 	return r.db.WithContext(ctx).Where("user_id = ? AND used_at IS NULL", userID).Delete(&types.UserEmailToken{}).Error
 }
+
+// LatestUnused returns the newest unused token of this user and purpose, or nil.
+func (r *userEmailTokenRepository) LatestUnused(ctx context.Context, userID, purpose string) (*types.UserEmailToken, error) {
+	var row types.UserEmailToken
+	err := r.db.WithContext(ctx).Where("user_id = ? AND purpose = ? AND used_at IS NULL", userID, purpose).
+		Order("created_at DESC").Limit(1).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}

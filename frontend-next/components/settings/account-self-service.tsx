@@ -23,6 +23,7 @@ import { FieldLabel } from "@/components/settings/field";
 import { Notice } from "@/components/settings/notice";
 import { useToast } from "@/components/toast";
 import { userErrorMessage } from "@/lib/user-error";
+import { formatDateTime } from "@/lib/datetime";
 
 /* Backend messages (English sentinels) → UI strings. */
 export function accountErrorKey(e: unknown): LocaleKey | null {
@@ -74,7 +75,7 @@ function useTwoFactor(active: boolean): boolean {
 }
 
 function ChangeEmail() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const auth = useAuth();
   const hasPassword = useHasPassword();
   const [open, setOpen] = useState(false);
@@ -96,8 +97,15 @@ function ChangeEmail() {
       setPassword("");
       setCode("");
     } catch (e) {
-      const key = accountErrorKey(e);
-      setError(key ? t(key) : userErrorMessage(e, t, "common.error"));
+      const refusal = accountDeletionRefusal(e);
+      const until = (e instanceof ApiError
+        ? ((e.payload as { error?: { details?: { until?: unknown } } } | undefined)?.error?.details?.until)
+        : undefined) as string | undefined;
+      if (refusal?.reason === "revert_pending") setError(t("acctSelf.err.revertPending", { time: formatDateTime(until ?? "", locale) }));
+      else {
+        const key = accountErrorKey(e);
+        setError(key ? t(key) : userErrorMessage(e, t, "common.error"));
+      }
     } finally {
       setBusy(false);
     }

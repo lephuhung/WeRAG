@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/mail"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 
@@ -31,6 +34,19 @@ var (
 	ErrEmailChangeTwoFactor      = errors.New("a valid two-factor code (or recovery code) is required")
 	ErrAccountHasPassword        = errors.New("this account has a password; confirm the deletion with it")
 )
+
+// EmailChangeRevertPendingError refuses a new email change while the
+// revert link of the previous one still works: otherwise a second change
+// (to an address the intruder controls) would void the link mailed to the
+// owner's old address.
+type EmailChangeRevertPendingError struct {
+	Until time.Time
+}
+
+func (e *EmailChangeRevertPendingError) Error() string {
+	return "the previous email change can still be reverted until " + formatDateTimeVN(e.Until) +
+		"; a new change is possible after that"
+}
 
 // EmailChange is the result of a confirmed (or reverted) change of address.
 type EmailChange struct {
@@ -77,6 +93,11 @@ func (s *AccountEmailService) RequestEmailChange(ctx context.Context, userID, ne
 	if user.TwoFactorEnabled && !verifySecondFactor(user, totpCode) {
 		return "", ErrEmailChangeTwoFactor
 	}
+	if pending, err := s.tokens.LatestUnused(ctx, user.ID, types.EmailTokenRevertEmail); err != nil {
+		return "", err
+	} else if pending != nil && s.now().Before(pending.ExpiresAt) {
+		return "", &EmailChangeRevertPendingError{Until: pending.ExpiresAt}
+	}
 	if err := s.mailSendable(ctx); err != nil {
 		return "", err
 	}
@@ -110,9 +131,10 @@ func (s *AccountEmailService) staleSignup(u *types.User) bool {
 }
 
 // emailTaken reports whether another live account uses addr (any case). A
-// stale never-confirmed sign-up does not count; it is returned so the
+// stale never-confirmed sign-up does not count (with anyUnverified, no
+// never-confirmed sign-up counts, whatever its age); it is returned so the
 // caller can release the address.
-func (s *AccountEmailService) emailTaken(ctx context.Context, addr, selfID string) (bool, *types.User, error) {
+func (s *AccountEmailService) emailTaken(ctx context.Context, addr, selfID string, anyUnverified ...bool) (bool, *types.User, error) {
 	other, err := s.users.GetUserByEmail(ctx, addr)
 	if err != nil && !isUserLookupNotFound(err) {
 		return false, nil, err
@@ -120,7 +142,7 @@ func (s *AccountEmailService) emailTaken(ctx context.Context, addr, selfID strin
 	if other == nil || other.ID == selfID {
 		return false, nil, nil
 	}
-	if s.staleSignup(other) {
+	if s.staleSignup(other) || (len(anyUnverified) > 0 && anyUnverified[0] && other.EmailVerifiedAt == nil) {
 		return false, other, nil
 	}
 	return true, nil, nil
@@ -143,10 +165,13 @@ func (s *AccountEmailService) releaseStaleAddress(ctx context.Context, stale *ty
 	return s.users.DeleteUser(ctx, stale.ID)
 }
 
-// moveAccount sets the address of user (confirmed), revokes every session
-// and withdraws the other pending links.
-func (s *AccountEmailService) moveAccount(ctx context.Context, user *types.User, addr string) error {
-	taken, stale, err := s.emailTaken(ctx, addr, user.ID)
+// moveAccount sets the address of user (confirmed) and revokes every
+// session. reverting: the account returns to its owner's old address — any
+// never-confirmed sign-up holding it is released whatever its age, and the
+// password is replaced by a random one, so the owner sets a new one
+// through the restored mailbox (whoever changed the address knew it).
+func (s *AccountEmailService) moveAccount(ctx context.Context, user *types.User, addr string, reverting bool) error {
+	taken, stale, err := s.emailTaken(ctx, addr, user.ID, reverting)
 	if err != nil {
 		return err
 	}
@@ -160,6 +185,17 @@ func (s *AccountEmailService) moveAccount(ctx context.Context, user *types.User,
 	user.Email = addr
 	user.EmailVerifiedAt = &now
 	user.UpdatedAt = now
+	if reverting {
+		raw := make([]byte, 32)
+		if _, err := rand.Read(raw); err != nil {
+			return err
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(hex.EncodeToString(raw)), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		user.PasswordHash = string(hash)
+	}
 	if err := s.users.UpdateUser(ctx, user); err != nil {
 		return err
 	}
@@ -190,7 +226,7 @@ func (s *AccountEmailService) ConfirmEmailChange(ctx context.Context, token, pas
 		return nil, ErrEmailChangeBadPassword
 	}
 	old := user.Email
-	if err := s.moveAccount(ctx, user, addr); err != nil {
+	if err := s.moveAccount(ctx, user, addr, false); err != nil {
 		return nil, err
 	}
 	// spent after the move: a concurrent confirm of the same link moved
@@ -229,8 +265,9 @@ func (s *AccountEmailService) mailRevertLink(ctx context.Context, user *types.Us
 }
 
 // RevertEmailChange applies the link mailed to the old address: the
-// account moves back there (confirmed), every session is revoked and every
-// pending link withdrawn.
+// account moves back there (confirmed), its password is replaced by a
+// random one (reset it through the restored mailbox), every session is
+// revoked and every pending link withdrawn.
 func (s *AccountEmailService) RevertEmailChange(ctx context.Context, token string) (*EmailChange, error) {
 	row, user, err := s.lookupToken(ctx, types.EmailTokenRevertEmail, token)
 	if err != nil {
@@ -241,7 +278,7 @@ func (s *AccountEmailService) RevertEmailChange(ctx context.Context, token strin
 		return nil, ErrEmailTokenInvalid
 	}
 	current := user.Email
-	if err := s.moveAccount(ctx, user, old); err != nil {
+	if err := s.moveAccount(ctx, user, old, true); err != nil {
 		return nil, err
 	}
 	if err := s.spendToken(ctx, row); err != nil && !errors.Is(err, ErrEmailTokenInvalid) {
@@ -312,7 +349,7 @@ func emailChangedNotice(username, addr, revertLink string) emailContent {
 		Greeting: "Chào " + username + ",",
 		Intro: "Tài khoản của bạn vừa được chuyển sang địa chỉ email " + addr + "; mọi phiên đăng nhập cũ đã bị đăng xuất. " +
 			"Nếu không phải bạn thực hiện, nhấn nút dưới đây để chuyển tài khoản về địa chỉ này (liên kết có hiệu lực trong " +
-			"72 giờ), rồi đặt lại mật khẩu.",
+			"72 giờ). Mật khẩu cũ khi đó bị huỷ: hãy đặt mật khẩu mới bằng \"Quên mật khẩu\" với địa chỉ này.",
 		Outro:    "Nếu chính bạn đã đổi email, hãy bỏ qua thư này.",
 		LinkText: "Đây không phải tôi — chuyển về địa chỉ cũ",
 		Link:     revertLink,

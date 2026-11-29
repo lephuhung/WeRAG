@@ -425,9 +425,14 @@ type confirmEmailChangeRequest struct {
 
 // changeEmailError maps the change-email errors.
 func changeEmailError(err error) *errors.AppError {
+	var pending *service.EmailChangeRevertPendingError
 	switch {
 	case stderrors.Is(err, service.ErrEmailChangeTaken):
 		return errors.NewConflictError(err.Error())
+	case stderrors.As(err, &pending):
+		return errors.NewConflictError(err.Error()).WithDetails(map[string]any{
+			"reason": "revert_pending", "until": pending.Until,
+		})
 	case stderrors.Is(err, service.ErrEmailChangeInvalidAddress), stderrors.Is(err, service.ErrEmailChangeSame),
 		stderrors.Is(err, service.ErrEmailChangeBadPassword), stderrors.Is(err, service.ErrEmailChangeNoPassword),
 		stderrors.Is(err, service.ErrEmailChangeTwoFactor), stderrors.Is(err, service.ErrAccountHasPassword):
