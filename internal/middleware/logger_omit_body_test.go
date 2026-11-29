@@ -45,3 +45,30 @@ func TestLoggerOmitsFlaggedRequestBody(t *testing.T) {
 		t.Fatalf("other request bodies should still be logged:\n%s", out.String())
 	}
 }
+
+// A response carrying personal data (a refund's bank account) is flagged
+// the same way and left out of the access log.
+func TestLoggerOmitsFlaggedResponseBody(t *testing.T) {
+	var out bytes.Buffer
+	logger.SetOutput(&out)
+	defer logger.SetOutput(os.Stdout)
+
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.Use(Logger())
+	r.GET("/r/:kind", func(c *gin.Context) {
+		if c.Param("kind") == "private" {
+			c.Set(types.LogOmitResponseBodyContextKey.String(), true)
+		}
+		c.JSON(http.StatusOK, gin.H{"account_no": "ACCT-" + c.Param("kind")})
+	})
+	for _, k := range []string{"private", "plain"} {
+		r.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/r/"+k, nil))
+	}
+	if strings.Contains(out.String(), "ACCT-private") {
+		t.Fatalf("flagged response body was logged:\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "ACCT-plain") {
+		t.Fatalf("other response bodies should still be logged:\n%s", out.String())
+	}
+}

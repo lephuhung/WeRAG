@@ -28,6 +28,9 @@ var (
 	ErrAccountDeleteSystemAdmin = errors.New("a SuperAdmin account cannot be deleted; revoke the SuperAdmin role first")
 	// ErrAccountNotFound: no live account with this id.
 	ErrAccountNotFound = errors.New("account not found")
+	// ErrAccountDeleteOpenRefund: a refund of the person's own package is
+	// waiting (requested, or approved with money held for them).
+	ErrAccountDeleteOpenRefund = errors.New("đang có yêu cầu hoàn tiền chưa xong")
 )
 
 // AccountDeleteSoleAdminError refuses the deletion of the only Owner, or
@@ -168,6 +171,18 @@ func (s *AccountDeletionService) deletableUser(ctx context.Context, db *gorm.DB,
 	}
 	if user.IsSystemAdmin {
 		return nil, nil, ErrAccountDeleteSystemAdmin
+	}
+	// money may be owed to the person: the refund must be finished first
+	if db.Migrator().HasTable(&types.UsageRefund{}) {
+		var open int64
+		if err := db.Model(&types.UsageRefund{}).
+			Where("scope_type = ? AND scope_id = ? AND status IN ?", types.UsageScopeUser, userID, types.UsageRefundOpenStatuses).
+			Count(&open).Error; err != nil {
+			return nil, nil, err
+		}
+		if open > 0 {
+			return nil, nil, ErrAccountDeleteOpenRefund
+		}
 	}
 	var memberships []types.TenantMember
 	if err := db.Where("user_id = ? AND status = ?", userID, types.TenantMemberStatusActive).
@@ -532,6 +547,14 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 			"DELETE FROM tenant_invitations WHERE invitee_user_id = ? AND status = ?", []any{userID, string(types.TenantInvitationStatusPending)}},
 		{"kb_invitations", "kb_invitations", []string{"recipient_user_id", "status"},
 			"DELETE FROM kb_invitations WHERE recipient_user_id = ? AND status = ?", []any{userID, string(types.KBInvitationStatusPending)}},
+
+		// refunds: the bank details the person gave go; the amounts and
+		// transfer references stay (accounting)
+		{"usage_refunds", "usage_refunds", []string{"payout_set_by", "payout_account_no"},
+			"UPDATE usage_refunds SET payout_bank_name = '', payout_account_no = '', payout_account_name = '' " +
+				"WHERE (scope_type = 'user' AND scope_id = ?) OR payout_set_by = ?", []any{userID, userID}},
+		{"usage_refund_messages", "usage_refund_messages", []string{"author_id", "account_no"},
+			"UPDATE usage_refund_messages SET bank_name = '', account_no = '', account_name = '' WHERE author_id = ?", []any{userID}},
 
 		// personal choices and feedback
 		{"user_resource_favorites", "user_resource_favorites", []string{"user_id"}, "DELETE FROM user_resource_favorites WHERE user_id = ?", []any{userID}},

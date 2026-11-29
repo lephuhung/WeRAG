@@ -543,6 +543,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(startEmailExpiryReminders))
 	must(container.Invoke(startLegalRequestNotices))
 	must(container.Invoke(startPackageExpiryNotices))
+	must(container.Invoke(startRefundPayoutPurge))
 	must(container.Invoke(registerAbbreviationNoticeCleanup))
 
 	// Chat pipeline components for processing chat requests
@@ -1895,6 +1896,16 @@ func startEmailExpiryReminders(n *service.EmailNotifier, cleaner interfaces.Reso
 	cleaner.RegisterWithName("EmailExpiryReminders", func() error {
 		stop()
 		n.Wait()
+		return nil
+	})
+}
+
+// startRefundPayoutPurge clears, once a day, the bank details of refunds
+// closed more than types.UsageRefundPayoutRetentionDays ago.
+func startRefundPayoutPurge(refunds interfaces.UsageRefundService, cleaner interfaces.ResourceCleaner) {
+	stop := service.StartRefundPayoutPurge(refunds, 24*time.Hour)
+	cleaner.RegisterWithName("RefundPayoutPurge", func() error {
+		stop()
 		return nil
 	})
 }

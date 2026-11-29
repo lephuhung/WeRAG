@@ -20,6 +20,9 @@ const (
 	// the request body carries a secret the field-name redaction cannot
 	// see; the request logger then leaves the body out.
 	LogOmitRequestBodyContextKey ContextKey = "LogOmitRequestBody"
+	// LogOmitResponseBodyContextKey: the same for the response body (it
+	// carries personal data, e.g. a refund's bank account and messages).
+	LogOmitResponseBodyContextKey ContextKey = "LogOmitResponseBody"
 	// LoggerContextKey is the context key for logger
 	LoggerContextKey ContextKey = "Logger"
 	// UserContextKey is the context key for user information

@@ -263,7 +263,10 @@ func Logger() gin.HandlerFunc {
 			logMsg = logMsg.WithField("request_body", secutils.SanitizeForLog(requestBody))
 		}
 
-		// Thêm response body (nếu có)
+		// Thêm response body (nếu có), trừ khi handler báo body chứa dữ liệu cá nhân
+		if c.GetBool(types.LogOmitResponseBodyContextKey.String()) {
+			responseBodyStr = ""
+		}
 		if responseBodyStr != "" {
 			logMsg = logMsg.WithField("response_body", secutils.SanitizeForLog(responseBodyStr))
 		}

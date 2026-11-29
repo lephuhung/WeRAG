@@ -1,9 +1,11 @@
 package router
 
 import (
+	"bytes"
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
@@ -11,6 +13,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/config"
 	"github.com/Tencent/WeKnora/internal/handler"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/middleware"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -107,5 +110,40 @@ func TestRefundRoutesAccess(t *testing.T) {
 	serveRefundRoute(t, stub, admin, http.MethodGet, "/api/v1/billing/refunds?scope=tenant", "")
 	if want := []string{"request WRTEN u-admin+tenantadmin", "mine tenant:10003 u-admin+tenantadmin"}; strings.Join(stub.calls, "|") != strings.Join(want, "|") {
 		t.Fatalf("calls = %v, want %v", stub.calls, want)
+	}
+}
+
+func (s *refundStub) PostMessage(_ context.Context, a types.UsageRefundActor, id string, in types.UsageRefundMessageInput) (*types.UsageRefundView, error) {
+	s.rec("message "+id, a)
+	return &types.UsageRefundView{UsageRefund: &types.UsageRefund{ID: id, PayoutAccountNo: in.AccountNo}}, nil
+}
+
+// Refund requests and answers carry bank accounts and free text: the access
+// log keeps neither body.
+func TestRefundRoutesKeepBodiesOutOfTheAccessLog(t *testing.T) {
+	var out bytes.Buffer
+	logger.SetOutput(&out)
+	defer logger.SetOutput(os.Stdout)
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(middleware.Logger(), middleware.ErrorHandler())
+	stub := &refundStub{}
+	RegisterRefundRoutes(engine.Group("/api/v1"), handler.NewUsageRefundHandler(stub), &rbacGuards{cfg: &config.Config{}})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/billing/refunds/r1/messages",
+		strings.NewReader(`{"body":"riêng-tư","account_no":"5210192524","bank_name":"BIDV","account_name":"A"}`))
+	req.Header.Set("Content-Type", "application/json")
+	ctx := context.WithValue(req.Context(), types.TenantIDContextKey, uint64(10003))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, "u-me")
+	ctx = types.WithCaller(ctx, types.Caller{TenantID: 10003, UserID: "u-me", Role: types.TenantRoleMember})
+	rec := httptest.NewRecorder()
+	engine.ServeHTTP(rec, req.WithContext(ctx))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "5210192524") {
+		t.Fatalf("message = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(out.String(), "refunds/r1/messages") {
+		t.Fatalf("the request was not logged at all:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "5210192524") || strings.Contains(out.String(), "riêng-tư") {
+		t.Fatalf("refund bodies were logged:\n%s", out.String())
 	}
 }

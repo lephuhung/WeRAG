@@ -234,6 +234,8 @@ func deletionError(err error) *errors.AppError {
 		})
 	case stderrors.Is(err, service.ErrAccountDeleteSystemAdmin):
 		return errors.NewForbiddenError(err.Error()).WithDetails(map[string]any{"reason": "system_admin"})
+	case stderrors.Is(err, service.ErrAccountDeleteOpenRefund):
+		return errors.NewConflictError(err.Error()).WithDetails(map[string]any{"reason": "refund_open"})
 	case stderrors.Is(err, service.ErrAccountNotFound):
 		return errors.NewNotFoundError(err.Error())
 	default:
