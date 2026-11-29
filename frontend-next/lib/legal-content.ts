@@ -51,7 +51,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "3. Xử lý bằng trí tuệ nhân tạo",
         paragraphs: [
-          "Trên dịch vụ weRAG do chúng tôi cung cấp, nhận dạng chữ (OCR), kiểm tra chính tả và một số trợ lý chạy trên máy chủ do chúng tôi vận hành. Các trợ lý cơ bản (Suy luận, Suy luận nâng cao, Soạn thảo văn bản, Trả lời nhanh, Tư vấn doanh nghiệp nhỏ – thuế) dùng mô hình ngôn ngữ của DeepSeek qua API: câu hỏi, lịch sử trò chuyện gần đây và các đoạn tài liệu liên quan được gửi tới máy chủ của DeepSeek ở nước ngoài để tạo câu trả lời, theo điều khoản API của DeepSeek. Nội dung trò chuyện dùng để huấn luyện (mục 2) chỉ phục vụ mô hình của chính weRAG; nội dung tài liệu của bạn không được bán hay chia sẻ để huấn luyện mô hình của bên khác. Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
+          "Trên dịch vụ weRAG do chúng tôi cung cấp, nhận dạng chữ (OCR), kiểm tra chính tả và một số trợ lý chạy trên máy chủ do chúng tôi vận hành. Các trợ lý cơ bản (Suy luận, Suy luận nâng cao, Soạn thảo văn bản, Trả lời nhanh, Tư vấn doanh nghiệp nhỏ – thuế) dùng mô hình ngôn ngữ của DeepSeek qua API: câu hỏi, lịch sử trò chuyện gần đây, ghi nhớ liên quan, nội dung văn bản bạn đang soạn hoặc tệp đính kèm, và các đoạn tài liệu liên quan được gửi tới máy chủ của DeepSeek ở nước ngoài để tạo câu trả lời. DeepSeek xử lý phần nội dung này theo điều khoản API của họ. Nội dung trò chuyện dùng để huấn luyện (mục 2) chỉ phục vụ mô hình của chính weRAG; chúng tôi không bán hay cung cấp nội dung tài liệu của bạn để bên khác huấn luyện mô hình (việc DeepSeek xử lý phần nội dung được gửi tới họ theo điều khoản API của DeepSeek, như nêu ở trên). Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
           "Khi tính năng tìm kiếm web được bật, một câu truy vấn ngắn được tạo từ yêu cầu của bạn (không phải toàn bộ tài liệu) được gửi tới dịch vụ tìm kiếm đã cấu hình.",
         ],
       },
@@ -76,7 +76,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
         paragraphs: [
           `Dữ liệu được giữ trong thời gian tài khoản còn hoạt động. Khi bạn xóa cuộc trò chuyện hoặc tài liệu, dữ liệu đó không còn truy cập được qua dịch vụ.`,
           "Bạn tự xóa tài khoản trong mục Tài khoản. Khi đó các cuộc trò chuyện, tệp đính kèm, ghi nhớ, thông báo và phiên đăng nhập của bạn bị xóa hẳn, kể cả tệp gốc trong kho lưu trữ; kho tri thức của tổ chức chỉ có mình bạn cũng bị xóa (trừ kho đang chia sẻ cho tổ chức khác hoặc công khai — trang xóa tài khoản cho biết trước). Tài khoản được ẩn danh nên email có thể đăng ký lại.",
-          "Nội dung trò chuyện của bạn cũng được gỡ khỏi dữ liệu huấn luyện trong vòng vài ngày sau khi tài khoản bị xóa. Nhật ký kỹ thuật thô của hệ thống tự hết hạn sau 30 ngày.",
+          "Nội dung trò chuyện của bạn cũng được gỡ khỏi kho dữ liệu huấn luyện trong vòng vài ngày sau khi tài khoản bị xóa; các bộ dữ liệu đã trích ra để huấn luyện trước thời điểm đó và các bản sao lưu cũ không được sửa lại mà hết hạn theo chu kỳ của chúng. Nhật ký kỹ thuật thô của hệ thống tự hết hạn sau 30 ngày.",
           "Sau khi xóa tài khoản, chúng tôi vẫn giữ đơn hàng, hóa đơn và nhật ký kiểm toán (có thể chứa email của bạn) theo nghĩa vụ kế toán và an ninh; tài liệu bạn đã đưa vào kho tri thức của một tổ chức thuộc về tổ chức đó. Các bản sao lưu cũ tự hết hạn theo chu kỳ sao lưu.",
         ],
       },
@@ -231,7 +231,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "3. AI processing",
         paragraphs: [
-          "On the weRAG service we provide, OCR, spell checking and some assistants run on servers we operate. The basic assistants (Reasoning, Advanced reasoning, Document drafting, Quick answers, Small-business tax advice) use DeepSeek's language model through its API: your question, recent conversation history and the relevant document passages are sent to DeepSeek's servers outside Vietnam to generate the answer, under DeepSeek's API terms. Conversation content used for training (section 2) serves only weRAG's own models; your document content is never sold or shared to train other parties' models. Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
+          "On the weRAG service we provide, OCR, spell checking and some assistants run on servers we operate. The basic assistants (Reasoning, Advanced reasoning, Document drafting, Quick answers, Small-business tax advice) use DeepSeek's language model through its API: your question, recent conversation history, relevant memory notes, the text of the document you are drafting or attached files, and the relevant document passages are sent to DeepSeek's servers outside Vietnam to generate the answer. DeepSeek processes that content under its own API terms. Conversation content used for training (section 2) serves only weRAG's own models; we never sell or supply your document content for other parties to train their models (DeepSeek processes the content sent to it under DeepSeek's API terms, as stated above). Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
           "When web search is enabled, a short search query derived from your request (not your whole document) is sent to the configured search service.",
         ],
       },
@@ -256,7 +256,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
         paragraphs: [
           `Data is kept while your account is active. When you delete a conversation or document, it is no longer accessible through the service.`,
           "You can delete your account yourself under Account. Your conversations, attachments, memory, notifications and sign-in sessions are then removed for good, including the original files in storage; knowledge bases of an organisation that has only you are deleted too (except ones shared with another organisation or public — the deletion page tells you first). The account is anonymised, so the email can be registered again.",
-          "Your conversation content is also removed from the training data within a few days of the account being deleted. Raw technical logs of the system expire after 30 days.",
+          "Your conversation content is also removed from the training data store within a few days of the account being deleted; training sets extracted before then and older backups are not rewritten but expire on their own schedule. Raw technical logs of the system expire after 30 days.",
           "After an account is deleted we keep orders, invoices and audit logs (which may contain your email) for accounting and security obligations; documents you added to an organisation's knowledge base belong to that organisation. Older backups expire on the backup schedule.",
         ],
       },
