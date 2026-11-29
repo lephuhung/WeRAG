@@ -281,6 +281,9 @@ export interface SystemAdminUser {
   /** When the address was confirmed; null = not yet. Only the user list
    * (/system/admin/users) carries it. */
   email_verified_at?: string | null;
+  /** Last successful sign-in (not a token refresh); null = never. Only the
+   * user list (/system/admin/users) carries it. */
+  last_login_at?: string | null;
   memberships?: SystemUserMembership[];
   /** Profile answers; work_unit is the đơn vị công tác given at sign-up. */
   preferences?: { work_unit?: string; [key: string]: unknown };
@@ -334,6 +337,10 @@ export interface ListSystemUsersResponse {
  * active (confirmed and not locked). */
 export type SystemUserStatus = "active" | "unverified" | "disabled";
 
+/** Filters of the user list: an account state, or "idle" = not locked and
+ * no sign-in for 90 days (never signed in counts from the creation). */
+export type SystemUserFilter = SystemUserStatus | "idle";
+
 export function systemUserStatus(u: Pick<SystemAdminUser, "is_active" | "email_verified_at">): SystemUserStatus {
   if (!u.is_active) return "disabled";
   return u.email_verified_at ? "active" : "unverified";
@@ -347,7 +354,7 @@ export function listSystemUsers(params?: {
   offset?: number;
   limit?: number;
   q?: string;
-  status?: SystemUserStatus;
+  status?: SystemUserFilter;
 }): Promise<ListSystemUsersResponse> {
   const qs = new URLSearchParams();
   if (params?.offset != null) qs.set("offset", String(params.offset));

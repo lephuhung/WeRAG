@@ -25,11 +25,12 @@ import {
   updateSystemUserRole,
   verifySystemUserEmail,
   type SystemAdminUser,
+  type SystemUserFilter,
   type SystemUserStatus,
 } from "@/lib/api/system";
 import type { TenantRole } from "@/lib/api/tenants";
 import { ApiError } from "@/lib/api-client";
-import { formatDate } from "@/lib/datetime";
+import { formatDate, formatDateTime } from "@/lib/datetime";
 import { userErrorMessage } from "@/lib/user-error";
 import { AdminDeleteUserButton } from "@/components/settings/admin-delete-user-button";
 
@@ -55,13 +56,32 @@ const ROLE_BADGE_STYLES: Record<TenantRole, string> = {
 /* Page size of the user list — the API is offset/limit based. */
 const USERS_PAGE_SIZE = 200;
 
-const STATUS_FILTERS: ("" | SystemUserStatus)[] = ["", "active", "unverified", "disabled"];
+const STATUS_FILTERS: ("" | SystemUserFilter)[] = ["", "active", "unverified", "disabled", "idle"];
 
 const STATUS_LABEL_KEYS = {
   active: "usrp.statusActive",
   unverified: "usrp.statusUnverified",
   disabled: "usrp.statusDisabled",
 } as const;
+
+const FILTER_LABEL_KEYS = { ...STATUS_LABEL_KEYS, idle: "usrp.filterIdle" } as const;
+
+type TFn = ReturnType<typeof useT>["t"];
+
+/* "5 phút trước", "3 ngày trước"… for the last sign-in; the exact time is
+ * in the tooltip. */
+function relativeAgo(iso: string, t: TFn, now: number = Date.now()): string {
+  const sec = Math.max(0, Math.floor((now - Date.parse(iso)) / 1000));
+  if (sec < 60) return t("usrp.agoJustNow");
+  const min = Math.floor(sec / 60);
+  if (min < 60) return t("usrp.agoMinutes", { n: min });
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return t("usrp.agoHours", { n: hours });
+  const days = Math.floor(hours / 24);
+  if (days < 30) return t("usrp.agoDays", { n: days });
+  if (days < 365) return t("usrp.agoMonths", { n: Math.floor(days / 30) });
+  return t("usrp.agoYears", { n: Math.floor(days / 365) });
+}
 
 const STATUS_BADGE_STYLES: Record<SystemUserStatus, string> = {
   active: "badge-success",
@@ -116,7 +136,7 @@ function RolePillToggle({
 }
 
 export default function SystemUsers() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const toast = useToast();
   const auth = useAuth();
   const [allowed, setAllowed] = useState<boolean | null>(null);
@@ -129,7 +149,7 @@ export default function SystemUsers() {
    * loading row instead of the (still unknown) empty state. */
   const [loaded, setLoaded] = useState(false);
   const [q, setQ] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"" | SystemUserStatus>("");
+  const [statusFilter, setStatusFilter] = useState<"" | SystemUserFilter>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<SystemAdminUser | null>(null);
@@ -149,7 +169,7 @@ export default function SystemUsers() {
 
   /* The filter is read through a ref so `load` keeps one identity (the
    * retry / after-action reloads call it with the current filter). */
-  const statusRef = useRef<"" | SystemUserStatus>("");
+  const statusRef = useRef<"" | SystemUserFilter>("");
   useEffect(() => {
     statusRef.current = statusFilter;
   }, [statusFilter]);
@@ -427,7 +447,7 @@ export default function SystemUsers() {
               onClick={() => setStatusFilter(f)}
               className="px-3 py-1.5 text-[13px]"
             >
-              {f ? t(STATUS_LABEL_KEYS[f]) : t("usrp.filterAll")}
+              {f ? t(FILTER_LABEL_KEYS[f]) : t("usrp.filterAll")}
             </Pill>
           ))}
         </PillGroup>
@@ -454,11 +474,12 @@ export default function SystemUsers() {
           },
           { key: "status", header: t("usrp.colStatus"), className: "w-44" },
           { key: "created", header: t("usrp.colCreated"), className: "w-32" },
+          { key: "lastLogin", header: t("usrp.colLastLogin"), className: "w-36" },
           { key: "actions", header: t("users.actions"), className: "w-[400px]", align: "right" },
         ]}
         rows={users}
         rowKey={(u) => u.id}
-        minWidth="min-w-[1140px]"
+        minWidth="min-w-[1280px]"
         loading={!loaded || loading}
         loadingLabel={t("common.loading")}
         emptyLabel={t("usrp.empty")}
@@ -555,6 +576,15 @@ export default function SystemUsers() {
                 <span className="caption text-muted">
                   {u.created_at ? formatDate(u.created_at) : "—"}
                 </span>
+              </td>
+              <td className="px-5 py-3.5 align-middle whitespace-nowrap">
+                {u.last_login_at ? (
+                  <span className="caption text-muted" title={formatDateTime(u.last_login_at, locale)}>
+                    {relativeAgo(u.last_login_at, t)}
+                  </span>
+                ) : (
+                  <span className="caption text-muted-soft">{t("usrp.neverLoggedIn")}</span>
+                )}
               </td>
               <td
                 className="px-5 py-3.5 align-middle text-right whitespace-nowrap"
