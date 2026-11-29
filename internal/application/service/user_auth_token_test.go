@@ -442,3 +442,24 @@ func TestRefreshTokenRejectsDisabledUser(t *testing.T) {
 		t.Fatalf("revoked users = %v, want the disabled user's tokens revoked", tokenRepo.revokedUserIDs)
 	}
 }
+
+func (*stubAuthTokenRepo) ListLiveTokens(context.Context, string, time.Time) ([]*types.AuthToken, error) {
+	return nil, nil
+}
+func (*stubAuthTokenRepo) RevokeSession(context.Context, string, string) (int64, error) {
+	return 0, nil
+}
+
+// RevokeOtherSessions counts as a revocation of the user (ChangePassword
+// keeps only the caller's own session).
+func (s *stubAuthTokenRepo) RevokeOtherSessions(_ context.Context, userID string, _ ...string) (int64, error) {
+	s.revokedUserIDs = append(s.revokedUserIDs, userID)
+	return 0, nil
+}
+func (*stubAuthTokenRepo) TouchToken(context.Context, string, time.Time, time.Time) error { return nil }
+
+func (*stubAuthTokenRepo) RevokeLegacyTokens(context.Context, string) (int64, error) { return 0, nil }
+
+func (*stubAuthTokenRepo) RotateRefreshToken(context.Context, string, ...*types.AuthToken) (bool, error) {
+	return true, nil
+}

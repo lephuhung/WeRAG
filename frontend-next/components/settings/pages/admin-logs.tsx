@@ -44,8 +44,14 @@ const DANGER_ACTIONS = new Set([
   "system.queue_task_deleted",
   "system.queue_task_cancelled",
   "system.queue_archived_purged",
+  "auth.login_locked",
+  "auth.2fa_disabled",
 ]);
 const WARN_ACTIONS = new Set([
+  "auth.login_failed",
+  "auth.password_changed",
+  "auth.password_reset",
+  "auth.sessions_revoked",
   "system.admin_revoked",
   "system.setting_changed",
   "system.queue_task_retried",

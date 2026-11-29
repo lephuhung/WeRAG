@@ -2,7 +2,7 @@
  * i18n `t()` fallbacks are replaced with plain strings — callers should map
  * ApiError.message through useT() where a localized string is wanted.
  */
-import { apiGet, apiPost, apiPut, apiUpload } from "@/lib/api-client";
+import { apiDel, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api-client";
 
 // ---- request/response types ----------------------------------------------
 
@@ -456,6 +456,32 @@ export async function changePassword(
   } catch (error) {
     return { success: false, message: resolveChangePasswordError(error) };
   }
+}
+
+/* Sign-in sessions (devices) of the caller: GET /auth/sessions lists the
+ * live ones, the current first; the others can be signed out one by one or
+ * all at once. These throw ApiError (callers show userErrorMessage). */
+export interface AuthSession {
+  id: string;
+  user_agent: string;
+  ip_address: string;
+  created_at: string;
+  last_active_at: string;
+  expires_at: string;
+  current: boolean;
+}
+
+export async function listSessions(): Promise<AuthSession[]> {
+  const res = await apiGet<{ success: boolean; data?: AuthSession[] }>("/api/v1/auth/sessions");
+  return res.data ?? [];
+}
+
+export function revokeSession(id: string): Promise<{ success: boolean; current?: boolean }> {
+  return apiDel(`/api/v1/auth/sessions/${encodeURIComponent(id)}`);
+}
+
+export function revokeOtherSessions(): Promise<{ success: boolean; revoked?: number }> {
+  return apiPost("/api/v1/auth/sessions/revoke-others", {});
 }
 
 export async function validateToken(): Promise<{

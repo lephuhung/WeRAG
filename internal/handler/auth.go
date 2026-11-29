@@ -45,6 +45,8 @@ type AuthHandler struct {
 	// accountEmail mails the sign-up activation link; nil (legacy test
 	// fixtures) means accounts are created confirmed.
 	accountEmail *service.AccountEmailService
+	// security audits device sign-ins (optional; UseAuthSecurity).
+	security *service.AuthSecurity
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services
@@ -257,10 +259,23 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	// Call service to authenticate user
 	response, err := h.userService.Login(ctx, &req)
+	var locked *service.LoginLockedError
+	if stderrors.As(err, &locked) {
+		logger.Warnf(ctx, "Login refused: temporarily locked")
+		writeLoginLocked(c, locked)
+		return
+	}
+	var busy *service.LoginBusyError
+	if stderrors.As(err, &busy) {
+		logger.Warnf(ctx, "Login refused: attempts still in flight")
+		writeLoginBusy(c, busy)
+		return
+	}
 	if err != nil {
+		// the credentials were not judged (database / token store down):
+		// a server error, not "wrong password"
 		logger.Errorf(ctx, "Failed to login user: %v", err)
-		appErr := errors.NewUnauthorizedError("Login failed").WithDetails(err.Error())
-		c.Error(appErr)
+		c.Error(errors.NewInternalServerError("Login failed, please try again"))
 		return
 	}
 
@@ -835,6 +850,10 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	// Change password. Policy is enforced in the service after the old
 	// password is verified so a wrong current credential is not masked
 	// by a complexity error.
+	// the caller's own session stays signed in; every other is revoked
+	if bearer := requestBearerToken(c); bearer != "" {
+		ctx = service.WithCurrentSession(ctx, h.userService.CurrentSessionKey(ctx, user.ID, bearer))
+	}
 	err = h.userService.ChangePassword(ctx, user.ID, req.OldPassword, req.NewPassword)
 	if err != nil {
 		switch {
@@ -936,6 +955,10 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		return
 	}
 
+	// without a refresh token the new pair continues the bearer's session
+	if bearer := requestBearerToken(c); bearer != "" {
+		ctx = service.WithCurrentSession(ctx, h.userService.CurrentSessionKey(ctx, user.ID, bearer))
+	}
 	resp, err := h.userService.SwitchTenant(ctx, user, req.TenantID, req.RefreshToken)
 	if err != nil {
 		logger.Errorf(ctx, "SwitchTenant failed user=%s target=%d: %v", user.ID, req.TenantID, err)

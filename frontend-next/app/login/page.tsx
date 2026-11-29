@@ -110,6 +110,22 @@ function LoginForm() {
         setError(t("auth.emailNotVerified"));
         return;
       }
+      if (result.loginLockedMinutes) {
+        setError(t("auth.loginLocked", { minutes: result.loginLockedMinutes }));
+        return;
+      }
+      if (result.loginBusy) {
+        setError(t("auth.loginBusyRetry"));
+        return;
+      }
+      if (result.tooManyRequests) {
+        setError(t("err.tooMany"));
+        return;
+      }
+      if (result.serverError) {
+        setError(t("err.server"));
+        return;
+      }
       setError(
         result.error === "Invalid email or password"
           ? t("auth.loginInvalid")

@@ -190,6 +190,31 @@ var registry = map[string]settingSpec{
 			"cho tới khi mở liên kết; tránh người dùng điền sai email. Cần cấu hình SMTP (email.*) và FRONTEND_BASE_URL; khi SMTP chưa sẵn sàng, tài khoản mới được tạo như đã xác nhận. " +
 			"Tài khoản do quản trị viên tạo, tài khoản OIDC và tài khoản có từ trước không bị ảnh hưởng.",
 	},
+	LoginMaxFailuresSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginMaxFailures),
+		Category: "auth",
+		Description: "Số lần đăng nhập sai (sai mật khẩu hoặc sai mã xác thực hai bước) vào một địa chỉ email từ cùng một mạng (IP; IPv6 theo dải /64) trước khi tạm khoá đăng nhập của email đó từ mạng đó. " +
+			"Từ 3 đến 50, mặc định 5. Người ở mạng khác vẫn đăng nhập được, nên kẻ lạ không khoá được chủ tài khoản; lưu ý cả văn phòng sau một NAT là một mạng. " +
+			"Địa chỉ không có tài khoản cũng bị đếm như vậy, để không lộ địa chỉ nào có tài khoản. Có hiệu lực ngay.",
+	},
+	LoginMaxFailuresAccountSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginMaxFailuresAccount),
+		Category: "auth",
+		Description: "Số lần đăng nhập sai vào một địa chỉ email từ mọi mạng cộng lại trước khi tạm khoá email đó ở mọi nơi (chống dò mật khẩu từ nhiều IP). " +
+			"Từ 10 đến 1000, mặc định 50; không nhỏ hơn giới hạn theo mạng. Có hiệu lực ngay.",
+	},
+	LoginLockMinutesSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginLockMinutes),
+		Category: "auth",
+		Description: "Thời gian tạm khoá đăng nhập (phút) sau khi nhập sai quá số lần cho phép; cũng là khoảng thời gian các lần sai được đếm dồn. " +
+			"Từ 1 đến 1440, mặc định 15. Đăng nhập đúng hoặc đặt lại mật khẩu qua email thì xoá bộ đếm. Có hiệu lực ngay.",
+	},
 	"auth.complex_password_enabled": {
 		Type:     "bool",
 		EnvName:  "WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED",
@@ -1878,6 +1903,20 @@ func validateRegistryEntry(key string, rawValue any) error {
 			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
 				return errors.New("the webhook secret may only contain letters, digits, '-' and '_'")
 			}
+		}
+	case LoginMaxFailuresSettingKey, LoginMaxFailuresAccountSettingKey, LoginLockMinutesSettingKey:
+		var v int64
+		raw, err := encodeForType("int", rawValue)
+		ok := err == nil && json.Unmarshal(raw, &v) == nil
+		lo, hi := int64(3), int64(50)
+		switch key {
+		case LoginLockMinutesSettingKey:
+			lo, hi = 1, 24*60
+		case LoginMaxFailuresAccountSettingKey:
+			lo, hi = 10, 1000
+		}
+		if !ok || v < lo || v > hi {
+			return fmt.Errorf("the value must be %d to %d", lo, hi)
 		}
 	case types.BillingOrderTTLMinutesSettingKey:
 		// a bank transfer needs a few minutes; a week is the most an order

@@ -120,6 +120,9 @@ type userService struct {
 	systemSettingSvc interfaces.SystemSettingService
 	// usagePlans grants new accounts the sign-up package (optional).
 	usagePlans interfaces.UsagePlanService
+	// security: login throttle, account audit rows and security notices
+	// (optional; nil-safe).
+	security *AuthSecurity
 }
 
 // NewUserService creates a new user service instance
@@ -131,8 +134,10 @@ func NewUserService(
 	memberService interfaces.TenantMemberService,
 	systemSettingSvc interfaces.SystemSettingService,
 	usagePlans interfaces.UsagePlanService,
+	security *AuthSecurity,
 ) interfaces.UserService {
 	return &userService{
+		security:         security,
 		usagePlans:       usagePlans,
 		userRepo:         userRepo,
 		tokenRepo:        tokenRepo,
@@ -262,24 +267,53 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 // Login authenticates a user and returns tokens
 func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*types.LoginResponse, error) {
 	logger.Info(ctx, "Start user login")
+	// The attempt takes its throttle slot before the account is looked up
+	// (a locked identifier is refused the same whether or not it has an
+	// account) and before the password is checked (a parallel burst cannot
+	// slip past the budget). Every path below ends it: Failed, Succeeded,
+	// or the deferred Release.
+	attempt, err := s.security.BeginLogin(ctx, req.Email)
+	if err != nil {
+		logger.Warn(ctx, "Login refused: identifier temporarily locked")
+		return nil, err
+	}
+	defer attempt.Release(ctx)
+	invalid := &types.LoginResponse{
+		Success: false,
+		Message: "Invalid email or password",
+	}
 	// Get user by email
 	user, err := s.userRepo.GetUserByEmail(ctx, req.Email)
-	if err != nil {
+	if err != nil && !isUserLookupNotFound(err) {
+		// the database, not the caller, failed: no failure is counted
 		logger.Errorf(ctx, "Failed to get user by email: %v", err)
-		return &types.LoginResponse{
-			Success: false,
-			Message: "Invalid email or password",
-		}, nil
+		return nil, fmt.Errorf("look up account: %w", err)
 	}
-	if user == nil {
+	if err != nil || user == nil {
 		logger.Warn(ctx, "User not found for email")
-		return &types.LoginResponse{
-			Success: false,
-			Message: "Invalid email or password",
-		}, nil
+		// same bcrypt cost and the same failure count as a wrong password
+		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(req.Password))
+		if lockErr := attempt.Failed(ctx, nil, "password"); lockErr != nil {
+			return nil, lockErr
+		}
+		return invalid, nil
 	}
 
-	// Check if user is active
+	// Verify password
+	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password))
+	if err != nil {
+		logger.Warn(ctx, "Password verification failed")
+		if lockErr := attempt.Failed(ctx, user, "password"); lockErr != nil {
+			return nil, lockErr
+		}
+		return invalid, nil
+	}
+	logger.Info(ctx, "Password verification successful")
+
+	// A disabled account is told only after the right password, like the
+	// unconfirmed address below: from an address alone a stranger gets the
+	// same "invalid email or password" (and the same failure count) for a
+	// disabled, an active and an unknown account.
 	if !user.IsActive {
 		logger.Warn(ctx, "User account is disabled")
 		return &types.LoginResponse{
@@ -287,17 +321,6 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 			Message: ErrUserDisabled.Error(),
 		}, nil
 	}
-
-	// Verify password
-	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password))
-	if err != nil {
-		logger.Warn(ctx, "Password verification failed")
-		return &types.LoginResponse{
-			Success: false,
-			Message: "Invalid email or password",
-		}, nil
-	}
-	logger.Info(ctx, "Password verification successful")
 
 	// Unconfirmed address: the password is right, so saying so leaks
 	// nothing the caller does not know; the client offers to resend the
@@ -318,6 +341,12 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	if user.TwoFactorEnabled {
 		if err := s.verifyTwoFactorForLogin(ctx, user, req.TwoFactorCode); err != nil {
 			logger.Warn(ctx, "Two-factor verification failed")
+			// the first step (no code yet) is not a failure; a wrong code is
+			if normalizeTwoFactorCode(req.TwoFactorCode) != "" {
+				if lockErr := attempt.Failed(ctx, user, "two_factor"); lockErr != nil {
+					return nil, lockErr
+				}
+			}
 			return &types.LoginResponse{
 				Success:           false,
 				Message:           "Two-factor code required",
@@ -334,11 +363,9 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	resolvedTenantID := s.resolveLoginTenantID(ctx, user)
 	accessToken, refreshToken, err := s.generateTokensForTenant(ctx, user, resolvedTenantID)
 	if err != nil {
+		// no dead tokens are handed out: the sign-in fails as a server error
 		logger.Errorf(ctx, "Failed to generate tokens: %v", err)
-		return &types.LoginResponse{
-			Success: false,
-			Message: "Login failed",
-		}, nil
+		return nil, fmt.Errorf("issue tokens: %w", err)
 	}
 	logger.Info(ctx, "Tokens generated successfully")
 
@@ -356,6 +383,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 
 	memberships := s.buildMembershipsForUser(ctx, user, tenant)
 
+	attempt.Succeeded(ctx, user, "password")
 	logger.Info(ctx, "User logged in successfully")
 	return &types.LoginResponse{
 		Success:      true,
@@ -606,6 +634,7 @@ func (s *userService) LoginWithOIDC(
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate local tokens: %w", err)
 	}
+	s.security.LoginSucceeded(ctx, user, "oidc")
 
 	// Lấy tenant + memberships để cấu trúc trả về của đăng nhập OIDC giống đăng nhập nội bộ,
 	// frontend không phải gọi riêng /auth/me cho OIDC mới lấy được vai trò.
@@ -790,8 +819,10 @@ func (s *userService) DeleteUser(ctx context.Context, id string) error {
 // ChangePassword changes user password after verifying the current
 // credential. The new password must satisfy ValidatePasswordPolicy so
 // self-service rotation cannot introduce weaker passwords than
-// registration / admin reset allow. On success every outstanding session
-// is revoked so a stolen token cannot survive the rotation.
+// registration / admin reset allow. On success every other session is
+// revoked so a stolen token cannot survive the rotation; the caller's own
+// session (WithCurrentSession on ctx) stays signed in, all of them when
+// ctx names none.
 func (s *userService) ChangePassword(ctx context.Context, userID, oldPassword, newPassword string) error {
 	user, err := s.userRepo.GetUserByID(ctx, userID)
 	if err != nil {
@@ -829,9 +860,16 @@ func (s *userService) ChangePassword(ctx context.Context, userID, oldPassword, n
 		return err
 	}
 
-	// Invalidate every outstanding session so a stolen token cannot
-	// survive a password rotation.
-	return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	// Invalidate every other session so a stolen token cannot survive a
+	// password rotation. The password is saved by now: a failed revocation
+	// is logged, not reported as a failed change.
+	keep := s.keepSessionKeys(ctx, userID, currentSessionFromContext(ctx))
+	if _, err := s.tokenRepo.RevokeOtherSessions(ctx, userID, keep...); err != nil {
+		logger.Errorf(ctx, "[auth] password of %s changed but other sessions not revoked: %v", userID, err)
+	}
+	s.security.Audit(ctx, types.AuditActionAuthPasswordChanged, user, types.AuditOutcomeSuccess, nil)
+	s.security.Notify(ctx, user, types.UserNotificationPasswordChanged, 0)
+	return nil
 }
 
 // AdminResetPassword replaces a user's password without checking the previous
@@ -858,7 +896,14 @@ func (s *userService) AdminResetPassword(ctx context.Context, userID, newPasswor
 		return err
 	}
 
-	return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	if err := s.tokenRepo.RevokeTokensByUserID(ctx, userID); err != nil {
+		return err
+	}
+	// the SuperAdmin handler audits system.user_password_reset; the owner
+	// is told in the app, and a sign-in lock of the address is lifted
+	s.security.ClearLoginFailures(ctx, user.Email)
+	s.security.Notify(ctx, user, types.UserNotificationPasswordResetAdmin, 0)
+	return nil
 }
 
 // AdminCreateUser provisions a new local user on behalf of a SystemAdmin.
@@ -1173,8 +1218,33 @@ func (s *userService) generateTokensForTenant(
 	user *types.User,
 	activeTenantID uint64,
 ) (accessToken, refreshToken string, err error) {
+	accessToken, refreshToken, rows, err := s.mintTokenPair(ctx, user, activeTenantID)
+	if err != nil {
+		return "", "", err
+	}
+	// a token without its row would be refused on first use: fail instead
+	for _, row := range rows {
+		if err := s.tokenRepo.CreateToken(ctx, row); err != nil {
+			return "", "", fmt.Errorf("store %s: %w", row.TokenType, err)
+		}
+	}
+	return accessToken, refreshToken, nil
+}
+
+// mintTokenPair signs an access + refresh token pair and builds their rows
+// (access first) without storing them.
+func (s *userService) mintTokenPair(
+	ctx context.Context,
+	user *types.User,
+	activeTenantID uint64,
+) (accessToken, refreshToken string, rows []*types.AuthToken, err error) {
+	// Each token carries its row id (jti): two sign-ins of one account in
+	// the same second would otherwise mint byte-identical JWTs, and the
+	// row lookup by value (revocation, sessions) could not tell them apart.
+	accessID, refreshID := uuid.New().String(), uuid.New().String()
 	// Generate access token (expires in 24 hours)
 	accessClaims := jwt.MapClaims{
+		"jti":       accessID,
 		"user_id":   user.ID,
 		"email":     user.Email,
 		"tenant_id": activeTenantID,
@@ -1186,11 +1256,12 @@ func (s *userService) generateTokensForTenant(
 	accessTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims)
 	accessToken, err = accessTokenObj.SignedString([]byte(getJwtSecret()))
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	// Generate refresh token (expires in 7 days)
 	refreshClaims := jwt.MapClaims{
+		"jti":     refreshID,
 		"user_id": user.ID,
 		"exp":     time.Now().Add(7 * 24 * time.Hour).Unix(),
 		"iat":     time.Now().Unix(),
@@ -1200,34 +1271,47 @@ func (s *userService) generateTokensForTenant(
 	refreshTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims)
 	refreshToken, err = refreshTokenObj.SignedString([]byte(getJwtSecret()))
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
-	// Store tokens in database
+	// Store tokens in database. The pair belongs to the session ctx
+	// continues (a refresh, an organization switch) or to a new one, and
+	// records the device of the request.
+	sessionID := continuedSessionFromContext(ctx)
+	if sessionID == "" {
+		sessionID = uuid.New().String()
+	}
+	device := types.ClientInfoFromContext(ctx)
+	now := time.Now()
 	accessTokenRecord := &types.AuthToken{
-		ID:        uuid.New().String(),
-		UserID:    user.ID,
-		Token:     accessToken,
-		TokenType: "access_token",
-		ExpiresAt: time.Now().Add(24 * time.Hour),
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		ID:         accessID,
+		UserID:     user.ID,
+		Token:      accessToken,
+		TokenType:  "access_token",
+		ExpiresAt:  now.Add(24 * time.Hour),
+		SessionID:  sessionID,
+		UserAgent:  device.UserAgent,
+		IPAddress:  device.IP,
+		LastUsedAt: &now,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 
 	refreshTokenRecord := &types.AuthToken{
-		ID:        uuid.New().String(),
-		UserID:    user.ID,
-		Token:     refreshToken,
-		TokenType: "refresh_token",
-		ExpiresAt: time.Now().Add(7 * 24 * time.Hour),
-		CreatedAt: time.Now(),
-		UpdatedAt: time.Now(),
+		ID:         refreshID,
+		UserID:     user.ID,
+		Token:      refreshToken,
+		TokenType:  "refresh_token",
+		ExpiresAt:  now.Add(7 * 24 * time.Hour),
+		SessionID:  sessionID,
+		UserAgent:  device.UserAgent,
+		IPAddress:  device.IP,
+		LastUsedAt: &now,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 
-	_ = s.tokenRepo.CreateToken(ctx, accessTokenRecord)
-	_ = s.tokenRepo.CreateToken(ctx, refreshTokenRecord)
-
-	return accessToken, refreshToken, nil
+	return accessToken, refreshToken, []*types.AuthToken{accessTokenRecord, refreshTokenRecord}, nil
 }
 
 // SwitchTenant verifies that user has an active membership in
@@ -1292,7 +1376,19 @@ func (s *userService) SwitchTenant(
 		return nil, fmt.Errorf("record last-active-tenant preference: %w", err)
 	}
 
-	accessToken, refreshToken, err := s.generateTokensForTenant(ctx, user, targetTenantID)
+	// The new pair continues the sign-in session of the refresh token it
+	// replaces, else the session of the caller's bearer token
+	// (WithCurrentSession).
+	mintCtx := ctx
+	if cur := currentSessionFromContext(ctx); cur != "" {
+		mintCtx = withContinuedSession(ctx, cur)
+	}
+	if strings.TrimSpace(currentRefreshToken) != "" {
+		if prev, err := s.tokenRepo.GetTokenByValue(ctx, currentRefreshToken); err == nil && prev != nil && prev.UserID == user.ID {
+			mintCtx = withContinuedSession(ctx, prev.SessionKey())
+		}
+	}
+	accessToken, refreshToken, err := s.generateTokensForTenant(mintCtx, user, targetTenantID)
 	if err != nil {
 		return nil, fmt.Errorf("generate tokens: %w", err)
 	}
@@ -1382,6 +1478,7 @@ func (s *userService) ValidateToken(ctx context.Context, tokenString string) (*t
 	if tokenRecord.TokenType == "refresh_token" {
 		return nil, 0, errors.New("refresh token cannot be used as access token")
 	}
+	s.touchAccessToken(ctx, tokenRecord)
 
 	// The user row is loaded on every request anyway, so the active check
 	// costs nothing extra.
@@ -1550,11 +1647,19 @@ func (s *userService) RefreshToken(
 
 	// Check if token is revoked
 	tokenRecord, err := s.tokenRepo.GetTokenByValue(ctx, refreshTokenString)
-	if err != nil || tokenRecord == nil || tokenRecord.IsRevoked {
-		return "", "", errors.New("refresh token is revoked")
+	if err != nil || tokenRecord == nil || tokenRecord.UserID != userID {
+		return "", "", ErrRefreshTokenRevoked
 	}
 	if tokenRecord.TokenType != "refresh_token" {
 		return "", "", errors.New("not a refresh token")
+	}
+	if tokenRecord.IsRevoked {
+		// a second tab refreshing with the same token a moment after the
+		// first gets the pair the first one minted
+		if access, refresh, ok := s.refreshSuccessor(ctx, tokenRecord); ok {
+			return access, refresh, nil
+		}
+		return "", "", ErrRefreshTokenRevoked
 	}
 
 	// Get user
@@ -1566,24 +1671,77 @@ func (s *userService) RefreshToken(
 		return "", "", err
 	}
 
-	// Revoke old refresh token
-	tokenRecord.IsRevoked = true
-	_ = s.tokenRepo.UpdateToken(ctx, tokenRecord)
-
-	// Generate new tokens
-	return s.GenerateTokens(ctx, user)
+	// Claim the old refresh token and store the new pair (same sign-in
+	// session, its last_used_at is the refresh) in one transaction: of two
+	// parallel refreshes with one token exactly one mints a pair, and a
+	// failed store leaves the old token usable instead of signing the
+	// device out.
+	mintCtx := withContinuedSession(ctx, tokenRecord.SessionKey())
+	accessToken, newRefreshToken, rows, err := s.mintTokenPair(mintCtx, user, s.resolveLoginTenantID(mintCtx, user))
+	if err != nil {
+		return "", "", err
+	}
+	claimed, err := s.tokenRepo.RotateRefreshToken(ctx, tokenRecord.ID, rows...)
+	if err != nil {
+		return "", "", fmt.Errorf("rotate refresh token: %w", err)
+	}
+	if !claimed {
+		// the other refresh won the race: hand out its pair
+		if access, refresh, ok := s.refreshSuccessor(ctx, tokenRecord); ok {
+			return access, refresh, nil
+		}
+		return "", "", ErrRefreshTokenRevoked
+	}
+	return accessToken, newRefreshToken, nil
 }
 
-// Logout invalidates every outstanding session for the user identified by
-// the presented JWT. Access and refresh tokens are both accepted so clients
-// can end the session without refreshing first; expired tokens are allowed
-// so logout still works after the access token TTL.
-func (s *userService) Logout(ctx context.Context, tokenString string) error {
-	userID, err := userIDFromSignedToken(tokenString)
-	if err != nil {
-		return err
+// ErrRefreshTokenRevoked: the refresh token was revoked or already used.
+var ErrRefreshTokenRevoked = errors.New("refresh token is revoked")
+
+// refreshReuseGrace is how long a refresh token already rotated still
+// yields the pair its rotation minted: two tabs share the stored token and
+// may refresh with it at the same moment (each tab has its own
+// single-flight); the later one must not sign the person out.
+const refreshReuseGrace = 10 * time.Second
+
+// refreshSuccessor returns the live pair a rotation of old minted, when old
+// was rotated (not revoked by a sign-out: that revokes the whole session)
+// at most refreshReuseGrace ago.
+func (s *userService) refreshSuccessor(ctx context.Context, old *types.AuthToken) (access, refresh string, ok bool) {
+	rotated, err := s.tokenRepo.GetTokenByID(ctx, old.ID)
+	if err != nil || rotated == nil || !rotated.IsRevoked || time.Since(rotated.UpdatedAt) > refreshReuseGrace {
+		return "", "", false
 	}
-	return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	rows, err := s.tokenRepo.ListLiveTokens(ctx, old.UserID, time.Now())
+	if err != nil {
+		return "", "", false
+	}
+	session := old.SessionKey()
+	var nextRefresh *types.AuthToken
+	for _, r := range rows { // newest first
+		if r.SessionID == session && r.TokenType == "refresh_token" && !r.CreatedAt.Before(rotated.UpdatedAt.Add(-time.Second)) {
+			nextRefresh = r
+			break
+		}
+	}
+	if nextRefresh == nil {
+		return "", "", false
+	}
+	for _, r := range rows {
+		if r.SessionID == session && r.TokenType == "access_token" && r.CreatedAt.Equal(nextRefresh.CreatedAt) {
+			return r.Token, nextRefresh.Token, true
+		}
+	}
+	return "", "", false
+}
+
+// Logout ends the sign-in session of the presented JWT (LogoutSession):
+// the other devices stay signed in. Access and refresh tokens are both
+// accepted so clients can end the session without refreshing first;
+// expired tokens are allowed so logout still works after the access token
+// TTL.
+func (s *userService) Logout(ctx context.Context, tokenString string) error {
+	return s.LogoutSession(ctx, tokenString)
 }
 
 // RevokeToken revokes a token

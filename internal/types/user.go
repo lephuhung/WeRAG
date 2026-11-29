@@ -161,6 +161,16 @@ type AuthToken struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	// Whether the token is revoked
 	IsRevoked bool `json:"is_revoked" gorm:"default:false"`
+	// SessionID groups the token pairs of one sign-in: the pair a login
+	// mints and every pair its refreshes make share it (migration 000207;
+	// "" on older rows, whose session is the row itself — SessionKey).
+	SessionID string `json:"session_id" gorm:"type:varchar(36);not null;default:'';index"`
+	// UserAgent / IPAddress: the device of the request that minted the row.
+	UserAgent string `json:"user_agent" gorm:"type:varchar(512);not null;default:''"`
+	IPAddress string `json:"ip_address" gorm:"type:varchar(64);not null;default:''"`
+	// LastUsedAt: last refresh (refresh rows) or last request, at most every
+	// few minutes (access rows); nil when never used since it was minted.
+	LastUsedAt *time.Time `json:"last_used_at"`
 	// Creation time of the token
 	CreatedAt time.Time `json:"created_at"`
 	// Last updated time of the token
