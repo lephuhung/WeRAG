@@ -354,6 +354,11 @@ func RegisterSystemAdminRoutes(
 		adminRoutes.GET("/stats/processing", statsHandler.ListProcessingDocuments)
 		adminRoutes.POST("/users/reset-password", handler.ResetUserPassword)
 		adminRoutes.POST("/users/create", handler.CreateSystemUser)
+		// Account state: lock/unlock (revokes sessions) and the email
+		// confirmation actions. Human-admin only (no API-key policy).
+		adminRoutes.PUT("/users/:user_id/active", handler.SetUserActive)
+		adminRoutes.POST("/users/:user_id/verify-email", handler.VerifySystemUserEmail)
+		adminRoutes.POST("/users/:user_id/resend-verification", handler.ResendSystemUserVerification)
 		// Workspace-role management for any tenant — the SystemAdmin
 		// group gate replaces the per-tenant Owner requirement of the
 		// /tenants/:id/members/:user_id route.

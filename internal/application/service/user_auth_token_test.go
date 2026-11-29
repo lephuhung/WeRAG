@@ -79,8 +79,28 @@ func (s *stubUserRepoForAuth) UpdateUser(context.Context, *types.User) error {
 	return nil
 }
 func (s *stubUserRepoForAuth) DeleteUser(context.Context, string) error { return nil }
-func (s *stubUserRepoForAuth) ListUsers(context.Context, int, int, string) ([]*types.User, int64, error) {
+func (s *stubUserRepoForAuth) ListUsers(context.Context, int, int, string, types.UserStatusFilter) ([]*types.User, int64, error) {
 	return nil, 0, nil
+}
+func (s *stubUserRepoForAuth) SetUserActive(_ context.Context, userID, _ string, active bool) (*types.User, bool, error) {
+	user, ok := s.users[userID]
+	if !ok {
+		return nil, false, errors.New("user not found")
+	}
+	changed := user.IsActive != active
+	user.IsActive = active
+	return user, changed, nil
+}
+func (s *stubUserRepoForAuth) MarkEmailVerified(_ context.Context, userID string, at time.Time) (*types.User, bool, error) {
+	user, ok := s.users[userID]
+	if !ok {
+		return nil, false, errors.New("user not found")
+	}
+	if user.EmailVerifiedAt != nil {
+		return user, false, nil
+	}
+	user.EmailVerifiedAt = &at
+	return user, true, nil
 }
 func (s *stubUserRepoForAuth) ListSystemAdmins(context.Context, int, int) ([]*types.User, int64, error) {
 	return nil, 0, nil

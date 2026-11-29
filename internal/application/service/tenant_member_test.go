@@ -350,8 +350,14 @@ func (r *cleanupUserRepo) UpdateUser(_ context.Context, user *types.User) error 
 	return nil
 }
 func (r *cleanupUserRepo) DeleteUser(context.Context, string) error { return nil }
-func (r *cleanupUserRepo) ListUsers(context.Context, int, int, string) ([]*types.User, int64, error) {
+func (r *cleanupUserRepo) ListUsers(context.Context, int, int, string, types.UserStatusFilter) ([]*types.User, int64, error) {
 	return nil, 0, nil
+}
+func (r *cleanupUserRepo) SetUserActive(context.Context, string, string, bool) (*types.User, bool, error) {
+	return nil, false, nil
+}
+func (r *cleanupUserRepo) MarkEmailVerified(context.Context, string, time.Time) (*types.User, bool, error) {
+	return nil, false, nil
 }
 func (r *cleanupUserRepo) ListSystemAdmins(context.Context, int, int) ([]*types.User, int64, error) {
 	return nil, 0, nil

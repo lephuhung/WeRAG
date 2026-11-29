@@ -156,11 +156,12 @@ func (r *userRepository) DeleteUser(ctx context.Context, id string) error {
 }
 
 // ListUsers lists every user (any role, any active state) with pagination
-// and an optional username/email ILIKE filter. Returns the total count
+// and an optional username/email ILIKE filter plus an account-state filter
+// (types.UserStatusFilter; empty = all). Returns the total count
 // alongside the page so the system-admin UI can paginate without a second
 // roundtrip. Ordered created_at DESC, id ASC — same stable ordering as
 // ListSystemAdmins.
-func (r *userRepository) ListUsers(ctx context.Context, offset, limit int, query string) ([]*types.User, int64, error) {
+func (r *userRepository) ListUsers(ctx context.Context, offset, limit int, query string, status types.UserStatusFilter) ([]*types.User, int64, error) {
 	var users []*types.User
 	var total int64
 
@@ -168,6 +169,14 @@ func (r *userRepository) ListUsers(ctx context.Context, offset, limit int, query
 	if query != "" {
 		pattern := "%" + query + "%"
 		base = base.Where("username ILIKE ? OR email ILIKE ?", pattern, pattern)
+	}
+	switch status {
+	case types.UserStatusActive:
+		base = base.Where("is_active = ? AND email_verified_at IS NOT NULL", true)
+	case types.UserStatusUnverified:
+		base = base.Where("is_active = ? AND email_verified_at IS NULL", true)
+	case types.UserStatusDisabled:
+		base = base.Where("is_active = ?", false)
 	}
 	if err := base.Count(&total).Error; err != nil {
 		return nil, 0, err
