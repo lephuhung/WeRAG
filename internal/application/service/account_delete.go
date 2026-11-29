@@ -7,15 +7,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
+	secutils "github.com/Tencent/WeKnora/internal/utils"
 )
 
 // Refusals of an account deletion.
@@ -27,20 +30,60 @@ var (
 	ErrAccountNotFound = errors.New("account not found")
 )
 
-// AccountDeleteSoleAdminError refuses the deletion of the only
-// administrator of an organization that still has other members.
+// AccountDeleteSoleAdminError refuses the deletion of the only Owner, or
+// the only administrator (Owner or Admin), of an organization that still
+// has other members. Owner says which rule applied.
 type AccountDeleteSoleAdminError struct {
 	TenantID   uint64
 	TenantName string
+	Owner      bool
 }
 
 func (e *AccountDeleteSoleAdminError) Error() string {
+	if e.Owner {
+		return fmt.Sprintf("you are the only owner of the organization %q, which has other members; "+
+			"transfer the ownership to another member first", e.TenantName)
+	}
 	return fmt.Sprintf("you are the only administrator of the organization %q, which has other members; "+
 		"hand the administrator role over to another member first", e.TenantName)
 }
 
+// AccountDeletionKB is a knowledge base of an organization the person runs
+// alone. Reason is set on one that is kept.
+type AccountDeletionKB struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	TenantID uint64 `json:"tenant_id"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// Reasons a knowledge base of a personal organization is kept.
+const (
+	KBKeptPublic   = "public"   // public or published to everyone
+	KBKeptShared   = "shared"   // granted to or subscribed by another organization
+	KBKeptPlatform = "platform" // owned by the platform, not the organization
+	KBKeptFailed   = "failed"   // the delete failed (see the log)
+)
+
+// AccountDeletionTenant is an organization the person runs alone (no other
+// member): its knowledge bases are deleted with the account except the
+// shared ones, then the organization itself.
+type AccountDeletionTenant struct {
+	ID        uint64              `json:"id"`
+	Name      string              `json:"name"`
+	DeleteKBs []AccountDeletionKB `json:"delete_kbs"`
+	KeepKBs   []AccountDeletionKB `json:"keep_kbs"`
+	role      types.TenantRole
+}
+
+// AccountDeletionPreview is what a deletion would do, for the confirm
+// dialog: the organizations run alone with their knowledge bases.
+type AccountDeletionPreview struct {
+	Tenants []AccountDeletionTenant `json:"tenants"`
+}
+
 // AccountDeletionKeptTenant is an organization the deleted person ran
-// alone that could not be deleted with the account (it still holds
+// alone that could not be deleted with the account (it still holds shared
 // knowledge bases, or the delete failed): it stays, without members.
 type AccountDeletionKeptTenant struct {
 	ID     uint64 `json:"id"`
@@ -54,47 +97,70 @@ type AccountDeletionResult struct {
 	Removed        map[string]int64            `json:"removed"`
 	TenantsDeleted []uint64                    `json:"tenants_deleted"`
 	TenantsKept    []AccountDeletionKeptTenant `json:"tenants_kept"`
+	KBsDeleted     []AccountDeletionKB         `json:"kbs_deleted"`
+	KBsKept        []AccountDeletionKB         `json:"kbs_kept"`
 	FilesDeleted   int                         `json:"files_deleted"`
 	FilesFailed    int                         `json:"files_failed"`
 }
 
 // AccountDeletionService deletes an account on the person's own request
-// (POST /auth/me/delete) or a SuperAdmin's (DELETE
-// /system/admin/users/:user_id). One rule set for both:
+// (POST /auth/me/delete, or the mailed link of an account without a
+// password) or a SuperAdmin's (DELETE /system/admin/users/:user_id). One
+// rule set for both:
 //
-//   - refused for a SuperAdmin and for the only Owner/Admin of an
-//     organization that has other members;
+//   - refused for a SuperAdmin, for the only Owner of an organization that
+//     has other members ("transfer ownership first", even when Admins
+//     remain), and for the only Owner/Admin of such an organization;
 //   - removed: sessions and every message, attachment, artifact and
-//     document workspace of the person's own chats, memory, notifications,
-//     mailed-link tokens, sign-in sessions, memberships and seats, pending
-//     invitations to them, favourites, pins, personal subscriptions,
-//     personal skill variables and MCP tokens, feedback rows;
+//     document workspace of the person's own chats with their side state
+//     (chat-history knowledge, web-search temporary KB, sandbox, fork
+//     snapshots, resource bindings, feedback and quality reviews of those
+//     messages), memory, notifications, mailed-link tokens, sign-in
+//     sessions, memberships and seats, pending invitations to them,
+//     favourites, pins, personal subscriptions, personal skill variables and
+//     MCP tokens, feedback rows;
 //   - kept: billing orders and invoices (accounting retention), audit
-//     rows, and everything owned by an organization (knowledge bases,
-//     documents, agents) — they now point at the anonymized row;
+//     rows, and everything owned by an organization that has other members
+//     (knowledge bases, documents, agents) — they now point at the
+//     anonymized row;
 //   - the user row is anonymized (deleted-<id>, deleted-<id>@deleted.invalid,
-//     no avatar, random password, no 2FA, inactive) and soft-deleted, so
-//     the address can register again;
-//   - an organization the person ran alone with no other members is
-//     deleted through TenantService.DeleteTenant when it holds no
-//     knowledge base, otherwise it is kept and reported.
+//     no avatar, random password, no 2FA, inactive, no home organization)
+//     and soft-deleted, so the address can register again;
+//   - an organization where the person is the only member: its knowledge
+//     bases are deleted through the KB service except those shared with
+//     other organizations or the public (kept and reported), then the
+//     organization itself through TenantService.DeleteTenant (which refuses
+//     while a kept KB remains; the organization then stays, reported).
 type AccountDeletionService struct {
-	db      *gorm.DB
-	tenants interfaces.TenantService
-	files   interfaces.FileService
-	now     func() time.Time
+	db       *gorm.DB
+	tenants  interfaces.TenantService
+	files    interfaces.FileService
+	sessions interfaces.SessionService
+	kbs      interfaces.KnowledgeBaseService
+	now      func() time.Time
 }
 
-// NewAccountDeletionService wires the service.
-func NewAccountDeletionService(db *gorm.DB, tenants interfaces.TenantService, files interfaces.FileService) *AccountDeletionService {
-	return &AccountDeletionService{db: db, tenants: tenants, files: files, now: time.Now}
+// NewAccountDeletionService wires the service. sessions and kbs may be nil
+// (unit tests): their side state is then left alone.
+func NewAccountDeletionService(
+	db *gorm.DB,
+	tenants interfaces.TenantService,
+	files interfaces.FileService,
+	sessions interfaces.SessionService,
+	kbs interfaces.KnowledgeBaseService,
+) *AccountDeletionService {
+	return &AccountDeletionService{db: db, tenants: tenants, files: files, sessions: sessions, kbs: kbs, now: time.Now}
 }
 
-// deletableUser loads the live account and applies the refusal rules. It
-// returns the organizations the person runs alone (no other member).
-func (s *AccountDeletionService) deletableUser(ctx context.Context, userID string) (*types.User, []types.Tenant, error) {
+// deletableUser loads the live account and applies the refusal rules on db
+// (the service DB, or the deletion transaction with lock=true, which locks
+// the member rows of the person's organizations first so a concurrent role
+// change or leave cannot slip between the check and the delete). It
+// returns the organizations where the person is the only member.
+func (s *AccountDeletionService) deletableUser(ctx context.Context, db *gorm.DB, userID string, lock bool) (*types.User, []AccountDeletionTenant, error) {
+	db = db.WithContext(ctx)
 	var user types.User
-	if err := s.db.WithContext(ctx).Where("id = ?", userID).Take(&user).Error; err != nil {
+	if err := db.Where("id = ?", userID).Take(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, ErrAccountNotFound
 		}
@@ -104,58 +170,154 @@ func (s *AccountDeletionService) deletableUser(ctx context.Context, userID strin
 		return nil, nil, ErrAccountDeleteSystemAdmin
 	}
 	var memberships []types.TenantMember
-	if err := s.db.WithContext(ctx).
-		Where("user_id = ? AND status = ?", userID, types.TenantMemberStatusActive).
+	if err := db.Where("user_id = ? AND status = ?", userID, types.TenantMemberStatusActive).
 		Find(&memberships).Error; err != nil {
 		return nil, nil, err
 	}
+	if lock && len(memberships) > 0 && db.Dialector.Name() == "postgres" {
+		ids := make([]uint64, 0, len(memberships))
+		for _, m := range memberships {
+			ids = append(ids, m.TenantID)
+		}
+		var locked []types.TenantMember
+		if err := db.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id IN ?", ids).Order("id").Find(&locked).Error; err != nil {
+			return nil, nil, err
+		}
+	}
 	adminRoles := []types.TenantRole{types.TenantRoleOwner, types.TenantRoleAdmin}
-	var solo []types.Tenant
+	var solo []AccountDeletionTenant
 	for _, m := range memberships {
-		if m.Role != types.TenantRoleOwner && m.Role != types.TenantRoleAdmin {
-			continue
-		}
-		var others, otherAdmins int64
 		base := func() *gorm.DB {
-			return s.db.WithContext(ctx).Model(&types.TenantMember{}).
-				Where("tenant_id = ? AND user_id <> ?", m.TenantID, userID)
+			return db.Model(&types.TenantMember{}).Where("tenant_id = ? AND user_id <> ?", m.TenantID, userID)
 		}
+		var others int64
 		if err := base().Where("status IN ?", []types.TenantMemberStatus{
 			types.TenantMemberStatusActive, types.TenantMemberStatusSuspended,
 		}).Count(&others).Error; err != nil {
 			return nil, nil, err
 		}
-		if err := base().Where("status = ? AND role IN ?", types.TenantMemberStatusActive, adminRoles).
-			Count(&otherAdmins).Error; err != nil {
-			return nil, nil, err
-		}
 		var tenant types.Tenant
-		if err := s.db.WithContext(ctx).Where("id = ?", m.TenantID).Take(&tenant).Error; err != nil {
+		if err := db.Where("id = ?", m.TenantID).Take(&tenant).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				continue // the organization is gone already
 			}
 			return nil, nil, err
 		}
-		if others > 0 && otherAdmins == 0 {
-			return nil, nil, &AccountDeleteSoleAdminError{TenantID: tenant.ID, TenantName: tenant.Name}
+		if others == 0 {
+			if !tenant.IsHiddenTenant() {
+				solo = append(solo, AccountDeletionTenant{ID: tenant.ID, Name: tenant.Name, role: m.Role})
+			}
+			continue
 		}
-		if others == 0 && !tenant.IsHiddenTenant() {
-			solo = append(solo, tenant)
+		if m.Role == types.TenantRoleOwner {
+			var otherOwners int64
+			if err := base().Where("status = ? AND role = ?", types.TenantMemberStatusActive, types.TenantRoleOwner).
+				Count(&otherOwners).Error; err != nil {
+				return nil, nil, err
+			}
+			if otherOwners == 0 {
+				return nil, nil, &AccountDeleteSoleAdminError{TenantID: tenant.ID, TenantName: tenant.Name, Owner: true}
+			}
+		}
+		if m.Role == types.TenantRoleOwner || m.Role == types.TenantRoleAdmin {
+			var otherAdmins int64
+			if err := base().Where("status = ? AND role IN ?", types.TenantMemberStatusActive, adminRoles).
+				Count(&otherAdmins).Error; err != nil {
+				return nil, nil, err
+			}
+			if otherAdmins == 0 {
+				return nil, nil, &AccountDeleteSoleAdminError{TenantID: tenant.ID, TenantName: tenant.Name}
+			}
 		}
 	}
 	return &user, solo, nil
 }
 
+// classifyKBs splits the knowledge bases of each organization run alone
+// into those deleted with the account and those kept (shared with other
+// organizations or the public, or not owned by the organization).
+func (s *AccountDeletionService) classifyKBs(ctx context.Context, solo []AccountDeletionTenant) error {
+	db := s.db.WithContext(ctx)
+	m := db.Migrator()
+	if len(solo) == 0 || !m.HasTable(&types.KnowledgeBase{}) {
+		return nil
+	}
+	hasGrants := m.HasTable("kb_access_grants")
+	hasSubs := m.HasTable("kb_subscriptions")
+	for i := range solo {
+		t := &solo[i]
+		var kbs []types.KnowledgeBase
+		if err := db.Select("id", "name", "tenant_id", "owner_tenant_id", "visibility").
+			Where("tenant_id = ?", t.ID).Order("created_at").Find(&kbs).Error; err != nil {
+			return err
+		}
+		for _, kb := range kbs {
+			item := AccountDeletionKB{ID: kb.ID, Name: kb.Name, TenantID: t.ID}
+			switch {
+			case kb.OwnerTenantID != 0 && kb.OwnerTenantID != t.ID:
+				item.Reason = KBKeptPlatform
+			case kb.OwnerTenantID == 0 && (kb.Visibility == types.KBVisibilityPublic || kb.Visibility == types.KBVisibilityPublished):
+				item.Reason = KBKeptPlatform
+			case kb.Visibility == types.KBVisibilityPublic || kb.Visibility == types.KBVisibilityPublished:
+				item.Reason = KBKeptPublic
+			}
+			if item.Reason == "" && hasGrants {
+				var n int64
+				if err := db.Table("kb_access_grants").
+					Where("kb_id = ? AND grantee_tenant_id <> ? AND status = ? AND deleted_at IS NULL", kb.ID, t.ID, string(types.GrantStatusApproved)).
+					Count(&n).Error; err != nil {
+					return err
+				}
+				if n > 0 {
+					item.Reason = KBKeptShared
+				}
+			}
+			if item.Reason == "" && hasSubs {
+				var n int64
+				if err := db.Table("kb_subscriptions").Where("kb_id = ? AND tenant_id <> ?", kb.ID, t.ID).Count(&n).Error; err != nil {
+					return err
+				}
+				if n > 0 {
+					item.Reason = KBKeptShared
+				}
+			}
+			if item.Reason == "" {
+				t.DeleteKBs = append(t.DeleteKBs, item)
+			} else {
+				t.KeepKBs = append(t.KeepKBs, item)
+			}
+		}
+	}
+	return nil
+}
+
 // CheckDeletable applies the refusal rules without deleting anything.
 func (s *AccountDeletionService) CheckDeletable(ctx context.Context, userID string) error {
-	_, _, err := s.deletableUser(ctx, userID)
+	_, _, err := s.deletableUser(ctx, s.db, userID, false)
 	return err
 }
 
-// purgeStep is one DELETE (or UPDATE) of rows keyed to the person. It is
-// skipped when the table or one of its columns does not exist (the unit
-// test schema carries only some tables; a missing table must not abort
-// the Postgres transaction).
+// Preview applies the refusal rules and lists what the deletion would do
+// with the organizations the person runs alone.
+func (s *AccountDeletionService) Preview(ctx context.Context, userID string) (*AccountDeletionPreview, error) {
+	_, solo, err := s.deletableUser(ctx, s.db, userID, false)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.classifyKBs(ctx, solo); err != nil {
+		return nil, err
+	}
+	if solo == nil {
+		solo = []AccountDeletionTenant{}
+	}
+	return &AccountDeletionPreview{Tenants: solo}, nil
+}
+
+// purgeStep is one DELETE of rows keyed to the person. It is skipped when
+// the table or one of its columns does not exist (the unit test schema
+// carries only some tables; a missing table must not abort the Postgres
+// transaction).
 type purgeStep struct {
 	name  string
 	table string
@@ -171,17 +333,88 @@ func DeletedUserEmail(userID string) string {
 	return "deleted-" + userID + "@" + types.DeletedUserEmailDomain
 }
 
+// actingAs is ctx acting as the person in one organization (their own
+// membership role there): how their chat-history knowledge and the
+// knowledge bases of an organization they run alone are deleted.
+func actingAs(ctx context.Context, userID string, tenantID uint64, role types.TenantRole) context.Context {
+	ctx = context.WithoutCancel(ctx)
+	ctx = context.WithValue(ctx, types.UserIDContextKey, userID)
+	ctx = types.WithCaller(ctx, types.Caller{TenantID: tenantID, UserID: userID, Role: role})
+	return context.WithValue(ctx, types.TenantIDContextKey, tenantID)
+}
+
+// purgeSessionSideState releases what the normal session delete releases
+// for every session the person owns, while the rows still exist.
+func (s *AccountDeletionService) purgeSessionSideState(ctx context.Context, userID string) {
+	purger, ok := s.sessions.(accountSessionPurger)
+	if !ok || purger == nil {
+		return
+	}
+	db := s.db.WithContext(ctx)
+	var sessions []*types.Session
+	if err := db.Unscoped().Where("user_id = ?", userID).Find(&sessions).Error; err != nil {
+		logger.Warnf(ctx, "[AccountDelete] list sessions of %s: %v", userID, err)
+		return
+	}
+	roles := map[uint64]types.TenantRole{}
+	var members []types.TenantMember
+	if err := db.Where("user_id = ? AND status = ?", userID, types.TenantMemberStatusActive).Find(&members).Error; err == nil {
+		for _, m := range members {
+			roles[m.TenantID] = m.Role
+		}
+	}
+	for _, sess := range sessions {
+		var ids []string
+		if err := db.Unscoped().Model(&types.Message{}).
+			Where("session_id = ? AND knowledge_id IS NOT NULL AND knowledge_id <> ''", sess.ID).
+			Distinct().Pluck("knowledge_id", &ids).Error; err != nil {
+			logger.Warnf(ctx, "[AccountDelete] chat-history knowledge of session %s: %v", sess.ID, err)
+		}
+		purger.purgeSessionSideState(actingAs(ctx, userID, sess.TenantID, roles[sess.TenantID]), sess, ids)
+	}
+}
+
+// deleteSoloKBs deletes the knowledge bases of the organizations run alone
+// that are not kept, through the KB service (its async cleanup removes the
+// documents, chunks, vectors and files).
+func (s *AccountDeletionService) deleteSoloKBs(ctx context.Context, userID string, solo []AccountDeletionTenant, result *AccountDeletionResult) {
+	for _, t := range solo {
+		result.KBsKept = append(result.KBsKept, t.KeepKBs...)
+		for _, kb := range t.DeleteKBs {
+			if s.kbs == nil {
+				kb.Reason = KBKeptFailed
+				result.KBsKept = append(result.KBsKept, kb)
+				continue
+			}
+			if err := s.kbs.DeleteKnowledgeBase(actingAs(ctx, userID, t.ID, t.role), kb.ID); err != nil {
+				logger.Warnf(ctx, "[AccountDelete] knowledge base %s of organization %d not deleted: %v", kb.ID, t.ID, err)
+				kb.Reason = KBKeptFailed
+				result.KBsKept = append(result.KBsKept, kb)
+				continue
+			}
+			result.KBsDeleted = append(result.KBsDeleted, kb)
+		}
+	}
+}
+
 // DeleteAccount deletes the account userID by the rules above. The caller
-// has already authenticated the request (password and 2FA for the person
-// themself, the SuperAdmin role otherwise).
+// has already authenticated the request (password and 2FA, or the mailed
+// link, for the person themself; the SuperAdmin role otherwise).
+//
+// Order: the refusal rules; the side state of the chats (needs the session
+// rows) and the knowledge bases of organizations run alone; one
+// transaction that re-checks the rules with the member rows locked, lists
+// the stored files, deletes the rows and anonymizes the user; then the
+// organizations run alone and the files. A refusal found only by the
+// re-check (a concurrent role change) leaves the side state already
+// released.
 func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID string) (*AccountDeletionResult, error) {
-	user, solo, err := s.deletableUser(ctx, userID)
+	user, solo, err := s.deletableUser(ctx, s.db, userID, false)
 	if err != nil {
 		return nil, err
 	}
-	refs := s.collectFileRefs(ctx, userID)
-	if user.Avatar != "" && !strings.HasPrefix(user.Avatar, "http://") && !strings.HasPrefix(user.Avatar, "https://") {
-		refs = append(refs, fileRef{tenantID: user.TenantID, path: user.Avatar})
+	if err := s.classifyKBs(ctx, solo); err != nil {
+		return nil, err
 	}
 
 	password := make([]byte, 32)
@@ -194,13 +427,27 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	}
 
 	result := &AccountDeletionResult{UserID: userID, Removed: map[string]int64{}}
+	s.purgeSessionSideState(ctx, userID)
+	s.deleteSoloKBs(ctx, userID, solo, result)
+
 	now := s.now()
 	principal := types.Principal{Type: types.PrincipalWebUser, ID: userID}.StorageID()
 	ownSessions := "SELECT id FROM sessions WHERE user_id = ?"
+	ownMessages := "SELECT id FROM messages WHERE session_id IN (" + ownSessions + ")"
+	ownWorkspaces := "SELECT id FROM document_workspaces WHERE user_id = ? OR session_id IN (" + ownSessions + ")"
 	steps := []purgeStep{
 		// chats: children first (Postgres has FKs on some of them)
+		{"resource_bindings", "resource_bindings", []string{"owner_type", "owner_id"},
+			"DELETE FROM resource_bindings WHERE (owner_type = ? AND owner_id IN (" + ownMessages + "))" +
+				" OR (owner_type = ? AND owner_id IN (SELECT id FROM temporary_documents WHERE session_id IN (" + ownSessions + ")))" +
+				" OR (owner_type = ? AND owner_id IN (" + ownWorkspaces + "))",
+			[]any{types.ResourceOwnerMessage, userID, types.ResourceOwnerTemporaryDocument, userID, types.ResourceOwnerDocumentWorkspace, userID, userID}},
+		{"answer_quality_reviews", "answer_quality_reviews", []string{"message_id"},
+			"DELETE FROM answer_quality_reviews WHERE message_id IN (" + ownMessages + ")", []any{userID}},
+		{"abbreviation_typo_feedback", "abbreviation_typo_feedback", []string{"session_id"},
+			"DELETE FROM abbreviation_typo_feedback WHERE session_id IN (" + ownSessions + ")", []any{userID}},
 		{"abbreviation_turn_messages", "abbreviation_turn_messages", []string{"message_id"},
-			"DELETE FROM abbreviation_turn_messages WHERE message_id IN (SELECT id FROM messages WHERE session_id IN (" + ownSessions + "))", []any{userID}},
+			"DELETE FROM abbreviation_turn_messages WHERE message_id IN (" + ownMessages + ")", []any{userID}},
 		{"abbreviation_turn_states", "abbreviation_turn_states", []string{"session_id"},
 			"DELETE FROM abbreviation_turn_states WHERE session_id IN (" + ownSessions + ")", []any{userID}},
 		{"message_suggestion_events", "message_suggestion_events", []string{"session_id"},
@@ -212,7 +459,7 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 		{"temporary_documents", "temporary_documents", []string{"session_id"},
 			"DELETE FROM temporary_documents WHERE session_id IN (" + ownSessions + ")", []any{userID}},
 		{"document_workspace_texts", "document_workspace_texts", []string{"workspace_id"},
-			"DELETE FROM document_workspace_texts WHERE workspace_id IN (SELECT id FROM document_workspaces WHERE user_id = ? OR session_id IN (" + ownSessions + "))", []any{userID, userID}},
+			"DELETE FROM document_workspace_texts WHERE workspace_id IN (" + ownWorkspaces + ")", []any{userID, userID}},
 		{"document_workspaces", "document_workspaces", []string{"user_id", "session_id"},
 			"DELETE FROM document_workspaces WHERE user_id = ? OR session_id IN (" + ownSessions + ")", []any{userID, userID}},
 		{"memory_extraction_sessions", "memory_extraction_sessions", []string{"subject_id", "session_id"},
@@ -258,7 +505,15 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 		{"document_format_feedback", "document_format_feedback", []string{"user_id"}, "DELETE FROM document_format_feedback WHERE user_id = ?", []any{userID}},
 	}
 
+	var refs []fileRef
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// the rules again, with the member rows locked
+		if _, _, err := s.deletableUser(ctx, tx, userID, true); err != nil {
+			return err
+		}
+		// the files, read in the transaction so an upload that landed
+		// since the start is not orphaned
+		refs = collectFileRefs(ctx, tx, userID)
 		for _, st := range steps {
 			n, err := runPurgeStep(tx, st)
 			if err != nil {
@@ -281,9 +536,10 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 			"can_access_all_tenants":     false,
 			"can_upload_legal_documents": false,
 			"preferences":                types.UserPreferences{},
-			"tenant_id":                  0,
-			"email_verified_at":          nil,
-			"updated_at":                 now,
+			// NULL, not 0: users.tenant_id references tenants(id)
+			"tenant_id":         nil,
+			"email_verified_at": nil,
+			"updated_at":        now,
 		})
 		if res.Error != nil {
 			return fmt.Errorf("anonymize user: %w", res.Error)
@@ -295,6 +551,13 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	})
 	if err != nil {
 		return nil, err
+	}
+	if user.Avatar != "" && !strings.HasPrefix(user.Avatar, "http://") && !strings.HasPrefix(user.Avatar, "https://") {
+		tid := user.TenantID
+		if tid == 0 {
+			tid = secutils.ParseTenantIDFromStoragePath(user.Avatar)
+		}
+		refs = append(refs, fileRef{tenantID: tid, path: user.Avatar})
 	}
 
 	for _, t := range solo {
@@ -315,7 +578,10 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 			result.FilesFailed++
 			continue
 		}
-		fctx := context.WithValue(context.WithoutCancel(ctx), types.TenantIDContextKey, ref.tenantID)
+		fctx := context.WithoutCancel(ctx)
+		if ref.tenantID != 0 {
+			fctx = context.WithValue(fctx, types.TenantIDContextKey, ref.tenantID)
+		}
 		if err := s.files.DeleteFile(fctx, ref.path); err != nil {
 			logger.Warnf(ctx, "[AccountDelete] file of deleted user %s not removed: %v", userID, err)
 			result.FilesFailed++
@@ -323,16 +589,26 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 		}
 		result.FilesDeleted++
 	}
-	logger.Infof(ctx, "[AccountDelete] user %s deleted: removed=%v tenants_deleted=%v tenants_kept=%d files=%d/%d",
-		userID, result.Removed, result.TenantsDeleted, len(result.TenantsKept), result.FilesDeleted, len(refs))
+	logger.Infof(ctx, "[AccountDelete] user %s deleted: removed=%v kbs_deleted=%d kbs_kept=%d tenants_deleted=%v tenants_kept=%d files=%d/%d",
+		userID, result.Removed, len(result.KBsDeleted), len(result.KBsKept), result.TenantsDeleted, len(result.TenantsKept),
+		result.FilesDeleted, len(refs))
 	return result, nil
 }
 
-// runPurgeStep runs one step when its table and columns exist.
+// purgeTablesRe finds the tables a step's SQL reads (its subqueries).
+var purgeTablesRe = regexp.MustCompile(`FROM (\w+)`)
+
+// runPurgeStep runs one step when its table, its columns and every table
+// its subqueries read exist.
 func runPurgeStep(tx *gorm.DB, st purgeStep) (int64, error) {
 	m := tx.Migrator()
 	if !m.HasTable(st.table) {
 		return 0, nil
+	}
+	for _, match := range purgeTablesRe.FindAllStringSubmatch(st.sql, -1) {
+		if !m.HasTable(match[1]) {
+			return 0, nil
+		}
 	}
 	for _, c := range st.cols {
 		if !m.HasColumn(st.table, c) {
@@ -351,10 +627,11 @@ type fileRef struct {
 
 // collectFileRefs lists the stored files of the person's own chats:
 // uploads (temporary documents and their images), message images,
-// artifacts, and document-assistant workspaces. Best effort: a query that
-// fails is logged and skipped (the rows are still deleted).
-func (s *AccountDeletionService) collectFileRefs(ctx context.Context, userID string) []fileRef {
-	db := s.db.WithContext(ctx)
+// artifacts, and document-assistant workspaces. Best effort: each query
+// runs under a savepoint, so one that fails is logged and rolled back
+// without aborting the deletion transaction.
+func collectFileRefs(ctx context.Context, db *gorm.DB, userID string) []fileRef {
+	db = db.WithContext(ctx)
 	m := db.Migrator()
 	var refs []fileRef
 	add := func(tenantID uint64, path string) {
@@ -372,28 +649,39 @@ func (s *AccountDeletionService) collectFileRefs(ctx context.Context, userID str
 				return
 			}
 		}
-		rows, err := db.Raw(query, args...).Rows()
-		if err != nil {
-			logger.Warnf(ctx, "[AccountDelete] list files of %s: %v", table, err)
+		const sp = "account_delete_refs"
+		if err := db.SavePoint(sp).Error; err != nil {
+			logger.Warnf(ctx, "[AccountDelete] savepoint: %v", err)
 			return
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var tenantID uint64
-			values := make([]any, len(cols))
-			raw := make([][]byte, len(cols))
-			for i := range raw {
-				values[i] = &raw[i]
+		ok := func() bool {
+			rows, err := db.Raw(query, args...).Rows()
+			if err != nil {
+				logger.Warnf(ctx, "[AccountDelete] list files of %s: %v", table, err)
+				return false
 			}
-			if err := rows.Scan(append([]any{&tenantID}, values...)...); err != nil {
-				logger.Warnf(ctx, "[AccountDelete] scan files of %s: %v", table, err)
-				return
+			defer rows.Close()
+			for rows.Next() {
+				var tenantID uint64
+				raw := make([][]byte, len(cols))
+				dest := []any{&tenantID}
+				for i := range raw {
+					dest = append(dest, &raw[i])
+				}
+				if err := rows.Scan(dest...); err != nil {
+					logger.Warnf(ctx, "[AccountDelete] scan files of %s: %v", table, err)
+					return false
+				}
+				out := make([]string, len(raw))
+				for i, b := range raw {
+					out[i] = string(b)
+				}
+				fn(tenantID, out)
 			}
-			out := make([]string, len(raw))
-			for i, b := range raw {
-				out[i] = string(b)
-			}
-			fn(tenantID, out)
+			return rows.Err() == nil
+		}()
+		if !ok {
+			_ = db.RollbackTo(sp).Error
 		}
 	}
 	scan("temporary_documents", []string{"resource_ref", "image_refs"},
@@ -449,11 +737,31 @@ func jsonURLs(raw string) []string {
 	return out
 }
 
-// Re-authentication errors of the self-service deletion.
+// Re-authentication errors of the self-service deletion and email change.
 var (
 	ErrReauthPassword  = errors.New("current password is incorrect")
 	ErrReauthTwoFactor = errors.New("a valid two-factor code (or recovery code) is required")
 )
+
+// verifySecondFactor checks a live TOTP code or an unused recovery code
+// without spending it.
+func verifySecondFactor(user *types.User, code string) bool {
+	code = normalizeTwoFactorCode(code)
+	if code == "" {
+		return false
+	}
+	if verifyTOTP(user.TOTPSecret, code) {
+		return true
+	}
+	_, ok := consumeRecoveryCode(user.TwoFactorRecoveryCodes, code)
+	return ok
+}
+
+// HasUsablePassword reports whether the person knows a password: an
+// account provisioned through OIDC has a random one until they set theirs.
+func HasUsablePassword(user *types.User) bool {
+	return user != nil && (user.Preferences.OidcOnlyLogin == nil || !*user.Preferences.OidcOnlyLogin)
+}
 
 // VerifyReauth checks the current password of userID, and its live TOTP
 // code (or an unused recovery code) when two-factor sign-in is on. Used
@@ -469,17 +777,9 @@ func (s *AccountDeletionService) VerifyReauth(ctx context.Context, userID, passw
 	if password == "" || bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password)) != nil {
 		return ErrReauthPassword
 	}
-	if user.TwoFactorEnabled {
-		code = normalizeTwoFactorCode(code)
-		if code == "" {
-			return ErrReauthTwoFactor
-		}
-		if !verifyTOTP(user.TOTPSecret, code) {
-			// the account is about to go: a recovery code need not be spent
-			if _, ok := consumeRecoveryCode(user.TwoFactorRecoveryCodes, code); !ok {
-				return ErrReauthTwoFactor
-			}
-		}
+	// the account is about to go: a recovery code need not be spent
+	if user.TwoFactorEnabled && !verifySecondFactor(&user, code) {
+		return ErrReauthTwoFactor
 	}
 	return nil
 }
