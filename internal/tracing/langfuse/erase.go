@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tencent/WeKnora/internal/logger"
 )
 
 // TraceSelector names the traces to erase: those whose Langfuse userId is
@@ -35,6 +37,9 @@ type EraseResult struct {
 	// Truncated is true when a filter had more traces than maxEraseTraces:
 	// the rest is left for a later run.
 	Truncated bool
+	// Marker is the archive re-export request written for the found ids
+	// ("" when there is no archive or nothing was found).
+	Marker string
 }
 
 const (
@@ -105,6 +110,17 @@ func (m *Manager) EraseTraces(ctx context.Context, sel TraceSelector) (EraseResu
 		}
 	}
 	res.Found = len(ids)
+	// the archive keeps day files forever: ask the archiver to rewrite the
+	// days of these traces once Langfuse has deleted them. Written first,
+	// so a failed marker leaves the traces (and the retry) in place.
+	if len(ids) > 0 && m.archive != nil {
+		key, body := reexportMarker(m.cfg.Archive.Prefix, ids, time.Now())
+		if err := m.archive.put(ctx, key, body); err != nil {
+			return res, fmt.Errorf("langfuse: archive re-export marker: %w", err)
+		}
+		res.Marker = key
+		logger.Infof(ctx, "[Langfuse] archive re-export requested for %d traces (%s)", len(ids), key)
+	}
 	for start := 0; start < len(ids); start += eraseDeleteBatch {
 		end := min(start+eraseDeleteBatch, len(ids))
 		payload, err := json.Marshal(map[string]any{"traceIds": ids[start:end]})
