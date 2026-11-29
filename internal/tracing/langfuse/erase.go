@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -73,7 +74,7 @@ func (m *Manager) EraseTraces(ctx context.Context, sel TraceSelector) (EraseResu
 				res.Truncated = true
 				return nil
 			}
-			got, totalPages, err := m.listTraceIDs(ctx, param, value, page)
+			got, err := m.listTraceIDs(ctx, param, value, page)
 			if err != nil {
 				return err
 			}
@@ -84,7 +85,9 @@ func (m *Manager) EraseTraces(ctx context.Context, sel TraceSelector) (EraseResu
 				seen[id] = struct{}{}
 				ids = append(ids, id)
 			}
-			if len(got) < erasePageLimit || page >= totalPages {
+			// a short page is the last one (meta.totalPages is not trusted:
+			// a count racing with ingestion could stop the walk early)
+			if len(got) < erasePageLimit {
 				return nil
 			}
 		}
@@ -118,7 +121,7 @@ func (m *Manager) EraseTraces(ctx context.Context, sel TraceSelector) (EraseResu
 
 // listTraceIDs reads one page of trace ids (core fields only: no
 // input/output is transferred).
-func (m *Manager) listTraceIDs(ctx context.Context, param, value string, page int) ([]string, int, error) {
+func (m *Manager) listTraceIDs(ctx context.Context, param, value string, page int) ([]string, error) {
 	q := url.Values{}
 	q.Set(param, value)
 	q.Set("page", strconv.Itoa(page))
@@ -130,24 +133,21 @@ func (m *Manager) listTraceIDs(ctx context.Context, param, value string, page in
 	}
 	body, err := m.publicRequest(ctx, http.MethodGet, "/api/public/traces?"+q.Encode(), nil)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	var out struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
-		Meta struct {
-			TotalPages int `json:"totalPages"`
-		} `json:"meta"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return nil, 0, fmt.Errorf("langfuse: decode trace list: %w", err)
+		return nil, fmt.Errorf("langfuse: decode trace list: %w", err)
 	}
 	ids := make([]string, 0, len(out.Data))
 	for _, d := range out.Data {
 		ids = append(ids, d.ID)
 	}
-	return ids, out.Meta.TotalPages, nil
+	return ids, nil
 }
 
 // publicRequest calls the Langfuse public API with the project keys and
@@ -177,6 +177,12 @@ func (m *Manager) publicRequest(ctx context.Context, method, path string, payloa
 			}
 			resp, err := http.DefaultClient.Do(req)
 			if err != nil {
+				// *url.Error quotes the whole URL, query (user and session
+				// ids) included: keep only its cause
+				var ue *url.Error
+				if errors.As(err, &ue) {
+					err = ue.Err
+				}
 				return nil, 0, fmt.Errorf("langfuse: %s %s: %w", method, pathOnly(path), err)
 			}
 			defer resp.Body.Close()
@@ -219,7 +225,22 @@ func pathOnly(path string) string {
 
 // EraseAccountTraces erases the traces of a deleted account (its user id
 // labels and its chat sessions); the AccountDeletionService hook.
+//
+// "tenant:<id>" labels are erased only when LANGFUSE_ENVIRONMENT is set:
+// organization ids are small integers that repeat across deployments, so
+// when several backends (dev, prod) share one Langfuse project only the
+// environment filter keeps a sweep to this deployment's own traces. User
+// and session ids are UUIDs and are erased either way.
 func (m *Manager) EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (found, deleted int, err error) {
+	if m.Enabled() && m.cfg.Environment == "" {
+		kept := userIDs[:0:0]
+		for _, u := range userIDs {
+			if !strings.HasPrefix(u, "tenant:") {
+				kept = append(kept, u)
+			}
+		}
+		userIDs = kept
+	}
 	res, err := m.EraseTraces(ctx, TraceSelector{UserIDs: userIDs, SessionIDs: sessionIDs})
 	if res.Truncated && err == nil {
 		err = fmt.Errorf("langfuse: more than %d traces, the rest is left", maxEraseTraces)

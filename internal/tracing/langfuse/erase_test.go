@@ -186,3 +186,76 @@ func TestEraseTracesDisabledIsNoop(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Paging ends on a short page, whatever meta.totalPages says.
+func TestEraseTracesPagesUntilShortPage(t *testing.T) {
+	ids := traceIDs("u", 250)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodDelete {
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": "ok"})
+			return
+		}
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		var data []map[string]string
+		for i := (page - 1) * 100; i < len(ids) && i < page*100; i++ {
+			data = append(data, map[string]string{"id": ids[i]})
+		}
+		// a stale count: claims a single page
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": data, "meta": map[string]any{"totalPages": 1}})
+	}))
+	defer srv.Close()
+	m := newScoreTestManager(t, srv.URL)
+	res, err := m.EraseTraces(context.Background(), TraceSelector{UserIDs: []string{"u"}})
+	if err != nil || res.Found != 250 || res.Deleted != 250 {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// A transport error does not quote the URL (its query holds the ids).
+func TestEraseTracesTransportErrorHasNoQuery(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	host := srv.URL
+	srv.Close() // connection refused from now on
+	m := newScoreTestManager(t, host)
+	_, err := m.EraseTraces(context.Background(), TraceSelector{SessionIDs: []string{"secret-session-id"}})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	if strings.Contains(err.Error(), "secret-session-id") || strings.Contains(err.Error(), "?") {
+		t.Fatalf("error leaks the query: %s", err)
+	}
+}
+
+// "tenant:<id>" labels are erased only when an environment separates
+// deployments sharing the project.
+func TestEraseAccountTracesTenantLabelsNeedEnvironment(t *testing.T) {
+	for _, env := range []string{"", "prod"} {
+		f := &fakeLangfuse{byUser: map[string][]string{"u1": {"a"}, "tenant:7": {"b"}}, bySession: map[string][]string{}}
+		srv := httptest.NewServer(f)
+		m, err := Init(Config{
+			Enabled: true, Host: srv.URL, PublicKey: "pk", SecretKey: "sk", Environment: env,
+			RequestTimeout: 2 * time.Second, SampleRate: 1, testExporter: tracetest.NewInMemoryExporter(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found, _, err := m.EraseAccountTraces(context.Background(), []string{"u1", "tenant:7"}, nil)
+		srv.Close()
+		_ = m.Shutdown(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := 1
+		if env != "" {
+			want = 2
+			for _, q := range f.queries {
+				if !strings.Contains(q, "environment=prod") {
+					t.Fatalf("list without the environment filter: %s", q)
+				}
+			}
+		}
+		if found != want {
+			t.Fatalf("env=%q: found %d, want %d (queries %v)", env, found, want, f.queries)
+		}
+	}
+}
