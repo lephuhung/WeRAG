@@ -188,13 +188,24 @@ func NewAccountDeletionService(
 
 // deletableUser loads the live account and applies the refusal rules on db
 // (the service DB, or the deletion transaction with lock=true, which locks
-// the member rows of the person's organizations first so a concurrent role
-// change or leave cannot slip between the check and the delete). It
-// returns the organizations where the person is the only member.
+// the user row and then the member rows of the person's organizations so a
+// concurrent SuperAdmin promotion, role change or leave cannot slip
+// between the check and the delete). It returns the organizations where
+// the person is the only member.
+//
+// Lock order: PromoteSystemAdmin / RevokeSystemAdmin / SetUserActive lock
+// the SuperAdmin rows and then the target row; the deletion takes only the
+// target row (it never touches the SuperAdmin rows), so a promotion either
+// committed first (the deletion sees a SuperAdmin and refuses) or waits
+// and then finds the row deleted (ErrUserNotFound). No cycle is possible.
 func (s *AccountDeletionService) deletableUser(ctx context.Context, db *gorm.DB, userID string, lock bool) (*types.User, []AccountDeletionTenant, error) {
 	db = db.WithContext(ctx)
 	var user types.User
-	if err := db.Where("id = ?", userID).Take(&user).Error; err != nil {
+	q := db
+	if lock && db.Dialector.Name() == "postgres" {
+		q = db.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := q.Where("id = ?", userID).Take(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, ErrAccountNotFound
 		}
