@@ -87,14 +87,7 @@ func BuildConversation(ctx context.Context, in ConversationInput) ([]byte, error
 				return nil, err
 			}
 		}
-		speaker := strings.TrimSpace(t.Speaker)
-		if speaker == "" {
-			if t.User {
-				speaker = UserSpeaker
-			} else {
-				speaker = DefaultAssistantSpeaker
-			}
-		}
+		speaker := speakerOf(t)
 		head := []docxwrite.Run{{Text: speaker, Bold: true}}
 		if t.At != "" {
 			head = append(head, docxwrite.Run{Text: " · " + t.At, Color: metaGrey})
@@ -142,6 +135,25 @@ func BuildConversation(ctx context.Context, in ConversationInput) ([]byte, error
 		}
 	}
 	return docxwrite.Build(docxwrite.Document{Title: title, Blocks: blocks})
+}
+
+// speakerOf is the turn's speaker on one line (a name is a heading: a
+// newline in it would start a Markdown block of its own).
+func speakerOf(t Turn) string {
+	if speaker := strings.Join(strings.Fields(t.Speaker), " "); speaker != "" {
+		return speaker
+	}
+	if t.User {
+		return UserSpeaker
+	}
+	return DefaultAssistantSpeaker
+}
+
+// isBidiControl reports the embedding / override / isolate controls
+// (U+202A–U+202E, U+2066–U+2069) that make "…exe.docx" display as
+// "…xcod.exe".
+func isBidiControl(r rune) bool {
+	return (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069)
 }
 
 // userBlocks writes a question as typed: one paragraph per paragraph of
@@ -209,6 +221,8 @@ const conversationNameMaxRunes = 60
 func ConversationFileName(title, ext string) string {
 	q := strings.Map(func(r rune) rune {
 		switch {
+		case isBidiControl(r):
+			return -1
 		case r < 0x20 || r == 0x7f:
 			return ' '
 		case strings.ContainsRune(`\/:*?"<>|`, r):
@@ -263,14 +277,7 @@ func BuildConversationMarkdown(in ConversationInput) []byte {
 	}
 	b.WriteString("---\n")
 	for _, t := range in.Turns {
-		speaker := strings.TrimSpace(t.Speaker)
-		if speaker == "" {
-			if t.User {
-				speaker = UserSpeaker
-			} else {
-				speaker = DefaultAssistantSpeaker
-			}
-		}
+		speaker := speakerOf(t)
 		b.WriteString("\n### " + speaker)
 		if t.At != "" {
 			b.WriteString(" · " + t.At)
