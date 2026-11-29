@@ -8,7 +8,6 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -132,14 +131,22 @@ func (r *userRepository) GetUserByTenantID(ctx context.Context, tenantID uint64)
 	return &user, nil
 }
 
-// UpdateUser updates a user
+// guardedUserColumns are never written by UpdateUser. Its callers load a
+// row, change a field and save the whole row back; a lock (SetUserActive)
+// or an address confirmation (MarkEmailVerified) committed in between would
+// otherwise be silently undone by the stale copy. Those two methods are the
+// only writers of these columns (CreateUser sets them on insert).
+var guardedUserColumns = []string{"is_active", "email_verified_at"}
+
+// UpdateUser saves every column of user except is_active and
+// email_verified_at (see guardedUserColumns).
 func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error {
 	if user != nil && user.TenantID == 0 {
 		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			// Preserve Save's all-fields behaviour while keeping the nullable
 			// tenant column out of the struct write, then explicitly store NULL.
 			// Writing uint64(0) would violate the PostgreSQL tenant FK.
-			if err := tx.Omit("tenant_id").Save(user).Error; err != nil {
+			if err := tx.Omit(append([]string{"tenant_id"}, guardedUserColumns...)...).Save(user).Error; err != nil {
 				return err
 			}
 			return tx.Model(&types.User{}).
@@ -147,7 +154,7 @@ func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error
 				UpdateColumn("tenant_id", nil).Error
 		})
 	}
-	return r.db.WithContext(ctx).Save(user).Error
+	return r.db.WithContext(ctx).Omit(guardedUserColumns...).Save(user).Error
 }
 
 // DeleteUser deletes a user
@@ -229,8 +236,10 @@ func (r *userRepository) ListSystemAdmins(ctx context.Context, offset, limit int
 }
 
 // RevokeSystemAdmin revokes system-admin privileges inside a transaction.
-// It locks the current admin rows before counting so concurrent revokes
-// cannot both observe "two admins" and leave the platform with zero.
+// It locks the SuperAdmin rows (id order, lockSystemAdmins) before the
+// target and counts only active ones, so concurrent revokes and locks
+// cannot leave the platform without an active administrator. The actor
+// must still be an active SuperAdmin (ErrActorNotActiveSystemAdmin).
 //
 // Return contract:
 //   - (user, nil): revoke actually happened; user.IsSystemAdmin == false
@@ -247,16 +256,14 @@ func (r *userRepository) RevokeSystemAdmin(ctx context.Context, userID, actorID 
 
 	var revoked *types.User
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		locking := func(db *gorm.DB) *gorm.DB {
-			switch tx.Dialector.Name() {
-			case "postgres", "mysql":
-				return db.Clauses(clause.Locking{Strength: "UPDATE"})
-			default:
-				return db
-			}
+		// SuperAdmin rows first, in id order (same order as SetUserActive),
+		// then the target; the actor must still be an active SuperAdmin.
+		admins, err := lockSystemAdmins(tx, actorID)
+		if err != nil {
+			return err
 		}
 		var user types.User
-		if err := locking(tx).
+		if err := lockForUpdate(tx).
 			Where("id = ?", userID).
 			First(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -268,14 +275,10 @@ func (r *userRepository) RevokeSystemAdmin(ctx context.Context, userID, actorID 
 			revoked = &user
 			return ErrUserNotSystemAdmin
 		}
-
-		var admins []types.User
-		if err := locking(tx).
-			Where("is_system_admin = ?", true).
-			Find(&admins).Error; err != nil {
-			return err
-		}
-		if len(admins) <= 1 {
+		// Only admins who can still sign in count: revoking the last active
+		// one would leave the platform without an administrator. A locked
+		// admin may always be revoked.
+		if user.IsActive && countActive(admins) <= 1 {
 			return ErrLastSystemAdmin
 		}
 
@@ -283,7 +286,8 @@ func (r *userRepository) RevokeSystemAdmin(ctx context.Context, userID, actorID 
 		// Only SuperAdmins may carry can_access_all_tenants; drop it with
 		// the role so the row stays valid for later writes.
 		user.CanAccessAllTenants = false
-		if err := tx.Save(&user).Error; err != nil {
+		if err := tx.Model(&types.User{}).Where("id = ?", user.ID).
+			UpdateColumns(map[string]any{"is_system_admin": false, "can_access_all_tenants": false}).Error; err != nil {
 			return err
 		}
 		revoked = &user

@@ -210,12 +210,11 @@ func (s *AccountEmailService) VerifyEmail(ctx context.Context, token string) (*t
 		return nil, err
 	}
 	if user.EmailVerifiedAt == nil {
-		at := s.now()
-		user.EmailVerifiedAt = &at
-		user.UpdatedAt = at
-		if err := s.users.UpdateUser(ctx, user); err != nil {
+		verified, _, err := s.users.MarkEmailVerified(ctx, user.ID, s.now())
+		if err != nil {
 			return nil, err
 		}
+		user = verified
 	}
 	logger.Infof(ctx, "[AccountEmail] email confirmed for user %s (token %s)", user.ID, row.ID)
 	return user, nil
@@ -284,15 +283,21 @@ func (s *AccountEmailService) ResetPassword(ctx context.Context, token, newPassw
 	now := s.now()
 	user.PasswordHash = string(hashed)
 	user.UpdatedAt = now
-	if user.EmailVerifiedAt == nil {
-		user.EmailVerifiedAt = &now
-	}
 	if user.Preferences.OidcOnlyLogin != nil && *user.Preferences.OidcOnlyLogin {
 		cleared := false
 		user.Preferences.OidcOnlyLogin = &cleared
 	}
 	if err := s.users.UpdateUser(ctx, user); err != nil {
 		return nil, err
+	}
+	// UpdateUser leaves email_verified_at alone; the targeted write keeps
+	// a concurrent confirmation's timestamp.
+	if user.EmailVerifiedAt == nil {
+		verified, _, err := s.users.MarkEmailVerified(ctx, user.ID, now)
+		if err != nil {
+			return nil, err
+		}
+		user = verified
 	}
 	if s.auth != nil {
 		if err := s.auth.RevokeTokensByUserID(ctx, user.ID); err != nil {
@@ -322,6 +327,11 @@ func (s *AccountEmailService) consume(ctx context.Context, purpose, token string
 	}
 	user, err := s.users.GetUserByID(ctx, row.UserID)
 	if err != nil || user == nil {
+		return nil, nil, ErrEmailTokenInvalid
+	}
+	// A locked account cannot confirm its address or reset its password
+	// through a link mailed before the lock; same answer as a bad link.
+	if !user.IsActive {
 		return nil, nil, ErrEmailTokenInvalid
 	}
 	// the account was renamed to another address since the mail went out

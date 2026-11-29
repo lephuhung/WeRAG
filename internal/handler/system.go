@@ -994,6 +994,12 @@ func (h *SystemHandler) PromoteUserToSystemAdmin(c *gin.Context) {
 		c.JSON(http.StatusOK, user.ToUserInfo())
 		return
 	}
+	if !user.IsActive {
+		// A locked account must be unlocked first: promoting it would
+		// grant a role nobody can use and hide the lock behind a badge.
+		userStatusError(c, http.StatusBadRequest, codeAccountLocked, "The account is locked; unlock it first")
+		return
+	}
 	user.IsSystemAdmin = true
 	if err := h.userSvc.UpdateUser(ctx, user); err != nil {
 		logger.Errorf(ctx, "Error promoting user %s to system admin: %v", req.UserID, err)
@@ -1081,6 +1087,9 @@ func (h *SystemHandler) RevokeSystemAdmin(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "Cannot revoke the last remaining system administrator",
 		})
+		return
+	case errors.Is(err, repository.ErrActorNotActiveSystemAdmin):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: system administrator required"})
 		return
 	case errors.Is(err, repository.ErrUserNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})

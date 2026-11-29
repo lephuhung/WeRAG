@@ -84,6 +84,9 @@ func (h *SystemHandler) SetUserActive(c *gin.Context) {
 	case errors.Is(err, repository.ErrLastActiveSystemAdmin):
 		userStatusError(c, http.StatusBadRequest, codeLastActiveSuperAdmin, "Cannot lock the last active system administrator")
 		return
+	case errors.Is(err, repository.ErrActorNotActiveSystemAdmin):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: system administrator required"})
+		return
 	case errors.Is(err, repository.ErrUserNotFound):
 		userStatusError(c, http.StatusNotFound, codeUserNotFound, "User not found")
 		return
@@ -160,6 +163,11 @@ func (h *SystemHandler) ResendSystemUserVerification(c *gin.Context) {
 	ctx := logger.CloneContext(c.Request.Context())
 	userID := strings.TrimSpace(c.Param("user_id"))
 	user, err := h.userSvc.GetUserByID(ctx, userID)
+	if err != nil && !errors.Is(err, repository.ErrUserNotFound) {
+		logger.Errorf(ctx, "ResendSystemUserVerification: load user %s: %v", userID, err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to load the user"})
+		return
+	}
 	if err != nil || user == nil {
 		userStatusError(c, http.StatusNotFound, codeUserNotFound, "User not found")
 		return

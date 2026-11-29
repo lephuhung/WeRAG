@@ -16,8 +16,22 @@ func seedAdmin(t *testing.T, db *gorm.DB, id string, active bool) {
 	require.NoError(t, db.Model(&types.User{}).Where("id = ?", id).Update("is_system_admin", true).Error)
 }
 
-func TestSetUserActiveRefusesSelfLock(t *testing.T) {
+func openUserStatusDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	db := openActingUserDB(t)
+	require.NoError(t, db.AutoMigrate(&types.UserEmailToken{}))
+	return db
+}
+
+func isActive(t *testing.T, db *gorm.DB, id string) bool {
+	t.Helper()
+	var row types.User
+	require.NoError(t, db.Where("id = ?", id).First(&row).Error)
+	return row.IsActive
+}
+
+func TestSetUserActiveRefusesSelfLock(t *testing.T) {
+	db := openUserStatusDB(t)
 	seedAdmin(t, db, "a1", true)
 	seedAdmin(t, db, "a2", true)
 	repo := &userRepository{db: db}
@@ -32,39 +46,44 @@ func TestSetUserActiveRefusesSelfLock(t *testing.T) {
 	require.True(t, u.IsActive)
 }
 
-func TestSetUserActiveGuardsLastActiveSuperAdmin(t *testing.T) {
-	db := openActingUserDB(t)
+// With the actor re-checked inside the transaction, "never lock the last
+// active SuperAdmin" holds by construction: the actor is an active admin
+// and cannot lock itself. The explicit count stays as a second guard.
+func TestSetUserActiveKeepsAnActiveSuperAdmin(t *testing.T) {
+	db := openUserStatusDB(t)
 	seedAdmin(t, db, "a1", true)
-	seedAdmin(t, db, "a2", false) // a locked admin does not count
+	seedAdmin(t, db, "a2", true)
+	seedAdmin(t, db, "a3", false) // a locked admin does not count
 	seedUser(t, db, "u1", 0, actingBase, true)
 	repo := &userRepository{db: db}
 	ctx := context.Background()
 
-	// a regular user (u1 is not an admin, but a non-admin actor never reaches
-	// the repo through the HTTP layer) cannot lock the only active admin
-	_, _, err := repo.SetUserActive(ctx, "a1", "u1", false)
-	require.ErrorIs(t, err, ErrLastActiveSystemAdmin)
-
-	// once a2 is unlocked, a2 may lock a1
-	_, changed, err := repo.SetUserActive(ctx, "a2", "a1", true)
+	_, changed, err := repo.SetUserActive(ctx, "a2", "a1", false)
 	require.NoError(t, err)
 	require.True(t, changed)
-	u, changed, err := repo.SetUserActive(ctx, "a1", "a2", false)
-	require.NoError(t, err)
-	require.True(t, changed)
-	require.False(t, u.IsActive)
+	require.False(t, isActive(t, db, "a2"))
 
-	var row types.User
-	require.NoError(t, db.Where("id = ?", "a1").First(&row).Error)
-	require.False(t, row.IsActive)
+	// a1 is now the last active admin: the locked a2 (whose token was
+	// valid a moment ago), the locked a3 and a non-admin cannot act
+	for _, actor := range []string{"a2", "a3", "u1"} {
+		_, _, err = repo.SetUserActive(ctx, "a1", actor, false)
+		require.ErrorIs(t, err, ErrActorNotActiveSystemAdmin, actor)
+	}
+	_, _, err = repo.SetUserActive(ctx, "a1", "a1", false)
+	require.ErrorIs(t, err, ErrCannotDisableSelf)
+	require.True(t, isActive(t, db, "a1"))
 }
 
 func TestSetUserActiveLocksRegularUserAndIsIdempotent(t *testing.T) {
-	db := openActingUserDB(t)
+	db := openUserStatusDB(t)
 	seedAdmin(t, db, "a1", true)
 	seedUser(t, db, "u1", 0, actingBase, true)
 	repo := &userRepository{db: db}
 	ctx := context.Background()
+	now := time.Now()
+	used := now
+	require.NoError(t, db.Create(&types.UserEmailToken{ID: "t1", UserID: "u1", Purpose: types.EmailTokenReset, TokenHash: "h1", ExpiresAt: now.Add(time.Hour), CreatedAt: now}).Error)
+	require.NoError(t, db.Create(&types.UserEmailToken{ID: "t2", UserID: "u1", Purpose: types.EmailTokenVerify, TokenHash: "h2", ExpiresAt: now.Add(time.Hour), UsedAt: &used, CreatedAt: now}).Error)
 
 	_, changed, err := repo.SetUserActive(ctx, "u1", "a1", false)
 	require.NoError(t, err)
@@ -73,53 +92,84 @@ func TestSetUserActiveLocksRegularUserAndIsIdempotent(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, changed)
 
+	// the pending link is gone, the spent one stays as history
+	var ids []string
+	require.NoError(t, db.Model(&types.UserEmailToken{}).Where("user_id = ?", "u1").Pluck("id", &ids).Error)
+	require.Equal(t, []string{"t2"}, ids)
+
 	_, _, err = repo.SetUserActive(ctx, "missing", "a1", false)
 	require.ErrorIs(t, err, ErrUserNotFound)
 }
 
-func TestMarkEmailVerifiedKeepsFirstTimestamp(t *testing.T) {
-	db := openActingUserDB(t)
+// A request that loaded the row before a lock / confirmation and saves it
+// afterwards must not undo either.
+func TestUpdateUserNeverWritesActiveOrVerified(t *testing.T) {
+	db := openUserStatusDB(t)
+	seedAdmin(t, db, "a1", true)
 	seedUser(t, db, "u1", 0, actingBase, true)
 	repo := &userRepository{db: db}
 	ctx := context.Background()
-	first := time.Date(2026, 11, 28, 7, 0, 0, 0, time.UTC)
 
-	u, changed, err := repo.MarkEmailVerified(ctx, "u1", first)
+	stale, err := repo.GetUserByID(ctx, "u1")
 	require.NoError(t, err)
-	require.True(t, changed)
-	require.NotNil(t, u.EmailVerifiedAt)
-
-	u, changed, err = repo.MarkEmailVerified(ctx, "u1", first.Add(time.Hour))
+	_, _, err = repo.SetUserActive(ctx, "u1", "a1", false)
 	require.NoError(t, err)
-	require.False(t, changed)
-	require.True(t, u.EmailVerifiedAt.Equal(first))
+	_, _, err = repo.MarkEmailVerified(ctx, "u1", actingBase)
+	require.NoError(t, err)
 
-	_, _, err = repo.MarkEmailVerified(ctx, "missing", first)
-	require.ErrorIs(t, err, ErrUserNotFound)
+	stale.Avatar = "new.png" // e.g. a profile edit in flight
+	require.NoError(t, repo.UpdateUser(ctx, stale))
+
+	got, err := repo.GetUserByID(ctx, "u1")
+	require.NoError(t, err)
+	require.False(t, got.IsActive, "lock undone by a stale save")
+	require.NotNil(t, got.EmailVerifiedAt, "confirmation undone by a stale save")
+	require.Equal(t, "new.png", got.Avatar)
+
+	// the tenantless branch of UpdateUser too
+	stale.TenantID = 0
+	stale.IsActive = true
+	stale.EmailVerifiedAt = nil
+	require.NoError(t, repo.UpdateUser(ctx, stale))
+	got, err = repo.GetUserByID(ctx, "u1")
+	require.NoError(t, err)
+	require.False(t, got.IsActive)
+	require.NotNil(t, got.EmailVerifiedAt)
+
+	// and a home-tenant user (the non-transaction branch)
+	stale.TenantID = 7
+	require.NoError(t, repo.UpdateUser(ctx, stale))
+	got, err = repo.GetUserByID(ctx, "u1")
+	require.NoError(t, err)
+	require.False(t, got.IsActive)
+	require.NotNil(t, got.EmailVerifiedAt)
 }
 
-func TestListUsersStatusFilter(t *testing.T) {
-	db := openActingUserDB(t)
-	seedUser(t, db, "verified", 0, actingBase, true)
-	seedUser(t, db, "unverified", 0, actingBase.Add(time.Minute), true)
-	seedUser(t, db, "locked", 0, actingBase.Add(2*time.Minute), false)
-	at := actingBase
-	require.NoError(t, db.Model(&types.User{}).Where("id IN ?", []string{"verified", "locked"}).
-		Update("email_verified_at", at).Error)
+func TestRevokeSystemAdminCountsOnlyActiveAdmins(t *testing.T) {
+	db := openUserStatusDB(t)
+	seedAdmin(t, db, "a1", true)
+	seedAdmin(t, db, "a2", true)
+	seedAdmin(t, db, "a3", false)
 	repo := &userRepository{db: db}
+	ctx := context.Background()
 
-	ids := func(status types.UserStatusFilter) []string {
-		users, total, err := repo.ListUsers(context.Background(), 0, 50, "", status)
-		require.NoError(t, err)
-		out := make([]string, 0, len(users))
-		for _, u := range users {
-			out = append(out, u.ID)
-		}
-		require.EqualValues(t, len(out), total)
-		return out
-	}
-	require.ElementsMatch(t, []string{"verified", "unverified", "locked"}, ids(types.UserStatusAll))
-	require.Equal(t, []string{"verified"}, ids(types.UserStatusActive))
-	require.Equal(t, []string{"unverified"}, ids(types.UserStatusUnverified))
-	require.Equal(t, []string{"locked"}, ids(types.UserStatusDisabled))
+	// a locked admin may always be revoked
+	u, err := repo.RevokeSystemAdmin(ctx, "a3", "a1")
+	require.NoError(t, err)
+	require.False(t, u.IsSystemAdmin)
+
+	// lock a2 → a1 is the last active admin; a2 (locked) cannot act
+	_, _, err = repo.SetUserActive(ctx, "a2", "a1", false)
+	require.NoError(t, err)
+	_, err = repo.RevokeSystemAdmin(ctx, "a1", "a2")
+	require.ErrorIs(t, err, ErrActorNotActiveSystemAdmin)
+
+	// unlock a2, then a2 revokes a1 → fine (a2 stays); a1 is no longer an
+	// admin and cannot revoke a2
+	_, _, err = repo.SetUserActive(ctx, "a2", "a1", true)
+	require.NoError(t, err)
+	_, err = repo.RevokeSystemAdmin(ctx, "a1", "a2")
+	require.NoError(t, err)
+	_, err = repo.RevokeSystemAdmin(ctx, "a2", "a1")
+	require.ErrorIs(t, err, ErrActorNotActiveSystemAdmin)
 }

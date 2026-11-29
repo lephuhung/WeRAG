@@ -203,10 +203,9 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		stale.PasswordHash = string(hashedPassword)
 		stale.CreatedAt = now
 		stale.UpdatedAt = now
-		stale.EmailVerifiedAt = nil
-		if req.EmailVerified {
-			stale.EmailVerifiedAt = &now
-		}
+		// A stale row is unconfirmed by definition and only a self-serve
+		// sign-up (!req.EmailVerified) takes it over, so email_verified_at
+		// stays NULL; UpdateUser does not write that column anyway.
 		if err := s.userRepo.UpdateUser(ctx, stale); err != nil {
 			logger.Errorf(ctx, "Failed to take over stale unverified account %s: %v", stale.ID, err)
 			return nil, errors.New("failed to create user")
@@ -591,11 +590,10 @@ func (s *userService) LoginWithOIDC(
 	// The identity provider vouched for the address: an account that
 	// never opened its activation link counts as confirmed from now on.
 	if user.EmailVerifiedAt == nil {
-		at := time.Now()
-		user.EmailVerifiedAt = &at
-		user.UpdatedAt = at
-		if err := s.userRepo.UpdateUser(ctx, user); err != nil {
+		if verified, _, err := s.userRepo.MarkEmailVerified(ctx, user.ID, time.Now()); err != nil {
 			logger.Warnf(ctx, "Failed to mark OIDC user %s as email-verified: %v", user.ID, err)
+		} else {
+			user = verified
 		}
 	}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -21,7 +22,9 @@ type userStatusService struct {
 	interfaces.UserService
 	users     map[string]*types.User
 	setErr    error
+	getErr    error
 	setCalls  int
+	updated   int
 	gotActor  string
 	gotActive bool
 }
@@ -55,11 +58,19 @@ func (s *userStatusService) MarkEmailVerified(_ context.Context, userID string) 
 }
 
 func (s *userStatusService) GetUserByID(_ context.Context, id string) (*types.User, error) {
+	if s.getErr != nil {
+		return nil, s.getErr
+	}
 	u, ok := s.users[id]
 	if !ok {
 		return nil, repository.ErrUserNotFound
 	}
 	return u, nil
+}
+
+func (s *userStatusService) UpdateUser(context.Context, *types.User) error {
+	s.updated++
+	return nil
 }
 
 func (s *userStatusService) BuildLoginMemberships(context.Context, *types.User, *types.Tenant) []types.Membership {
@@ -144,6 +155,23 @@ func TestSetUserActiveLocksAndAuditsReason(t *testing.T) {
 	if w.Code != http.StatusOK || audits.entries[1].Action != types.AuditActionSystemUserEnabled {
 		t.Fatalf("unlock status=%d audit=%+v", w.Code, audits.entries)
 	}
+	var unlockDetails map[string]any
+	_ = json.Unmarshal(audits.entries[1].Details, &unlockDetails)
+	if unlockDetails["changed"] != true || unlockDetails["sessions_revoked"] != nil {
+		t.Fatalf("unlock details = %v", unlockDetails)
+	}
+
+	// unlocking an active account: no change, still audited (changed=false)
+	w, _ = doStatusJSON(t, userStatusRouter(h, "admin"), http.MethodPut, "/system/admin/users/u-1/active",
+		map[string]any{"is_active": true})
+	if w.Code != http.StatusOK || len(audits.entries) != 3 {
+		t.Fatalf("noop unlock status=%d audits=%d", w.Code, len(audits.entries))
+	}
+	var noop map[string]any
+	_ = json.Unmarshal(audits.entries[2].Details, &noop)
+	if audits.entries[2].Action != types.AuditActionSystemUserEnabled || noop["changed"] != false {
+		t.Fatalf("noop audit = %+v %v", audits.entries[2], noop)
+	}
 }
 
 func TestSetUserActiveRequiresIsActive(t *testing.T) {
@@ -170,13 +198,14 @@ func TestSetUserActiveMapsGuards(t *testing.T) {
 		{repository.ErrCannotDisableSelf, http.StatusBadRequest, codeCannotLockSelf},
 		{repository.ErrLastActiveSystemAdmin, http.StatusBadRequest, codeLastActiveSuperAdmin},
 		{repository.ErrUserNotFound, http.StatusNotFound, codeUserNotFound},
+		{repository.ErrActorNotActiveSystemAdmin, http.StatusForbidden, ""},
 	}
 	for _, tc := range cases {
 		audits := &capturingAuditService{}
 		h := &SystemHandler{userSvc: &userStatusService{users: newStatusUsers(), setErr: tc.err}, auditSvc: audits}
 		w, body := doStatusJSON(t, userStatusRouter(h, "admin"), http.MethodPut, "/system/admin/users/admin/active",
 			map[string]any{"is_active": false})
-		if w.Code != tc.status || body["code"] != tc.code {
+		if w.Code != tc.status || (tc.code != "" && body["code"] != tc.code) {
 			t.Fatalf("%v: status=%d body=%v", tc.err, w.Code, body)
 		}
 		if len(audits.entries) != 0 {
@@ -239,5 +268,35 @@ func TestResendSystemUserVerification(t *testing.T) {
 				t.Fatalf("audited=%v want %v (%+v)", got, tc.audited, audits.entries)
 			}
 		})
+	}
+}
+
+// A database failure while loading the user is a 500, not "user not found".
+func TestResendSystemUserVerificationDBErrorIs500(t *testing.T) {
+	h := &SystemHandler{
+		userSvc:            &userStatusService{users: newStatusUsers(), getErr: errors.New("connection reset")},
+		verificationMailer: &fakeVerificationMailer{},
+	}
+	w, _ := doStatusJSON(t, userStatusRouter(h, "admin"), http.MethodPost, "/system/admin/users/u-1/resend-verification", nil)
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestPromoteRefusesLockedAccount(t *testing.T) {
+	users := newStatusUsers()
+	users["u-1"].IsActive = false
+	svc := &userStatusService{users: users}
+	audits := &capturingAuditService{}
+	h := &SystemHandler{userSvc: svc, auditSvc: audits}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/system/admin/promote", h.PromoteUserToSystemAdmin)
+	w, body := doStatusJSON(t, r, http.MethodPost, "/system/admin/promote", map[string]string{"user_id": "u-1"})
+	if w.Code != http.StatusBadRequest || body["code"] != codeAccountLocked {
+		t.Fatalf("status=%d body=%v", w.Code, body)
+	}
+	if svc.updated != 0 || users["u-1"].IsSystemAdmin || len(audits.entries) != 0 {
+		t.Fatalf("locked account promoted: updated=%d audits=%d", svc.updated, len(audits.entries))
 	}
 }
