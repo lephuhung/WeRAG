@@ -20,6 +20,12 @@
 # root credentials):
 #   bash docker/langfuse/setup-lifecycle.sh            # apply
 #   bash docker/langfuse/setup-lifecycle.sh --dry-run  # print the rules only
+#   bash docker/langfuse/setup-lifecycle.sh --force    # apply even when the
+#                                                      # bucket has rules of
+#                                                      # its own (they go)
+# The current rules are printed first. When the bucket has a rule whose ID
+# is not one of ours, nothing is changed without --force (the import
+# replaces the whole configuration).
 # Environment: MINIO_CONTAINER (WeKnora-langfuse-minio), BUCKET (langfuse),
 # EVENTS_PREFIX (events/), ARCHIVE_PREFIX (archive/), DOCKER (docker).
 set -euo pipefail
@@ -53,16 +59,53 @@ rules() {
 JSON
 }
 
-if [[ "${1:-}" == "--dry-run" ]]; then
+OUR_IDS="werag-expire-otel-events werag-expire-archive-reexport-requests"
+
+case "${1:-}" in
+--dry-run)
 	rules
 	exit 0
+	;;
+--force | "") ;;
+*)
+	echo "usage: $0 [--dry-run|--force]" >&2
+	exit 2
+	;;
+esac
+FORCE=0
+[[ "${1:-}" == "--force" ]] && FORCE=1
+
+# mc inside the MinIO container; $1 = shell commands (alias "l" is set)
+in_minio() {
+	$DOCKER exec -i "$MINIO_CONTAINER" sh -c '
+		set -e
+		export MC_CONFIG_DIR=/tmp/.mc-lifecycle
+		trap "rm -rf $MC_CONFIG_DIR" EXIT
+		mc alias set l http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
+		'"$1"
+}
+
+# the current configuration ("" when the bucket has none)
+current=$(in_minio "mc ilm export l/$BUCKET 2>/dev/null || true")
+echo "Current lifecycle rules of $BUCKET:"
+if [[ -n "$current" ]]; then
+	echo "$current"
+else
+	echo "  (none)"
+fi
+unknown=""
+set -f # rule IDs are split on whitespace, never globbed
+for id in $(printf '%s' "$current" | grep -o '"ID":"[^"]*"' | sed 's/"ID":"//; s/"$//'); do
+	case " $OUR_IDS " in
+	*" $id "*) ;;
+	*) unknown="$unknown $id" ;;
+	esac
+done
+set +f
+if [[ -n "$unknown" && $FORCE == 0 ]]; then
+	echo "The bucket has rules that are not ours:$unknown" >&2
+	echo "Nothing changed. Re-run with --force to replace them (merge them into rules() first to keep them)." >&2
+	exit 1
 fi
 
-rules | $DOCKER exec -i "$MINIO_CONTAINER" sh -c '
-	set -e
-	export MC_CONFIG_DIR=/tmp/.mc-lifecycle
-	mc alias set werag-lifecycle http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" >/dev/null
-	mc ilm import "werag-lifecycle/'"$BUCKET"'"
-	mc ilm rule ls "werag-lifecycle/'"$BUCKET"'"
-	rm -rf "$MC_CONFIG_DIR"
-'
+rules | in_minio "mc ilm import l/$BUCKET && mc ilm rule ls l/$BUCKET"
