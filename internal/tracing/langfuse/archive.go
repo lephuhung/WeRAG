@@ -31,8 +31,25 @@ type ArchiveConfig struct {
 	SecretKey string
 }
 
+// defaultArchiveEndpoint is the archiver's own default (docker-compose
+// langfuse-archiver: ARCHIVE_S3_ENDPOINT).
+const defaultArchiveEndpoint = "http://langfuse-minio:9000"
+
+// archiveEnabled: LANGFUSE_ARCHIVE_ENABLED when set; otherwise on exactly
+// when the app talks to the bundled Langfuse (LANGFUSE_HOST host
+// "langfuse-web"), the stack that ships the archiver (compose profile
+// langfuse). A Langfuse elsewhere (cloud) has no archive of ours.
+func archiveEnabled() bool {
+	if v := strings.TrimSpace(os.Getenv("LANGFUSE_ARCHIVE_ENABLED")); v != "" {
+		return parseBool(v)
+	}
+	u, err := url.Parse(strings.TrimSpace(os.Getenv("LANGFUSE_HOST")))
+	return err == nil && u.Hostname() == "langfuse-web"
+}
+
 // LoadArchiveConfigFromEnv reads LANGFUSE_ARCHIVE_S3_* (falling back to
-// LANGFUSE_S3_*, as docker-compose does for the archiver).
+// LANGFUSE_S3_* and the archiver's defaults, as docker-compose does for the
+// archiver). Endpoint is empty when the archive is not enabled.
 func LoadArchiveConfigFromEnv() ArchiveConfig {
 	env := func(keys ...string) string {
 		for _, k := range keys {
@@ -48,6 +65,11 @@ func LoadArchiveConfigFromEnv() ArchiveConfig {
 		Prefix:    env("LANGFUSE_ARCHIVE_S3_PREFIX"),
 		AccessKey: env("LANGFUSE_ARCHIVE_S3_ACCESS_KEY", "LANGFUSE_S3_ACCESS_KEY"),
 		SecretKey: env("LANGFUSE_ARCHIVE_S3_SECRET_KEY", "LANGFUSE_S3_SECRET_KEY"),
+	}
+	if !archiveEnabled() {
+		c.Endpoint = ""
+	} else if c.Endpoint == "" {
+		c.Endpoint = defaultArchiveEndpoint
 	}
 	if c.Bucket == "" {
 		c.Bucket = "langfuse"
@@ -85,12 +107,21 @@ func newArchiveMarkers(c ArchiveConfig) archiveMarkers {
 	if c.Endpoint == "" {
 		return nil
 	}
-	if c.AccessKey == "" || c.SecretKey == "" {
-		return brokenMarkers{fmt.Errorf("langfuse: archive at %s has no access key (set LANGFUSE_ARCHIVE_S3_ACCESS_KEY / _SECRET_KEY)", c.Endpoint)}
-	}
+	// the endpoint is never quoted whole: it could carry userinfo
 	u, err := url.Parse(c.Endpoint)
-	if err != nil || u.Host == "" {
-		return brokenMarkers{fmt.Errorf("langfuse: bad archive endpoint %q", c.Endpoint)}
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return brokenMarkers{fmt.Errorf("langfuse: archive endpoint is not an http(s)://host[:port] URL")}
+	}
+	label := u.Scheme + "://" + u.Host
+	if p := strings.Trim(u.Path, "/"); p != "" || u.RawQuery != "" {
+		// the archiver addresses <endpoint>/<bucket>/<key>; a path-style
+		// prefix in the endpoint is not supported on either side
+		return brokenMarkers{fmt.Errorf("langfuse: archive endpoint %s must not carry a path or query", label)}
+	}
+	// credentials come from LANGFUSE_ARCHIVE_S3_ACCESS_KEY / _SECRET_KEY
+	// only; userinfo in the URL is ignored
+	if c.AccessKey == "" || c.SecretKey == "" {
+		return brokenMarkers{fmt.Errorf("langfuse: archive at %s has no access key (set LANGFUSE_ARCHIVE_S3_ACCESS_KEY / _SECRET_KEY)", label)}
 	}
 	client, err := minio.New(u.Host, &minio.Options{
 		Creds:  credentials.NewStaticV4(c.AccessKey, c.SecretKey, ""),

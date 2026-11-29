@@ -90,6 +90,8 @@ func TestEraseTracesWritesArchiveMarkerFirst(t *testing.T) {
 }
 
 func TestArchiveConfigFromEnvAndBrokenCredentials(t *testing.T) {
+	t.Setenv("LANGFUSE_ARCHIVE_ENABLED", "")
+	t.Setenv("LANGFUSE_HOST", "http://langfuse-web:3000")
 	t.Setenv("LANGFUSE_ARCHIVE_S3_ENDPOINT", "")
 	t.Setenv("LANGFUSE_S3_ENDPOINT", "http://langfuse-minio:9000")
 	t.Setenv("LANGFUSE_ARCHIVE_S3_BUCKET", "")
@@ -122,5 +124,53 @@ func TestReexportMarkerName(t *testing.T) {
 	k2, _ := reexportMarker("archive/", []string{"a", "b"}, now)
 	if k1 != k2 || string(b1) != "a\nb\n" || !strings.HasPrefix(k1, "archive/_reexport/20261129T070509Z-") {
 		t.Fatalf("k1=%q k2=%q body=%q", k1, k2, b1)
+	}
+}
+
+// The archive is on with the bundled Langfuse (or when asked), then with
+// the archiver's default endpoint; a Langfuse elsewhere has none.
+func TestArchiveEnabledAndDefaultEndpoint(t *testing.T) {
+	for _, k := range []string{"LANGFUSE_ARCHIVE_S3_ENDPOINT", "LANGFUSE_S3_ENDPOINT", "LANGFUSE_ARCHIVE_ENABLED"} {
+		t.Setenv(k, "")
+	}
+	t.Setenv("LANGFUSE_HOST", "http://langfuse-web:3000")
+	if c := LoadArchiveConfigFromEnv(); c.Endpoint != defaultArchiveEndpoint {
+		t.Fatalf("bundled Langfuse: endpoint %q", c.Endpoint)
+	}
+	t.Setenv("LANGFUSE_HOST", "https://cloud.langfuse.com")
+	t.Setenv("LANGFUSE_S3_ENDPOINT", "http://langfuse-minio:9000")
+	if c := LoadArchiveConfigFromEnv(); c.Endpoint != "" {
+		t.Fatalf("cloud Langfuse: endpoint %q, want none", c.Endpoint)
+	}
+	t.Setenv("LANGFUSE_ARCHIVE_ENABLED", "true")
+	if c := LoadArchiveConfigFromEnv(); c.Endpoint != "http://langfuse-minio:9000" {
+		t.Fatalf("enabled: endpoint %q", c.Endpoint)
+	}
+	t.Setenv("LANGFUSE_HOST", "http://langfuse-web:3000")
+	t.Setenv("LANGFUSE_ARCHIVE_ENABLED", "false")
+	if c := LoadArchiveConfigFromEnv(); c.Endpoint != "" {
+		t.Fatalf("disabled: endpoint %q", c.Endpoint)
+	}
+}
+
+// Endpoint errors never quote userinfo; a path is refused.
+func TestArchiveEndpointErrorsHideUserinfo(t *testing.T) {
+	for _, ep := range []string{"http://user:hunter2@minio:9000/sub", "http://user:hunter2@minio:9000", "ftp://user:hunter2@minio"} {
+		c := ArchiveConfig{Endpoint: ep, Bucket: "b"}
+		err := newArchiveMarkers(c).put(context.Background(), "k", nil)
+		if err == nil {
+			t.Fatalf("%s: want an error", ep)
+		}
+		if strings.Contains(err.Error(), "hunter2") || strings.Contains(err.Error(), "user") {
+			t.Fatalf("%s: error leaks userinfo: %v", ep, err)
+		}
+	}
+	c := ArchiveConfig{Endpoint: "http://minio:9000/sub", Bucket: "b", AccessKey: "a", SecretKey: "s"}
+	if _, ok := newArchiveMarkers(c).(brokenMarkers); !ok {
+		t.Fatal("an endpoint with a path must be refused")
+	}
+	c.Endpoint = "http://user:pw@minio:9000/"
+	if _, ok := newArchiveMarkers(c).(*minioMarkers); !ok {
+		t.Fatal("userinfo is ignored, a trailing slash is fine")
 	}
 }
