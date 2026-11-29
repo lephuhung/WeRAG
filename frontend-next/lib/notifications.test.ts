@@ -708,3 +708,26 @@ describe("legal sync alert", () => {
     }
   });
 });
+
+describe("security notices", () => {
+  const locked = n("s", {
+    kind: "security_login_locked",
+    title: "Đăng nhập bị tạm khoá",
+    body: "stored",
+    link: "",
+    payload: { at: "2026-11-28T09:05:00Z", ip: "203.0.113.7", lock_minutes: 15 },
+  });
+  it("renders through texts.security when the client provides it", () => {
+    const withSecurity = {
+      ...texts,
+      security: (kind: string, at: string, ip: string, minutes: number) => ({ title: kind, body: `${at}|${ip}|${minutes}` }),
+    };
+    assert.deepEqual(notificationText(locked, withSecurity), {
+      title: "security_login_locked",
+      body: "T(2026-11-28T09:05)|203.0.113.7|15",
+    });
+  });
+  it("keeps the stored text without it (the Word add-in today)", () => {
+    assert.deepEqual(notificationText(locked, texts), { title: "Đăng nhập bị tạm khoá", body: "stored" });
+  });
+});

@@ -94,6 +94,10 @@ export function NotificationBell() {
       packageBody: (state, date) => t(state === "expired" ? "notif.package.expiredBody" : "notif.package.expiringBody", { date }),
       lastDay: (endsAt) => formatLastDay(endsAt),
       planWord: t("bill.planWord"),
+      security: (kind, at, ip, minutes) => ({
+        title: t(`notif.${kind}.title` as LocaleKey),
+        body: t(`notif.${kind}.body` as LocaleKey, { at, minutes, from: ip ? t("notif.security.fromIp", { ip }) : "" }),
+      }),
     }),
     [t, locale],
   );
