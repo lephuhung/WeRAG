@@ -86,6 +86,7 @@ func TestEveryAsynqTaskTypeHasADeclaredQueue(t *testing.T) {
 		TypeImageMultimodal, TypeKnowledgePostProcess, TypeKnowledgeAutoTag, TypeKnowledgeBaseProfile,
 		TypeManualProcess,
 		TypeWikiIngest, TypeWikiFinalize, TypeTemporaryDocumentProcess,
+		TypeMemoryExtract, TypeAccountTraceErase,
 	}
 	for _, taskType := range taskTypes {
 		if _, ok := QueueForTaskType(taskType); !ok {

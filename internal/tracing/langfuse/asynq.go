@@ -63,6 +63,11 @@ func peekTracingContext(payload []byte) types.TracingContext {
 	return tc
 }
 
+// untracedTaskTypes run without a trace: the account trace erase would
+// otherwise write a new trace (its payload preview holds the deleted
+// person's ids) while erasing theirs.
+var untracedTaskTypes = map[string]bool{types.TypeAccountTraceErase: true}
+
 // AsynqMiddleware is the worker-side counterpart of GinMiddleware. It:
 //
 //  1. Extracts the W3C traceparent stamped onto the task payload by
@@ -83,7 +88,7 @@ func AsynqMiddleware() asynq.MiddlewareFunc {
 	return func(next asynq.Handler) asynq.Handler {
 		return asynq.HandlerFunc(func(ctx context.Context, task *asynq.Task) error {
 			mgr := GetManager()
-			if !mgr.Enabled() {
+			if !mgr.Enabled() || untracedTaskTypes[task.Type()] {
 				return next.ProcessTask(ctx, task)
 			}
 

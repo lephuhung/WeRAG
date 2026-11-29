@@ -121,3 +121,24 @@ func TestAsynqMiddleware_StandaloneTrace(t *testing.T) {
 		t.Error("standalone run should open a worker span")
 	}
 }
+
+// The account trace erase runs without a trace of its own: it would write
+// the deleted person's ids back into Langfuse while erasing their traces.
+func TestAsynqMiddleware_AccountTraceEraseIsUntraced(t *testing.T) {
+	_, exp := newTestManager(t)
+	ran := false
+	h := AsynqMiddleware()(asynq.HandlerFunc(func(ctx context.Context, task *asynq.Task) error {
+		ran = true
+		return nil
+	}))
+	task := asynq.NewTask(types.TypeAccountTraceErase, []byte(`{"user_id":"u1","sweep":1}`))
+	if err := h.ProcessTask(context.Background(), task); err != nil {
+		t.Fatal(err)
+	}
+	if !ran {
+		t.Fatal("handler not run")
+	}
+	if n := len(exp.GetSpans()); n != 0 {
+		t.Fatalf("exported %d spans, want none", n)
+	}
+}

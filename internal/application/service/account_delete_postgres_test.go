@@ -55,36 +55,23 @@ func TestAccountDeleteLocksTargetAgainstPromotionPostgres(t *testing.T) {
 	svc := NewAccountDeletionService(db, nil, nil, nil, nil)
 	users := repository.NewUserRepository(db)
 
-	tx := db.Begin()
-	require.NoError(t, tx.Error)
-	// a failed assertion must not leave the transaction holding the rows
-	// (the schema drop would wait for it forever)
-	committed := false
-	t.Cleanup(func() {
-		if !committed {
-			_ = tx.Rollback().Error
-		}
-	})
-	_, _, err = svc.deletableUser(ctx, tx, "u1", true)
-	require.NoError(t, err, "u1 is not a SuperAdmin when checked")
-
+	// the real DeleteAccount; once its transaction holds the locked
+	// re-check, a promotion starts and must wait for the commit
 	done := make(chan error, 1)
-	go func() {
-		_, _, err := users.PromoteSystemAdmin(ctx, "u1", "admin")
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		t.Fatalf("the promotion did not wait for the deletion's lock (err=%v)", err)
-	case <-time.After(500 * time.Millisecond):
+	svc.lockedCheckHook = func() {
+		go func() {
+			_, _, err := users.PromoteSystemAdmin(ctx, "u1", "admin")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			t.Errorf("the promotion did not wait for the deletion's lock (err=%v)", err)
+			done <- err
+		case <-time.After(500 * time.Millisecond):
+		}
 	}
-
-	// the rest of the deletion: anonymize and soft-delete, commit
-	require.NoError(t, tx.Model(&types.User{}).Where("id = ?", "u1").
-		Updates(map[string]any{"email": DeletedUserEmail("u1"), "is_active": false, "is_system_admin": false}).Error)
-	require.NoError(t, tx.Where("id = ?", "u1").Delete(&types.User{}).Error)
-	require.NoError(t, tx.Commit().Error)
-	committed = true
+	_, err = svc.DeleteAccount(ctx, "u1")
+	require.NoError(t, err, "u1 was not a SuperAdmin when checked")
 
 	select {
 	case err := <-done:
