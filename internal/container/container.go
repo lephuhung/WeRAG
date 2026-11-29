@@ -130,6 +130,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewUsageCounterRepository))
 	must(container.Provide(repository.NewUsagePlanRepository))
 	must(container.Provide(repository.NewUsageBillingRepository))
+	must(container.Provide(repository.NewUsageRefundRepository))
 	must(container.Provide(repository.NewMessageSuggestionRepository))
 	must(container.Provide(repository.NewModelRepository))
 	must(container.Provide(repository.NewUserRepository))
@@ -259,6 +260,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewAnswerQualityRepository))
 	must(container.Provide(service.NewLegalRequestNotifier))
 	must(container.Provide(service.NewPackageExpiryNotifier))
+	// refunds of paid orders: computed pro rata to tokens used, held after
+	// a SuperAdmin's approval until marked paid (the system moves no money)
+	must(container.Provide(service.NewUsageRefundService))
 	must(container.Provide(service.NewAbbreviationReviewNotifier))
 	// SuperAdmins' review-queue digests (orders, legal requests, drafts,
 	// links, identities); the order email stays
@@ -331,6 +335,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 
 	must(container.Provide(service.NewMessageService))
 	must(container.Provide(service.NewAnswerExportService))
+	must(container.Provide(service.NewConversationExportService))
 	must(container.Provide(service.NewMessageSuggestionService))
 	must(container.Provide(service.NewMCPServiceService))
 	must(container.Provide(service.NewMCPToolApprovalService))
@@ -539,6 +544,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(startEmailExpiryReminders))
 	must(container.Invoke(startLegalRequestNotices))
 	must(container.Invoke(startPackageExpiryNotices))
+	must(container.Invoke(startRefundPayoutPurge))
 	must(container.Invoke(registerAbbreviationNoticeCleanup))
 
 	// Chat pipeline components for processing chat requests
@@ -629,6 +635,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewTenantUsageHandler))
 	must(container.Provide(handler.NewDocumentLabelHandler))
 	must(container.Provide(handler.NewUsageBillingHandler))
+	must(container.Provide(handler.NewUsageRefundHandler))
 	must(container.Provide(handler.NewEmailHandler))
 	must(container.Provide(handler.NewTelegramAlertHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
@@ -638,6 +645,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(func(a *service.AccountEmailService, h *handler.AuthHandler, sec *service.AuthSecurity) {
 		a.UseAuthSecurity(sec)
 		h.UseAuthSecurity(sec)
+	}))
+	// account deletion: free the address's sign-in throttle, erase the
+	// person's Langfuse traces (only when Langfuse is on)
+	must(container.Invoke(func(d *service.AccountDeletionService, sec *service.AuthSecurity, lf *langfuse.Manager, q interfaces.TaskEnqueuer) {
+		d.UseAuthSecurity(sec)
+		d.UseTaskEnqueuer(q)
+		if lf.Enabled() {
+			d.UseTraceEraser(lf)
+		}
 	}))
 	must(container.Provide(handler.NewSystemHandler))
 	must(container.Provide(handler.NewMCPServiceHandler))
@@ -1890,6 +1906,16 @@ func startEmailExpiryReminders(n *service.EmailNotifier, cleaner interfaces.Reso
 	cleaner.RegisterWithName("EmailExpiryReminders", func() error {
 		stop()
 		n.Wait()
+		return nil
+	})
+}
+
+// startRefundPayoutPurge clears, once a day, the bank details of refunds
+// closed more than types.UsageRefundPayoutRetentionDays ago.
+func startRefundPayoutPurge(refunds interfaces.UsageRefundService, cleaner interfaces.ResourceCleaner) {
+	stop := service.StartRefundPayoutPurge(refunds, 24*time.Hour)
+	cleaner.RegisterWithName("RefundPayoutPurge", func() error {
+		stop()
 		return nil
 	})
 }

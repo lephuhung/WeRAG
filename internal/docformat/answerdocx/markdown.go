@@ -31,8 +31,9 @@ import (
 // and <br> is a line break; anything else in angle brackets stays as text.
 // HTML character references with their ";" are decoded (as marked does).
 // Inline citation tags (<kb …/>, <web …/>, <ref …/>), closed
-// <think>…</think> reasoning and <people_lookup>…</people_lookup>
-// envelopes outside code are removed.
+// <think>…</think> reasoning (an unclosed <think> to the end of the text,
+// as the chat hides it) and <people_lookup>…</people_lookup> envelopes
+// outside code are removed.
 //
 // The parser is linear in the input: emphasis follows the CommonMark
 // delimiter algorithm, brackets, parentheses and code spans are matched in
@@ -106,10 +107,12 @@ func MarkdownBlocksContext(ctx context.Context, md string) ([]docxwrite.Block, e
 	return blocks, nil
 }
 
-// PlainBlocks writes md as it is, one paragraph per blank-line separated
-// block: the fallback for an answer too long or too slow to convert.
+// PlainBlocks writes md without its envelopes (reasoning, people lookup,
+// citation tags: see preprocess) and otherwise as it is, one paragraph per
+// blank-line separated block: the fallback for an answer too long or too
+// slow to convert.
 func PlainBlocks(md string) []docxwrite.Block {
-	md = strings.ReplaceAll(strings.ReplaceAll(md, "\r\n", "\n"), "\r", "\n")
+	md = preprocess(md)
 	var out []docxwrite.Block
 	for _, para := range strings.Split(md, "\n\n") {
 		if para = strings.Trim(para, "\n"); strings.TrimSpace(para) != "" {
@@ -142,8 +145,9 @@ var (
 func preprocess(md string) string {
 	md = strings.ReplaceAll(md, "\r\n", "\n")
 	md = strings.ReplaceAll(md, "\r", "\n")
-	md = stripPairs(md, "<think>", "</think>")
-	md = stripPairs(md, "<people_lookup>", "</people_lookup>")
+	// an unclosed <think> runs to the end, as the chat shows it (nothing)
+	md = stripPairs(md, "<think>", "</think>", true)
+	md = stripPairs(md, "<people_lookup>", "</people_lookup>", false)
 	md = replaceOutsideCode(md, citationTagRe, removeCitationTags)
 	return wikiLinkRe.ReplaceAllStringFunc(md, func(m string) string {
 		inner := m[2 : len(m)-2]
@@ -692,8 +696,9 @@ func closesBefore(s string, i int) bool {
 }
 
 // stripPairs removes each closed open…close pair outside fenced code and
-// code spans; an open tag without its close is left alone.
-func stripPairs(md, open, close string) string {
+// code spans; an open tag without its close is left alone, or with
+// unclosedToEnd removed with everything after it.
+func stripPairs(md, open, close string, unclosedToEnd bool) string {
 	if !strings.Contains(md, open) {
 		return md
 	}
@@ -744,6 +749,10 @@ func stripPairs(md, open, close string) string {
 			ci++
 		}
 		if ci == len(closes) {
+			// opens[oi] is never closed
+			if unclosedToEnd {
+				spans = append(spans, span{opens[oi], len(md)})
+			}
 			break
 		}
 		spans = append(spans, span{opens[oi], closes[ci] + len(close)})

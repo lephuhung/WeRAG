@@ -141,7 +141,10 @@ func (r *userRepository) GetUserByTenantID(ctx context.Context, tenantID uint64)
 // is_system_admin and can_access_all_tenants are guarded the same way: a
 // stale save by the target (profile, preferences) must not undo a revoke or
 // a promote. PromoteSystemAdmin / RevokeSystemAdmin are their writers.
-var guardedUserColumns = []string{"is_active", "email_verified_at", "is_system_admin", "can_access_all_tenants"}
+//
+// last_login_at is written by RecordLogin on every sign-in; a copy loaded
+// before that sign-in must not move it back.
+var guardedUserColumns = []string{"is_active", "email_verified_at", "is_system_admin", "can_access_all_tenants", "last_login_at"}
 
 // UpdateUser saves every column of user except the guarded ones (account
 // state and platform role, see guardedUserColumns).
@@ -160,6 +163,16 @@ func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error
 		})
 	}
 	return r.db.WithContext(ctx).Omit(guardedUserColumns...).Save(user).Error
+}
+
+// RecordLogin stamps users.last_login_at with one targeted UPDATE (never a
+// whole-row save, which would race with the other writers of the row).
+// Only moves forward: an older time (a slow request) does not overwrite a
+// newer one.
+func (r *userRepository) RecordLogin(ctx context.Context, userID string, at time.Time) error {
+	return r.db.WithContext(ctx).Model(&types.User{}).
+		Where("id = ? AND (last_login_at IS NULL OR last_login_at < ?)", userID, at).
+		UpdateColumn("last_login_at", at).Error
 }
 
 // DeleteUser deletes a user
@@ -189,6 +202,9 @@ func (r *userRepository) ListUsers(ctx context.Context, offset, limit int, query
 		base = base.Where("is_active = ? AND email_verified_at IS NULL", true)
 	case types.UserStatusDisabled:
 		base = base.Where("is_active = ?", false)
+	case types.UserStatusIdle:
+		cutoff := time.Now().AddDate(0, 0, -types.UserIdleDays)
+		base = base.Where("is_active = ? AND COALESCE(last_login_at, created_at) < ?", true, cutoff)
 	}
 	if err := base.Count(&total).Error; err != nil {
 		return nil, 0, err

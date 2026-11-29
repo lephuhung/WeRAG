@@ -371,6 +371,16 @@ export function downloadAnswerDocx(sessionId: string, messageId: string): Promis
   );
 }
 
+/* The whole conversation as a Word file (or Markdown): every turn the chat
+ * shows, each answer with its sources, built on the server. Same ownership
+ * rule as loading the session's messages; at most the first 2,000 messages. */
+export function downloadConversation(
+  sessionId: string,
+  format: "docx" | "md" = "docx",
+): Promise<{ blob: Blob; fileName: string | null }> {
+  return apiDownloadNamed(`/api/v1/sessions/${encodeURIComponent(sessionId)}/export.${format}`);
+}
+
 // ---- artifact library (cross-session) ---------------------------------------
 
 export interface ArtifactLibraryItem {

@@ -350,6 +350,7 @@ func (r *cleanupUserRepo) UpdateUser(_ context.Context, user *types.User) error 
 	return nil
 }
 func (r *cleanupUserRepo) DeleteUser(context.Context, string) error { return nil }
+func (r *cleanupUserRepo) RecordLogin(context.Context, string, time.Time) error { return nil }
 func (r *cleanupUserRepo) ListUsers(context.Context, int, int, string, types.UserStatusFilter) ([]*types.User, int64, error) {
 	return nil, 0, nil
 }

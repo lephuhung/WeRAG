@@ -55,6 +55,8 @@ var guestChatRoutes = []guestChatRoute{
 	{http.MethodDelete, []string{"messages", "*", "*"}},
 	{http.MethodPut, []string{"messages", "*", "*", "feedback"}},
 	{http.MethodGet, []string{"sessions", "*", "messages", "*", "export.docx"}},
+	{http.MethodGet, []string{"sessions", "*", "export.docx"}},
+	{http.MethodGet, []string{"sessions", "*", "export.md"}},
 	// the Guest's own uploads (session-scoped attachments)
 	{http.MethodPost, []string{"sessions", "*", "attachments"}},
 	{http.MethodGet, []string{"sessions", "*", "attachments"}},
@@ -112,6 +114,13 @@ var guestChatRoutes = []guestChatRoute{
 	{http.MethodPost, []string{"billing", "orders"}},
 	{http.MethodGet, []string{"billing", "orders", "*"}},
 	{http.MethodPost, []string{"billing", "orders", "*", "cancel"}},
+	// refunds of a Guest's own package (the service checks the scope)
+	{http.MethodGet, []string{"billing", "orders", "*", "refund-quote"}},
+	{http.MethodPost, []string{"billing", "orders", "*", "refund"}},
+	{http.MethodGet, []string{"billing", "refunds"}},
+	{http.MethodGet, []string{"billing", "refunds", "*"}},
+	{http.MethodPost, []string{"billing", "refunds", "*", "messages"}},
+	{http.MethodPost, []string{"billing", "refunds", "*", "cancel"}},
 }
 
 // guestChatReservedSessionSegs are /sessions/<x> words that name another

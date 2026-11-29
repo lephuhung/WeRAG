@@ -18,6 +18,11 @@ type invitedRegistrationUserService struct {
 	registered    bool
 	updatedTenant uint64
 	updateCalls   []uint64
+	signIns       []string
+}
+
+func (s *invitedRegistrationUserService) RecordSignIn(_ context.Context, user *types.User) {
+	s.signIns = append(s.signIns, user.ID)
 }
 
 func (s *invitedRegistrationUserService) GetUserByEmail(context.Context, string) (*types.User, error) {
@@ -118,6 +123,10 @@ func TestRegisterByInviteUsesInvitedTenantWithoutPersonalTenant(t *testing.T) {
 	}
 	if users.updatedTenant != 42 {
 		t.Fatalf("updated tenant=%d, want 42", users.updatedTenant)
+	}
+	// the automatic sign-in counts as the account's first sign-in
+	if len(users.signIns) != 1 || users.signIns[0] != "new-user" {
+		t.Fatalf("sign-ins recorded=%v, want [new-user]", users.signIns)
 	}
 }
 

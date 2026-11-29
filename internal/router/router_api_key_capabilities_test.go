@@ -46,6 +46,8 @@ func TestConversationRoutesDeclareChatCapability(t *testing.T) {
 		{http.MethodDelete, "/api/v1/messages/:session_id/:id"},
 		{http.MethodPut, "/api/v1/messages/:session_id/:id/feedback"},
 		{http.MethodGet, "/api/v1/sessions/:id/messages/:message_id/export.docx"},
+		{http.MethodGet, "/api/v1/sessions/:id/export.docx"},
+		{http.MethodGet, "/api/v1/sessions/:id/export.md"},
 	}
 
 	for _, tc := range cases {

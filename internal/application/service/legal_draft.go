@@ -517,7 +517,23 @@ func (s *LegalDraftService) Get(ctx context.Context, id string) (*types.LegalDra
 	if d.RequestID != "" && s.requests != nil {
 		item.Request, _ = s.requests.Get(ctx, d.RequestID)
 	}
+	s.nameEditors(ctx, item)
 	return item, nil
+}
+
+// nameEditors fills the names of the drafts' editor and approver.
+func (s *LegalDraftService) nameEditors(ctx context.Context, items ...*types.LegalDraftItem) {
+	if s.feed == nil {
+		return
+	}
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.ReviewedBy, it.ApprovedBy)
+	}
+	names := legalUserNames(ctx, s.feed.db, ids...)
+	for _, it := range items {
+		it.ReviewedByName, it.ApprovedByName = names[it.ReviewedBy], names[it.ApprovedBy]
+	}
 }
 
 // List pages drafts by status ("" or "all" = every status).
@@ -545,6 +561,7 @@ func (s *LegalDraftService) List(ctx context.Context, status string, offset, lim
 		}
 		items = append(items, item)
 	}
+	s.nameEditors(ctx, items...)
 	return items, total, nil
 }
 

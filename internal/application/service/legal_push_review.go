@@ -42,6 +42,9 @@ type LegalLinkCandidateItem struct {
 	// AmenderRequest is the legal document request of B's số hiệu when the
 	// catalogue does not know B yet (amender_doc_id empty), nil otherwise.
 	AmenderRequest *LegalLinkAmenderRequest `json:"amender_request,omitempty"`
+	// ReviewedByName names ReviewedBy (the username, else the email); ""
+	// for "auto:matched" and an id that is no user.
+	ReviewedByName string `json:"reviewed_by_name"`
 }
 
 // LegalLinkDecision is the SuperAdmin's decision on one candidate. The
@@ -144,10 +147,15 @@ func (s *LegalPushService) decorate(ctx context.Context, list []*types.LegalProv
 		}
 	}
 	requests := s.amenderRequests(ctx, list)
+	reviewers := make([]string, 0, len(list))
+	for _, c := range list {
+		reviewers = append(reviewers, c.ReviewedBy)
+	}
+	names := legalUserNames(ctx, s.db, reviewers...)
 	out := make([]*LegalLinkCandidateItem, 0, len(list))
 	for _, c := range list {
 		it := &LegalLinkCandidateItem{LegalProvisionLinkCandidate: c, Target: docs[c.TargetDocID], Amender: docs[c.AmenderDocID],
-			Others: []types.LegalProvisionLink{}}
+			Others: []types.LegalProvisionLink{}, ReviewedByName: names[c.ReviewedBy]}
 		if c.AmenderDocID == "" {
 			it.AmenderRequest = requests[vietnamese_legal.CatalogNumberKey(c.AmenderDocNumber)]
 		}

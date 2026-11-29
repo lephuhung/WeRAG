@@ -79,6 +79,12 @@ func (s *stubUserRepoForAuth) UpdateUser(context.Context, *types.User) error {
 	return nil
 }
 func (s *stubUserRepoForAuth) DeleteUser(context.Context, string) error { return nil }
+func (s *stubUserRepoForAuth) RecordLogin(_ context.Context, userID string, at time.Time) error {
+	if u, ok := s.users[userID]; ok {
+		u.LastLoginAt = &at
+	}
+	return nil
+}
 func (s *stubUserRepoForAuth) ListUsers(context.Context, int, int, string, types.UserStatusFilter) ([]*types.User, int64, error) {
 	return nil, 0, nil
 }

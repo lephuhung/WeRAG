@@ -1183,8 +1183,11 @@ func (h *SystemHandler) ListSystemAdmins(c *gin.Context) {
 type SystemUserItem struct {
 	*types.UserInfo
 	// EmailVerifiedAt is when the address was confirmed; null = not yet.
-	EmailVerifiedAt *time.Time         `json:"email_verified_at"`
-	Memberships     []types.Membership `json:"memberships"`
+	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	// LastLoginAt is the last successful sign-in; null = never signed in.
+	// SuperAdmin only (tenant member lists do not show it).
+	LastLoginAt *time.Time         `json:"last_login_at"`
+	Memberships []types.Membership `json:"memberships"`
 }
 
 // ListSystemUsersResponse defines the response for listing every user.
@@ -1199,13 +1202,14 @@ type ListSystemUsersResponse struct {
 // @Description  admins and regular users alike (SystemAdmin only). Supports
 // @Description  `offset`/`limit` (default 50, max 200), an optional `q`
 // @Description  username/email filter and an optional `status` filter
-// @Description  (active | unverified | disabled).
+// @Description  (active | unverified | disabled | idle = not locked and not
+// @Description  signed in for 90 days).
 // @Tags         Quản trị hệ thống
 // @Produce      json
 // @Param        offset query int    false "Page offset" default(0)
 // @Param        limit  query int    false "Page size (max 200)" default(50)
 // @Param        q      query string false "Filter by username or email"
-// @Param        status query string false "Filter by account state: active, unverified, disabled"
+// @Param        status query string false "Filter by account state: active, unverified, disabled, idle"
 // @Success      200  {object}  ListSystemUsersResponse  "Users retrieved successfully"
 // @Failure      403  {object}  map[string]interface{}  "Forbidden: not a system admin"
 // @Router       /system/admin/users [get]
@@ -1231,7 +1235,7 @@ func (h *SystemHandler) ListSystemUsers(c *gin.Context) {
 	query := c.Query("q")
 	status := types.UserStatusFilter(strings.TrimSpace(c.Query("status")))
 	if !status.IsValid() {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "status must be one of active, unverified, disabled"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "status must be one of active, unverified, disabled, idle"})
 		return
 	}
 

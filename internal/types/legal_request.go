@@ -115,6 +115,9 @@ type LegalRequestItem struct {
 	// RequesterCount is how many people asked (legal_request_requesters);
 	// who they are is not shown.
 	RequesterCount int `json:"requester_count"`
+	// DecidedByName names DecidedBy (the username, else the email); "" when
+	// the id is no user.
+	DecidedByName string `json:"decided_by_name"`
 }
 
 // LegalRequestDocument is the catalogue view of a requested document.

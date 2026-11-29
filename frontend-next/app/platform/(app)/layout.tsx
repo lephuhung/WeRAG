@@ -4,6 +4,7 @@
 import { Header } from "@/components/header";
 import { Sidebar } from "@/components/sidebar";
 import { PlanBannerBar } from "@/components/plan-banner";
+import { EmailVerifyBannerBar } from "@/components/email-verify-banner";
 
 export default function AppShellLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -11,6 +12,7 @@ export default function AppShellLayout({ children }: { children: React.ReactNode
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Header />
+        <EmailVerifyBannerBar />
         <PlanBannerBar />
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">{children}</main>
       </div>

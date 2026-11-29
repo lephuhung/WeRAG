@@ -32,6 +32,8 @@ function ConfirmDeleteCard() {
       if (refusal?.reason === "sole_owner") setError(t("acctSelf.err.soleOwner", { tenant: refusal.tenantName ?? "" }));
       else if (refusal?.reason === "sole_admin") setError(t("acctSelf.err.soleAdmin", { tenant: refusal.tenantName ?? "" }));
       else if (refusal?.reason === "system_admin") setError(t("acctSelf.err.systemAdmin"));
+      else if (refusal?.reason === "refund_open")
+        setError(refusal.tenantName ? t("acctSelf.err.refundOpenOrg", { tenant: refusal.tenantName }) : t("acctSelf.err.refundOpen"));
       else {
         const key = accountErrorKey(err);
         setError(key ? t(key) : userErrorMessage(err, t, "common.error"));

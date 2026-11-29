@@ -53,6 +53,8 @@ export interface LegalLinkCandidate {
   review_status: LegalLinkReviewStatus;
   link_id: number | null;
   reviewed_by: string;
+  /** Name of reviewed_by (username, else email); "" for auto:matched or an id that is no user. */
+  reviewed_by_name?: string;
   reviewed_at: string | null;
   created_at: string;
   updated_at: string;

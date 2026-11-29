@@ -8,7 +8,7 @@ package types
 // the privacy policy (/chinh-sach-bao-mat) a sign-up consents to: the
 // "updated" date of frontend-next/lib/legal-content.ts (LEGAL_OPERATOR).
 // Bump both together when those pages change.
-const TermsVersion = "2026-11-03"
+const TermsVersion = "2026-11-29"
 
 // Audit actions of the account self-service.
 const (

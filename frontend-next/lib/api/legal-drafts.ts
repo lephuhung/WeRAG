@@ -31,7 +31,14 @@ export interface LegalDraft {
   attachment_id: string;
   workspace_id: string;
   /** What a legal feed said about a scan it pushed (null for vbpl.vn). */
-  source_meta?: { source?: string; source_url?: string; source_doc_id?: string; file_name?: string } | null;
+  source_meta?: {
+    source?: string;
+    source_url?: string;
+    source_doc_id?: string;
+    file_name?: string;
+    /** What the feed asks the reviewer to check (why its reading was held). */
+    review_note?: string;
+  } | null;
   /** The last structure report, when one was made. */
   structure?: LegalDraftStructure | null;
   approved_knowledge_id: string;
@@ -39,6 +46,9 @@ export interface LegalDraft {
   created_by: string;
   reviewed_by: string;
   approved_by: string;
+  /** Names of reviewed_by / approved_by (username, else email); "" when the id is no user. */
+  reviewed_by_name?: string;
+  approved_by_name?: string;
   approved_at: string | null;
   created_at: string;
   updated_at: string;

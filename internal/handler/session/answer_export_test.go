@@ -124,7 +124,7 @@ func newExportEngine(t *testing.T, userID string) *gin.Engine {
 	}}
 	svc := service.NewAnswerExportService(msgs, &exportSessions{owners: map[string]string{"s-alice": "alice", "s-bob": "bob"}},
 		exportKBs{}, nil, nil, exportReviews{}, exportCatalog{})
-	h := NewAnswerExportHandler(svc)
+	h := NewAnswerExportHandler(svc, nil)
 	r := gin.New()
 	r.Use(middleware.ErrorHandler())
 	r.Use(func(c *gin.Context) {

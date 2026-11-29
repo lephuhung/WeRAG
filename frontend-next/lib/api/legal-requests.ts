@@ -64,6 +64,8 @@ export interface LegalRequestItem {
   knowledge_id: string;
   knowledge_base_id: string;
   decided_by: string;
+  /** Name of decided_by (username, else email); "" when the id is no user. */
+  decided_by_name?: string;
   decided_at: string | null;
   decision_note: string;
   detail: LegalRequestDetail | null;

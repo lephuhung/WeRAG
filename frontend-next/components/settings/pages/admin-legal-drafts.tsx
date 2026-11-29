@@ -245,7 +245,9 @@ function DraftCells({
 }) {
   const { t } = useT();
   const label = draftLabel(d);
-  const reviewer = d.approved_by || d.reviewed_by;
+  const reviewer = d.approved_by
+    ? d.approved_by_name || d.approved_by
+    : d.reviewed_by_name || d.reviewed_by;
   return (
     <>
       <td className="px-5 py-3.5 align-middle">
@@ -256,6 +258,11 @@ function DraftCells({
           </div>
         )}
         {d.pdf_file_name && <div className="caption mt-0.5 truncate text-muted">{d.pdf_file_name}</div>}
+        {d.source_meta?.review_note && (
+          <div className="caption mt-0.5 line-clamp-2 text-warning" title={d.source_meta.review_note}>
+            {t("ldraft.review.feedNote", { note: d.source_meta.review_note })}
+          </div>
+        )}
       </td>
       <td className="px-5 py-3.5 align-middle">
         <span className="text-[13px] tabular-nums text-ink">{d.ocr_pages || "—"}</span>
