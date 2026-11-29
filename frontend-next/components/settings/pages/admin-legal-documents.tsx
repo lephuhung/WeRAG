@@ -9,6 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Modal } from "@/components/modal";
+import { Select } from "@/components/select";
 import { IconRefresh, IconSearch, IconFileSearch } from "@/components/icons";
 import { useT, type LocaleKey } from "@/lib/i18n";
 import { useToast } from "@/components/toast";
@@ -84,15 +85,25 @@ const FILTERS: { key: LegalReviewFilter; labelKey: LocaleKey }[] = [
   { key: "rejected", labelKey: "lrev.filter.rejected" },
 ];
 
-/* The portal's validity wording; the reviewer may also type another one. */
+/* The catalogue's validity values (vbpl.vn wording, stored as is): a closed
+ * list, picked from a dropdown. The row's own value stays pickable when it is
+ * outside the list or empty (statusOptions), so the reviewer can go back to it. */
 const STATUS_OPTIONS = [
   "Còn hiệu lực",
   "Hết hiệu lực một phần",
   "Hết hiệu lực toàn bộ",
   "Chưa có hiệu lực",
   "Ngưng hiệu lực",
+  "Ngưng hiệu lực một phần",
+  "Không còn phù hợp",
   "Chưa xác định",
 ];
+
+function statusOptions(current: string, original: string, emptyLabel: string): { value: string; label: string }[] {
+  const extra = [original, current].filter((v, i, a) => v.trim() && !STATUS_OPTIONS.includes(v) && a.indexOf(v) === i);
+  const list = [...STATUS_OPTIONS, ...extra].map((o) => ({ value: o, label: o }));
+  return original.trim() ? list : [{ value: "", label: emptyLabel }, ...list];
+}
 
 const RELATION_KEYS: Partial<Record<LegalRelation, LocaleKey>> = {
   replaces: "lrev.rel.replaces",
@@ -606,6 +617,8 @@ export function ReviewDialog({
   const [form, setForm] = useState<LegalDocumentFields>(() =>
     linked ? fieldsFrom(linked) : fieldsFromSuggestion(item),
   );
+  // the picked row's validity as it came: kept pickable in the dropdown
+  const [originalStatus, setOriginalStatus] = useState(form.status);
   const [query, setQuery] = useState(item.suggestion?.document_number ?? "");
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -618,7 +631,9 @@ export function ReviewDialog({
   const pick = (id: string) => {
     setPickedId(id);
     const d = options.find((o) => o.id === id);
-    setForm(d ? fieldsFrom(d) : fieldsFromSuggestion(item));
+    const next = d ? fieldsFrom(d) : fieldsFromSuggestion(item);
+    setForm(next);
+    setOriginalStatus(next.status);
   };
 
   const search = async () => {
@@ -786,20 +801,21 @@ export function ReviewDialog({
           <Field label={t("lrev.f.issued")} value={form.issued_on} onChange={set("issued_on")} type="date" />
           <Field label={t("lrev.f.effective")} value={form.effective_on} onChange={set("effective_on")} type="date" />
           <Field label={t("lrev.f.expired")} value={form.expired_on} onChange={set("expired_on")} type="date" />
-          <label className="flex flex-col gap-1">
-            <span className="caption text-muted">{t("lrev.f.status")}</span>
-            <input
-              className="input h-9 text-[13px]"
-              list="lrev-status-options"
+          <div className="flex flex-col gap-1">
+            <label htmlFor="lrev-status" className="caption text-muted">
+              {t("lrev.f.status")}
+            </label>
+            <Select
+              id="lrev-status"
+              ariaLabel={t("lrev.f.status")}
               value={form.status}
-              onChange={(e) => set("status")(e.target.value)}
+              placeholder={t("lrev.f.statusPick")}
+              onChange={(v) => set("status")(v)}
+              options={statusOptions(form.status, originalStatus, t("lrev.f.statusPick"))}
+              disabled={pickedIsVbpl}
+              className="h-9 text-[13px]"
             />
-            <datalist id="lrev-status-options">
-              {STATUS_OPTIONS.map((o) => (
-                <option key={o} value={o} />
-              ))}
-            </datalist>
-          </label>
+          </div>
           <div className="sm:col-span-2">
             <Field label={t("lrev.f.field")} value={form.field} onChange={set("field")} />
           </div>
