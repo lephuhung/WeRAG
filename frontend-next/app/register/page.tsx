@@ -13,6 +13,7 @@ import { IconEye } from "@/components/icons";
 import { registerErrorKey, userErrorMessage } from "@/lib/user-error";
 import { DEFAULT_POST_LOGIN_ROUTE, resolveOptionalNextPath } from "@/lib/safe-next";
 import { withNext } from "@/lib/plan-checkout";
+import { ACTIVATION_SENT_KEY } from "@/lib/email-verify-banner";
 
 function RegisterForm() {
   const router = useRouter();
@@ -87,6 +88,7 @@ function RegisterForm() {
         token?: string;
         refresh_token?: string;
         email_verification_required?: boolean;
+        activation_mail_sent?: boolean;
       }>(
         path,
         token
@@ -114,6 +116,15 @@ function RegisterForm() {
         return;
       }
       setTokens(session.token, session.refresh_token ?? "");
+      // Invite sign-up: signed in, but the next password sign-in needs the
+      // address confirmed; the app shell's banner says the mail was sent.
+      if (res.activation_mail_sent) {
+        try {
+          sessionStorage.setItem(ACTIVATION_SENT_KEY, email.trim());
+        } catch {
+          /* private mode: the banner still shows its plain reminder */
+        }
+      }
       // Mirror persistLoginResponse: probe /auth/me, then onboard only when
       // this deployment lets users create organizations (onboarding offers
       // to skip to the chat). Otherwise a new account stays a Guest until a

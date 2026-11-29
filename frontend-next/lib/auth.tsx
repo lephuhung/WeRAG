@@ -20,6 +20,9 @@ export type UserInfo = {
   preferences?: { language?: string | null; work_unit?: string | null; province_id?: string | null };
   /** ISO time the account was created (the welcome banner's window). */
   created_at?: string;
+  /** When the address was confirmed; null while the activation mail is
+   * unopened. */
+  email_verified_at?: string | null;
 };
 
 export type TenantInfo = {
@@ -38,6 +41,10 @@ type AuthState = {
   /* /auth/me capabilities.can_create_tenant: this deployment lets the user
    * create an organization (POST /tenants). A guest is pointed there. */
   canCreateTenant: boolean;
+  /* /auth/me email_verification_pending: the address is unconfirmed and
+   * the next password sign-in would be refused (the app shell reminds and
+   * offers a resend). Optional: the Word add-in's preview context omits it. */
+  emailVerificationPending?: boolean;
   isLoggedIn: boolean;
   ready: boolean;
 };
@@ -97,6 +104,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [memberships, setMemberships] = useState<AuthState["memberships"]>([]);
   const [membershipState, setMembershipState] = useState<MembershipState>("guest");
   const [canCreateTenant, setCanCreateTenant] = useState(false);
+  const [emailVerificationPending, setEmailVerificationPending] = useState(false);
   const [ready, setReady] = useState(false);
   const [selectedTenantId, setSelectedTenantId] = useState<string | null>(null);
   const { setLocale } = useT();
@@ -136,6 +144,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             membership_state?: string;
             tenant_required?: boolean;
             capabilities?: { can_create_tenant?: boolean };
+            email_verification_pending?: boolean;
           };
         }>("/api/v1/auth/me", skipTenant ? { skipTenant: true } : undefined),
       tenantStored,
@@ -153,6 +162,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setTenant(res.data.tenant ?? null);
         setMemberships(res.data.memberships ?? []);
         setCanCreateTenant(res.data.capabilities?.can_create_tenant === true);
+        setEmailVerificationPending(res.data.email_verification_pending === true);
         setMembershipState(
           resolveMembershipState({
             membershipState: res.data.membership_state,
@@ -206,6 +216,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
      * header) or a success envelope with no user: the session is unusable. */
     clearTokens();
     setUser(null);
+    setEmailVerificationPending(false);
     setReady(true);
     return false;
   }, [setLocale]);
@@ -303,6 +314,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setMemberships([]);
     setMembershipState("guest");
     setCanCreateTenant(false);
+    setEmailVerificationPending(false);
     setSelectedTenantId(null);
     try {
       localStorage.removeItem(TENANT_KEY);
@@ -328,6 +340,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       memberships,
       membershipState,
       canCreateTenant,
+      emailVerificationPending,
       isLoggedIn: Boolean(user),
       ready,
       login,
@@ -336,7 +349,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       selectedTenantId,
       setSelectedTenant,
     }),
-    [user, tenant, memberships, membershipState, canCreateTenant, ready, login, logout, refreshMe, selectedTenantId, setSelectedTenant],
+    [user, tenant, memberships, membershipState, canCreateTenant, emailVerificationPending, ready, login, logout, refreshMe, selectedTenantId, setSelectedTenant],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
