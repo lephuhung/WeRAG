@@ -94,6 +94,10 @@ export function NotificationBell() {
       packageBody: (state, date) => t(state === "expired" ? "notif.package.expiredBody" : "notif.package.expiringBody", { date }),
       lastDay: (endsAt) => formatLastDay(endsAt),
       planWord: t("bill.planWord"),
+      emailChanged: (email, reverted) =>
+        reverted
+          ? { title: t("notif.emailRevertedTitle"), body: t("notif.emailRevertedBody", { email }) }
+          : { title: t("notif.emailChangedTitle"), body: t("notif.emailChangedBody", { email }) },
     }),
     [t, locale],
   );

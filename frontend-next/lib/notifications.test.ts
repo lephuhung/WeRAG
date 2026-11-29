@@ -708,3 +708,18 @@ describe("legal sync alert", () => {
     }
   });
 });
+
+describe("email_changed notices", () => {
+  it("renders in the reader's language when the texts are given, else keeps the stored text", async () => {
+    const { KIND_EMAIL_CHANGED } = await import("./notifications.ts");
+    const changed = n("ec", { kind: KIND_EMAIL_CHANGED, link: "", payload: { email: "new@example.com", reverted: false } });
+    assert.deepEqual(notificationText(changed, texts), { title: changed.title, body: changed.body });
+    const withEmail = {
+      ...texts,
+      emailChanged: (email: string, reverted: boolean) => ({ title: reverted ? "Moved back" : "Email changed", body: email }),
+    };
+    assert.deepEqual(notificationText(changed, withEmail), { title: "Email changed", body: "new@example.com" });
+    const back = n("er", { kind: KIND_EMAIL_CHANGED, link: "", payload: { email: "old@example.com", reverted: true } });
+    assert.equal(notificationText(back, withEmail).title, "Moved back");
+  });
+});

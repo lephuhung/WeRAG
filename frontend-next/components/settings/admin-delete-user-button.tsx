@@ -45,7 +45,8 @@ export function AdminDeleteUserButton({
       onDeleted();
     } catch (e) {
       const refusal = accountDeletionRefusal(e);
-      if (refusal?.reason === "sole_admin") toast.error(t("usrp.deleteSoleAdmin", { tenant: refusal.tenantName ?? "" }));
+      if (refusal?.reason === "sole_owner") toast.error(t("usrp.deleteSoleOwner", { tenant: refusal.tenantName ?? "" }));
+      else if (refusal?.reason === "sole_admin") toast.error(t("usrp.deleteSoleAdmin", { tenant: refusal.tenantName ?? "" }));
       else if (refusal?.reason === "system_admin") toast.error(t("usrp.deleteSuperTip"));
       else toast.error(userErrorMessage(e, t, "common.error"));
     } finally {
