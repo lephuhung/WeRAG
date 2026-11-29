@@ -108,6 +108,11 @@ func (s *AccountEmailService) LoginBlockedUnverified(ctx context.Context, user *
 
 // newToken mints the random token of a link and stores its hash.
 func (s *AccountEmailService) newToken(ctx context.Context, user *types.User, purpose string, ttl time.Duration) (string, error) {
+	return s.mintToken(ctx, user, purpose, ttl, "")
+}
+
+// mintToken is newToken with the pending address of a change_email link.
+func (s *AccountEmailService) mintToken(ctx context.Context, user *types.User, purpose string, ttl time.Duration, pendingEmail string) (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -115,12 +120,13 @@ func (s *AccountEmailService) newToken(ctx context.Context, user *types.User, pu
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	now := s.now()
 	row := &types.UserEmailToken{
-		UserID:    user.ID,
-		Purpose:   purpose,
-		TokenHash: hashEmailToken(token),
-		Email:     user.Email,
-		ExpiresAt: now.Add(ttl),
-		CreatedAt: now,
+		UserID:       user.ID,
+		Purpose:      purpose,
+		TokenHash:    hashEmailToken(token),
+		Email:        user.Email,
+		PendingEmail: pendingEmail,
+		ExpiresAt:    now.Add(ttl),
+		CreatedAt:    now,
 	}
 	if err := s.tokens.Create(ctx, row); err != nil {
 		return "", err
