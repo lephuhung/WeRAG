@@ -12,6 +12,7 @@ import { userErrorMessage } from "@/lib/user-error";
 function fallbackName(title: string, format: "docx" | "md"): string {
   const q = Array.from(
     title
+      .replace(/[\u202a-\u202e\u2066-\u2069]/g, "")
       .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, " ")
       .split(/\s+/)
       .filter(Boolean)
@@ -23,13 +24,20 @@ function fallbackName(title: string, format: "docx" | "md"): string {
   return q ? `Cuộc trò chuyện - ${q}.${format}` : `Cuộc trò chuyện WeRAG.${format}`;
 }
 
-/** Header action: download the whole conversation as .docx (or .md). */
+/** Header action: download the whole conversation as .docx (or .md).
+ * Disabled while an answer is streaming: the half-written answer would be
+ * exported as unfinished. */
 export function ConversationExportMenu({ sessionId, title, disabled }: { sessionId: string; title: string; disabled?: boolean }) {
   const { t } = useT();
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  // an answer starting to stream closes the menu (its button is disabled)
+  useEffect(() => {
+    if (disabled) setOpen(false);
+  }, [disabled]);
 
   useEffect(() => {
     if (!open) return;

@@ -71,16 +71,19 @@ type TFn = ReturnType<typeof useT>["t"];
 /* "5 phút trước", "3 ngày trước"… for the last sign-in; the exact time is
  * in the tooltip. */
 function relativeAgo(iso: string, t: TFn, now: number = Date.now()): string {
-  const sec = Math.max(0, Math.floor((now - Date.parse(iso)) / 1000));
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return "—";
+  const sec = Math.max(0, Math.floor((now - at) / 1000));
   if (sec < 60) return t("usrp.agoJustNow");
+  const unit = (n: number, one: Parameters<TFn>[0], many: Parameters<TFn>[0]) => t(n === 1 ? one : many, { n });
   const min = Math.floor(sec / 60);
-  if (min < 60) return t("usrp.agoMinutes", { n: min });
+  if (min < 60) return unit(min, "usrp.agoMinute", "usrp.agoMinutes");
   const hours = Math.floor(min / 60);
-  if (hours < 24) return t("usrp.agoHours", { n: hours });
+  if (hours < 24) return unit(hours, "usrp.agoHour", "usrp.agoHours");
   const days = Math.floor(hours / 24);
-  if (days < 30) return t("usrp.agoDays", { n: days });
-  if (days < 365) return t("usrp.agoMonths", { n: Math.floor(days / 30) });
-  return t("usrp.agoYears", { n: Math.floor(days / 365) });
+  if (days < 30) return unit(days, "usrp.agoDay", "usrp.agoDays");
+  if (days < 365) return unit(Math.floor(days / 30), "usrp.agoMonth", "usrp.agoMonths");
+  return unit(Math.floor(days / 365), "usrp.agoYear", "usrp.agoYears");
 }
 
 const STATUS_BADGE_STYLES: Record<SystemUserStatus, string> = {
@@ -579,7 +582,7 @@ export default function SystemUsers() {
               </td>
               <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                 {u.last_login_at ? (
-                  <span className="caption text-muted" title={formatDateTime(u.last_login_at, locale)}>
+                  <span className="caption text-muted" title={formatDateTime(u.last_login_at, locale) || undefined}>
                     {relativeAgo(u.last_login_at, t)}
                   </span>
                 ) : (

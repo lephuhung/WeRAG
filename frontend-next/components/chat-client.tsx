@@ -2843,7 +2843,7 @@ function ChatBody({ id }: { id: string }) {
       <h1 className="min-w-0 truncate text-[15px] font-medium text-ink" title={title}>{title}</h1>
       {id !== "new" && (
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          {messages.length > 0 && <ConversationExportMenu sessionId={id} title={title} />}
+          {messages.length > 0 && <ConversationExportMenu sessionId={id} title={title} disabled={busy} />}
           {isDocumentAssistant && (
             <SubChatSwitcher sessionId={id} chats={subChats} disabled={busy || ctx.documentReadOnly} />
           )}
