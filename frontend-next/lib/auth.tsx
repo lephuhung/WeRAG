@@ -318,6 +318,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setSelectedTenantId(null);
     try {
       localStorage.removeItem(TENANT_KEY);
+      // the invite sign-up's "activation mail sent" note
+      // (ACTIVATION_SENT_KEY in lib/email-verify-banner.ts)
+      sessionStorage.removeItem("werag.activationMailSent");
     } catch {
       /* ignore */
     }

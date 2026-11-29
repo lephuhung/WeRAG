@@ -13,7 +13,7 @@ import { IconEye } from "@/components/icons";
 import { registerErrorKey, userErrorMessage } from "@/lib/user-error";
 import { DEFAULT_POST_LOGIN_ROUTE, resolveOptionalNextPath } from "@/lib/safe-next";
 import { withNext } from "@/lib/plan-checkout";
-import { ACTIVATION_SENT_KEY } from "@/lib/email-verify-banner";
+import { ACTIVATION_SENT_KEY, activationSentValue } from "@/lib/email-verify-banner";
 
 function RegisterForm() {
   const router = useRouter();
@@ -120,7 +120,7 @@ function RegisterForm() {
       // address confirmed; the app shell's banner says the mail was sent.
       if (res.activation_mail_sent) {
         try {
-          sessionStorage.setItem(ACTIVATION_SENT_KEY, email.trim());
+          sessionStorage.setItem(ACTIVATION_SENT_KEY, activationSentValue(email, Date.now()));
         } catch {
           /* private mode: the banner still shows its plain reminder */
         }
