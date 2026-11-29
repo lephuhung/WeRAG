@@ -148,40 +148,92 @@ s3_key_fn() { # bucket key -> s3() of that object
 }
 
 # rewrite_without table day ids-subquery: the archived day file without the
-# rows of those trace ids, rewritten from the file itself.
+# rows of those trace ids, rewritten from the file itself. A copy of the
+# original is taken first; if the rewritten file does not have the expected
+# row count it is put back (and checked), so a failed rewrite never loses
+# rows. Both temporary objects are emptied at the end; if the restore
+# itself fails the copy of the original is left in place (logged).
 rewrite_without() {
-	local table=$1 day=$2 ids=$3 file tmp keep n_old n_del n_tmp n_new col
-	col="ifNull(toString(${TRACE_COLUMN[$table]}), '')" # NULL trace ids are kept
+	local table=$1 day=$2 ids=$3 file tmp bak keep n_old n_del n_tmp n_new n_bak col
+	local nullable="--schema_inference_make_columns_nullable=auto" # the file's own column types
+	col="ifNull(toString(${TRACE_COLUMN[$table]}), '')"            # NULL trace ids are kept
 	file="${S3_PREFIX}$table/dt=$day/$table.parquet"
 	tmp="${S3_PREFIX}_reexport/tmp/$table-$day.parquet"
+	bak="${S3_PREFIX}_reexport/tmp/$table-$day.orig.parquet"
 	keep="NOT ($col IN $ids)"
 	n_old=$(ch -q "SELECT count() FROM $(s3_key_fn "$file")") || return 1
 	n_del=$(ch -q "SELECT count() FROM $(s3_key_fn "$file") WHERE $col IN $ids") || return 1
 	if [[ "$n_del" == 0 ]]; then
 		return 0
 	fi
-	# the file's own column types (nullability included) are kept
-	ch --s3_truncate_on_insert=1 --schema_inference_make_columns_nullable=auto -q "INSERT INTO FUNCTION $(s3_key_fn "$tmp")
-		SELECT * FROM $(s3_key_fn "$file") WHERE $keep" || return 1
-	n_tmp=$(ch -q "SELECT count() FROM $(s3_key_fn "$tmp")") || return 1
+	empty_tmp() { # key
+		ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$1")
+			SELECT * FROM $(s3_key_fn "$file") WHERE 0" || log "rewrite $table $day: temporary $1 not emptied"
+	}
+	# the original, for a restore
+	ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$bak")
+		SELECT * FROM $(s3_key_fn "$file")" || return 1
+	n_bak=$(ch -q "SELECT count() FROM $(s3_key_fn "$bak")") || return 1
+	if [[ "$n_bak" != "$n_old" ]]; then
+		log "rewrite $table $day: copy of the original has $n_bak rows, want $n_old; day file kept"
+		empty_tmp "$bak"
+		return 1
+	fi
+	ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$tmp")
+		SELECT * FROM $(s3_key_fn "$file") WHERE $keep" || { empty_tmp "$bak"; return 1; }
+	n_tmp=$(ch -q "SELECT count() FROM $(s3_key_fn "$tmp")") || { empty_tmp "$bak"; return 1; }
 	if [[ "$n_tmp" != $((n_old - n_del)) ]]; then
-		log "rewrite $table $day: temporary copy has $n_tmp rows, want $((n_old - n_del)); day file kept"
+		log "rewrite $table $day: filtered copy has $n_tmp rows, want $((n_old - n_del)); day file kept"
+		empty_tmp "$tmp"
+		empty_tmp "$bak"
 		return 1
 	fi
-	ch --s3_truncate_on_insert=1 --schema_inference_make_columns_nullable=auto -q "INSERT INTO FUNCTION $(s3_key_fn "$file")
-		SELECT * FROM $(s3_key_fn "$tmp")" || return 1
-	n_new=$(ch -q "SELECT count() FROM $(s3_key_fn "$file")") || return 1
+	n_new=""
+	# ARCHIVE_TEST_BREAK_COPY (test-reexport.sh only) makes the copy lose
+	# its rows, to exercise the restore
+	local broken=""
+	[[ -n "${ARCHIVE_TEST_BREAK_COPY:-}" ]] && broken="WHERE 0"
+	if ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$file")
+		SELECT * FROM $(s3_key_fn "$tmp") $broken"; then
+		n_new=$(ch -q "SELECT count() FROM $(s3_key_fn "$file")") || n_new=""
+	fi
 	if [[ "$n_new" != "$n_tmp" ]]; then
-		log "rewrite $table $day: day file has $n_new rows after the copy, want $n_tmp"
+		log "rewrite $table $day: day file has ${n_new:-unreadable} rows after the copy, want $n_tmp; restoring the original"
+		if ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$file")
+			SELECT * FROM $(s3_key_fn "$bak")" &&
+			[[ "$(ch -q "SELECT count() FROM $(s3_key_fn "$file")")" == "$n_old" ]]; then
+			log "rewrite $table $day: original restored ($n_old rows)"
+			empty_tmp "$bak"
+		else
+			log "rewrite $table $day: RESTORE FAILED, the original is kept at $bak"
+		fi
+		empty_tmp "$tmp"
 		return 1
 	fi
-	# the temporary copy is emptied (it would duplicate the kept rows)
-	ch --s3_truncate_on_insert=1 -q "INSERT INTO FUNCTION $(s3_key_fn "$tmp")
-		SELECT * FROM $(s3_key_fn "$file") WHERE 0" || log "rewrite $table $day: temporary copy not emptied"
+	empty_tmp "$tmp"
+	empty_tmp "$bak"
 	log "rewrote $table $day without $n_del rows of erased traces ($n_new rows kept)"
 }
 
+# The re-export phase holds an exclusive lock, so a manual "reexport" and
+# the daily loop never rewrite the same files at once (the second waits).
+REEXPORT_LOCK=${ARCHIVE_REEXPORT_LOCK:-/tmp/langfuse-archiver-reexport.lock}
+REEXPORT_LOCK_WAIT=${ARCHIVE_REEXPORT_LOCK_WAIT:-3600}
+
 process_reexports() {
+	local rc=0
+	exec 9>"$REEXPORT_LOCK"
+	if ! flock -w "$REEXPORT_LOCK_WAIT" 9; then
+		log "re-export requests skipped: another run holds $REEXPORT_LOCK"
+		exec 9>&-
+		return 1
+	fi
+	process_reexports_locked || rc=$?
+	exec 9>&-
+	return "$rc"
+}
+
+process_reexports_locked() {
 	local marker ids table day left n ok waiting=0 done_n=0
 	local -a markers days
 	ch -q "CREATE DATABASE IF NOT EXISTS werag_archive"
@@ -189,7 +241,7 @@ process_reexports() {
 		(path String, done_at DateTime DEFAULT now()) ENGINE = MergeTree ORDER BY path"
 	local listing
 	if ! listing=$(ch --s3_throw_on_zero_files_match=0 -q "SELECT _path FROM $(reexport_glob)
-		WHERE _time < now() - INTERVAL $REEXPORT_MIN_AGE_MINUTES MINUTE
+		WHERE _time <= now() - INTERVAL $REEXPORT_MIN_AGE_MINUTES MINUTE
 		  AND _path NOT IN (SELECT path FROM werag_archive.reexport_done)
 		ORDER BY _time"); then
 		log "re-export requests not listed"

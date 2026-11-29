@@ -85,23 +85,46 @@ in_minio() {
 		'"$1"
 }
 
-# the current configuration ("" when the bucket has none)
-current=$(in_minio "mc ilm export l/$BUCKET 2>/dev/null || true")
+# rule_ids: the IDs in a lifecycle JSON document (stdin), one per line;
+# whitespace and indentation around ":" are accepted (no JSON tool in the
+# MinIO image).
+rule_ids() {
+	grep -oE '"ID"[[:space:]]*:[[:space:]]*"[^"]*"' | sed -E 's/^"ID"[[:space:]]*:[[:space:]]*"//; s/"$//'
+}
+
+# The current configuration. "mc ilm rule ls --json" answers
+# NoSuchLifecycleConfiguration when the bucket has none; any other failure
+# (bucket missing, credentials, MinIO down) stops the script.
+listing=$(in_minio 'out=$(mc ilm rule ls --json "l/'"$BUCKET"'" 2>&1) && rc=0 || rc=$?
+	printf "%s\n__rc=%s\n" "$out" "$rc"') || {
+	echo "Cannot reach MinIO in $MINIO_CONTAINER; nothing changed." >&2
+	exit 1
+}
+rc=$(printf '%s\n' "$listing" | sed -n 's/^__rc=//p' | tail -1)
+current=$(printf '%s\n' "$listing" | grep -v '^__rc=' || true)
+if [[ "$rc" != 0 ]]; then
+	if printf '%s' "$current" | grep -q 'NoSuchLifecycleConfiguration'; then
+		current=""
+	else
+		echo "Cannot read the lifecycle rules of $BUCKET; nothing changed:" >&2
+		printf '%s\n' "$current" >&2
+		exit 1
+	fi
+fi
 echo "Current lifecycle rules of $BUCKET:"
 if [[ -n "$current" ]]; then
-	echo "$current"
+	printf '%s\n' "$current"
 else
 	echo "  (none)"
 fi
 unknown=""
-set -f # rule IDs are split on whitespace, never globbed
-for id in $(printf '%s' "$current" | grep -o '"ID":"[^"]*"' | sed 's/"ID":"//; s/"$//'); do
+while IFS= read -r id; do
+	[[ -n "$id" ]] || continue
 	case " $OUR_IDS " in
 	*" $id "*) ;;
 	*) unknown="$unknown $id" ;;
 	esac
-done
-set +f
+done < <(printf '%s' "$current" | rule_ids)
 if [[ -n "$unknown" && $FORCE == 0 ]]; then
 	echo "The bucket has rules that are not ours:$unknown" >&2
 	echo "Nothing changed. Re-run with --force to replace them (merge them into rules() first to keep them)." >&2
