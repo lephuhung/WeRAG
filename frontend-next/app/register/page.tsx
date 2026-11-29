@@ -27,6 +27,9 @@ function RegisterForm() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  /* Consent to the terms and the privacy policy (required; the backend
+   * refuses a sign-up without accept_terms). */
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [tenantName, setTenantName] = useState<string | null>(null);
   const [inviteOnly, setInviteOnly] = useState(false);
   const [complexPassword, setComplexPassword] = useState(false);
@@ -84,7 +87,12 @@ function RegisterForm() {
         token?: string;
         refresh_token?: string;
         email_verification_required?: boolean;
-      }>(path, token ? { token, username, email, password } : { username, email, password });
+      }>(
+        path,
+        token
+          ? { token, username, email, password, accept_terms: acceptTerms }
+          : { username, email, password, accept_terms: acceptTerms },
+      );
       if (!res.success) throw new Error(res.message ?? t("auth.registerFailed"));
       if (res.email_verification_required) {
         // The activation mail is out (or failed: the message says so);
@@ -303,12 +311,32 @@ function RegisterForm() {
                 {t(complexPassword ? "auth.passwordRuleComplex" : "auth.passwordRule")}
               </p>
             </div>
+            <label className="mb-5 flex items-start gap-2.5">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0"
+                required
+                checked={acceptTerms}
+                onChange={(e) => setAcceptTerms(e.target.checked)}
+              />
+              <span className="caption text-muted">
+                {t("auth.acceptTermsPrefix")}
+                <Link href="/dieu-khoan" target="_blank" rel="noopener" className="underline hover:text-ink">
+                  {t("auth.acceptTermsTerms")}
+                </Link>
+                {t("auth.acceptTermsAnd")}
+                <Link href="/chinh-sach-bao-mat" target="_blank" rel="noopener" className="underline hover:text-ink">
+                  {t("auth.acceptTermsPrivacy")}
+                </Link>
+                {t("auth.acceptTermsSuffix")}
+              </span>
+            </label>
             {error && (
               <p role="alert" className={styles.error}>
                 {error}
               </p>
             )}
-            <button type="submit" className="btn btn-primary h-11 w-full" disabled={busy}>
+            <button type="submit" className="btn btn-primary h-11 w-full" disabled={busy || !acceptTerms}>
               {busy
                 ? t("auth.registerBusy")
                 : token

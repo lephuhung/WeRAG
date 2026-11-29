@@ -74,6 +74,8 @@ export interface RegisterRequest {
   username: string;
   email: string;
   password: string;
+  /* consent to the terms and the privacy policy (required by the backend) */
+  accept_terms: boolean;
 }
 
 export interface RegisterResponse {
@@ -262,6 +264,7 @@ export interface RegisterByInviteRequest {
   email: string;
   username: string;
   password: string;
+  accept_terms: boolean;
 }
 
 export type CurrentUserResponse = {
