@@ -118,6 +118,10 @@ function LoginForm() {
         setError(t("err.tooMany"));
         return;
       }
+      if (result.serverError) {
+        setError(t("err.server"));
+        return;
+      }
       setError(
         result.error === "Invalid email or password"
           ? t("auth.loginInvalid")

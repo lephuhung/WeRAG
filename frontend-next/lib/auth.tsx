@@ -57,6 +57,8 @@ export type LoginResult = {
   loginLockedMinutes?: number;
   /** Too many sign-in requests from this network (HTTP 429). */
   tooManyRequests?: boolean;
+  /** The server could not judge the sign-in (HTTP 5xx). */
+  serverError?: boolean;
 };
 
 /* Exported for the Word add-in's browser preview (src/dev/preview-app.tsx
@@ -221,15 +223,21 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         email_verification_required?: boolean;
         login_locked?: boolean;
         lock_minutes?: number;
+        retry_after_seconds?: number;
         active_tenant?: { id?: number | string };
         tenant?: { id?: number | string };
         user?: { tenant_id?: number | string };
       };
       if (res.status === 429) {
         if (data.login_locked) {
-          return { error: data.message ?? "Sign-in temporarily locked", twoFactorRequired: false, loginLockedMinutes: data.lock_minutes || 15 };
+          // the time left, not the lock length: a lock 10 minutes old says 5
+          const minutes = data.retry_after_seconds ? Math.ceil(data.retry_after_seconds / 60) : data.lock_minutes || 15;
+          return { error: data.message ?? "Sign-in temporarily locked", twoFactorRequired: false, loginLockedMinutes: Math.max(1, minutes) };
         }
         return { error: data.message ?? "Too many requests", twoFactorRequired: false, tooManyRequests: true };
+      }
+      if (res.status >= 500) {
+        return { error: "Sign in failed", twoFactorRequired: false, serverError: true };
       }
       /* The credentials are right but the account needs the 6-digit code
        * from the authenticator app — no tokens are issued yet. */

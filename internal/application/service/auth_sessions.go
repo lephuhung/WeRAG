@@ -19,6 +19,31 @@ import (
 // next pair in the same session. A session is listed while it has a live
 // refresh token; revoking it revokes every live token it holds.
 
+// LogoutSession signs out the session of the presented token (access or
+// refresh, expired allowed): other devices stay signed in. A token from
+// before sessions were recorded takes the user's other pre-session tokens
+// with it (its pair cannot be told apart); an unknown token signs out
+// every session, as logout did before sessions.
+func (s *userService) LogoutSession(ctx context.Context, tokenString string) error {
+	userID, err := userIDFromSignedToken(tokenString)
+	if err != nil {
+		return err
+	}
+	rec, err := s.tokenRepo.GetTokenByValue(ctx, tokenString)
+	if err != nil || rec == nil || rec.UserID != userID {
+		return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	}
+	if rec.SessionID == "" {
+		if _, err := s.tokenRepo.RevokeSession(ctx, userID, rec.ID); err != nil {
+			return err
+		}
+		_, err := s.tokenRepo.RevokeLegacyTokens(ctx, userID)
+		return err
+	}
+	_, err = s.tokenRepo.RevokeSession(ctx, userID, rec.SessionID)
+	return err
+}
+
 // ErrSessionNotFound: no live session of the caller has this id.
 var ErrSessionNotFound = errors.New("session not found")
 
@@ -61,6 +86,37 @@ var dummyPasswordHash = sync.OnceValue(func() []byte {
 	return h
 })
 
+// tokenTouches remembers which access tokens this process touched lately,
+// so the parallel requests of one page do not each queue the same UPDATE
+// (the row read before the write cannot tell them it is in flight).
+var tokenTouches = struct {
+	sync.Mutex
+	at map[string]time.Time
+}{at: map[string]time.Time{}}
+
+// tokenTouchesMax bounds the cache; past it entries older than the window
+// are dropped.
+const tokenTouchesMax = 50000
+
+// claimTokenTouch reports whether this request should write token id's
+// last_used_at now (false: touched within the window).
+func claimTokenTouch(id string, now time.Time) bool {
+	tokenTouches.Lock()
+	defer tokenTouches.Unlock()
+	if last, ok := tokenTouches.at[id]; ok && now.Sub(last) < accessTokenTouchEvery {
+		return false
+	}
+	if len(tokenTouches.at) >= tokenTouchesMax {
+		for k, last := range tokenTouches.at {
+			if now.Sub(last) >= accessTokenTouchEvery {
+				delete(tokenTouches.at, k)
+			}
+		}
+	}
+	tokenTouches.at[id] = now
+	return true
+}
+
 // touchAccessToken records a request on the access token row, at most once
 // every accessTokenTouchEvery. Best effort: a failed write never fails the
 // request.
@@ -73,9 +129,38 @@ func (s *userService) touchAccessToken(ctx context.Context, rec *types.AuthToken
 	if rec.LastUsedAt != nil && rec.LastUsedAt.After(stale) {
 		return
 	}
+	if !claimTokenTouch(rec.ID, now) {
+		return
+	}
 	if err := s.tokenRepo.TouchToken(ctx, rec.ID, now, stale); err != nil {
 		logger.Debugf(ctx, "[auth] touch token %s: %v", rec.ID, err)
 	}
+}
+
+// keepSessionKeys are the sessions "sign out the others" must keep: the
+// caller's, and when the caller's token predates sessions (its session is
+// the access row alone, unlinked to its refresh row) also the user's
+// newest pre-session refresh row — most likely the same device — so the
+// device the user is on can still refresh. Empty when current is "".
+func (s *userService) keepSessionKeys(ctx context.Context, userID, current string) []string {
+	if current == "" {
+		return nil
+	}
+	keep := []string{current}
+	rec, err := s.tokenRepo.GetTokenByID(ctx, current)
+	if err != nil || rec == nil || rec.UserID != userID || rec.SessionID != "" || rec.TokenType != "access_token" {
+		return keep
+	}
+	rows, err := s.tokenRepo.ListLiveTokens(ctx, userID, time.Now())
+	if err != nil {
+		return keep
+	}
+	for _, r := range rows { // newest first
+		if r.SessionID == "" && r.TokenType == "refresh_token" {
+			return append(keep, r.ID)
+		}
+	}
+	return keep
 }
 
 // CurrentSessionKey returns the session of the presented access token, ""
@@ -186,7 +271,7 @@ func (s *userService) RevokeOtherSessions(ctx context.Context, user *types.User,
 		// without the caller's own session this would sign them out too
 		return 0, ErrSessionNotFound
 	}
-	n, err := s.tokenRepo.RevokeOtherSessions(ctx, user.ID, currentSessionKey)
+	n, err := s.tokenRepo.RevokeOtherSessions(ctx, user.ID, s.keepSessionKeys(ctx, user.ID, currentSessionKey)...)
 	if err != nil {
 		return 0, err
 	}

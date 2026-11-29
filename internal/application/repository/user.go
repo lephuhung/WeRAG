@@ -428,12 +428,22 @@ func (r *authTokenRepository) RevokeSession(ctx context.Context, userID, session
 }
 
 // RevokeOtherSessions revokes the user's live tokens of every other session.
-func (r *authTokenRepository) RevokeOtherSessions(ctx context.Context, userID, keepSessionKey string) (int64, error) {
+func (r *authTokenRepository) RevokeOtherSessions(ctx context.Context, userID string, keepSessionKeys ...string) (int64, error) {
 	q := r.db.WithContext(ctx).Model(&types.AuthToken{}).Where("user_id = ? AND is_revoked = ?", userID, false)
-	if keepSessionKey != "" {
-		q = q.Where("NOT "+sessionMatch, keepSessionKey, keepSessionKey)
+	for _, keep := range keepSessionKeys {
+		if keep != "" {
+			q = q.Where("NOT "+sessionMatch, keep, keep)
+		}
 	}
 	res := q.Updates(map[string]any{"is_revoked": true, "updated_at": time.Now()})
+	return res.RowsAffected, res.Error
+}
+
+// RevokeLegacyTokens revokes the user's live tokens from before sessions.
+func (r *authTokenRepository) RevokeLegacyTokens(ctx context.Context, userID string) (int64, error) {
+	res := r.db.WithContext(ctx).Model(&types.AuthToken{}).
+		Where("user_id = ? AND is_revoked = ? AND session_id = ''", userID, false).
+		Updates(map[string]any{"is_revoked": true, "updated_at": time.Now()})
 	return res.RowsAffected, res.Error
 }
 

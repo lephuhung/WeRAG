@@ -200,8 +200,11 @@ type AuthTokenRepository interface {
 	// session matches nothing.
 	RevokeSession(ctx context.Context, userID, sessionKey string) (int64, error)
 	// RevokeOtherSessions revokes the user's live tokens of every session
-	// but keepSessionKey ("" = all); returns how many.
-	RevokeOtherSessions(ctx context.Context, userID, keepSessionKey string) (int64, error)
+	// but the keep ones (none = all); returns how many.
+	RevokeOtherSessions(ctx context.Context, userID string, keepSessionKeys ...string) (int64, error)
+	// RevokeLegacyTokens revokes the user's live tokens minted before
+	// sessions were recorded (session_id ''); returns how many.
+	RevokeLegacyTokens(ctx context.Context, userID string) (int64, error)
 	// TouchToken sets last_used_at = at on token id when it is unset or
 	// before staleBefore (one write per token every few minutes at most).
 	TouchToken(ctx context.Context, id string, at, staleBefore time.Time) error

@@ -267,27 +267,33 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 // Login authenticates a user and returns tokens
 func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*types.LoginResponse, error) {
 	logger.Info(ctx, "Start user login")
-	// A locked identifier is refused before the account is looked up, so
-	// the answer is the same whether or not it has an account.
-	if err := s.security.CheckLogin(ctx, req.Email); err != nil {
+	// The attempt takes its throttle slot before the account is looked up
+	// (a locked identifier is refused the same whether or not it has an
+	// account) and before the password is checked (a parallel burst cannot
+	// slip past the budget). Every path below ends it: Failed, Succeeded,
+	// or the deferred Release.
+	attempt, err := s.security.BeginLogin(ctx, req.Email)
+	if err != nil {
 		logger.Warn(ctx, "Login refused: identifier temporarily locked")
 		return nil, err
 	}
+	defer attempt.Release(ctx)
 	invalid := &types.LoginResponse{
 		Success: false,
 		Message: "Invalid email or password",
 	}
 	// Get user by email
 	user, err := s.userRepo.GetUserByEmail(ctx, req.Email)
+	if err != nil && !isUserLookupNotFound(err) {
+		// the database, not the caller, failed: no failure is counted
+		logger.Errorf(ctx, "Failed to get user by email: %v", err)
+		return nil, fmt.Errorf("look up account: %w", err)
+	}
 	if err != nil || user == nil {
-		if err != nil && !isUserLookupNotFound(err) {
-			logger.Errorf(ctx, "Failed to get user by email: %v", err)
-		} else {
-			logger.Warn(ctx, "User not found for email")
-		}
+		logger.Warn(ctx, "User not found for email")
 		// same bcrypt cost and the same failure count as a wrong password
 		_ = bcrypt.CompareHashAndPassword(dummyPasswordHash(), []byte(req.Password))
-		if lockErr := s.security.LoginFailed(ctx, req.Email, nil, "password"); lockErr != nil {
+		if lockErr := attempt.Failed(ctx, nil, "password"); lockErr != nil {
 			return nil, lockErr
 		}
 		return invalid, nil
@@ -297,7 +303,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	err = bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(req.Password))
 	if err != nil {
 		logger.Warn(ctx, "Password verification failed")
-		if lockErr := s.security.LoginFailed(ctx, req.Email, user, "password"); lockErr != nil {
+		if lockErr := attempt.Failed(ctx, user, "password"); lockErr != nil {
 			return nil, lockErr
 		}
 		return invalid, nil
@@ -337,7 +343,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 			logger.Warn(ctx, "Two-factor verification failed")
 			// the first step (no code yet) is not a failure; a wrong code is
 			if normalizeTwoFactorCode(req.TwoFactorCode) != "" {
-				if lockErr := s.security.LoginFailed(ctx, req.Email, user, "two_factor"); lockErr != nil {
+				if lockErr := attempt.Failed(ctx, user, "two_factor"); lockErr != nil {
 					return nil, lockErr
 				}
 			}
@@ -357,11 +363,9 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	resolvedTenantID := s.resolveLoginTenantID(ctx, user)
 	accessToken, refreshToken, err := s.generateTokensForTenant(ctx, user, resolvedTenantID)
 	if err != nil {
+		// no dead tokens are handed out: the sign-in fails as a server error
 		logger.Errorf(ctx, "Failed to generate tokens: %v", err)
-		return &types.LoginResponse{
-			Success: false,
-			Message: "Login failed",
-		}, nil
+		return nil, fmt.Errorf("issue tokens: %w", err)
 	}
 	logger.Info(ctx, "Tokens generated successfully")
 
@@ -379,7 +383,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 
 	memberships := s.buildMembershipsForUser(ctx, user, tenant)
 
-	s.security.LoginSucceeded(ctx, req.Email, user, "password")
+	attempt.Succeeded(ctx, user, "password")
 	logger.Info(ctx, "User logged in successfully")
 	return &types.LoginResponse{
 		Success:      true,
@@ -630,7 +634,7 @@ func (s *userService) LoginWithOIDC(
 	if err != nil {
 		return nil, fmt.Errorf("failed to generate local tokens: %w", err)
 	}
-	s.security.LoginSucceeded(ctx, "", user, "oidc")
+	s.security.LoginSucceeded(ctx, user, "oidc")
 
 	// Lấy tenant + memberships để cấu trúc trả về của đăng nhập OIDC giống đăng nhập nội bộ,
 	// frontend không phải gọi riêng /auth/me cho OIDC mới lấy được vai trò.
@@ -857,9 +861,11 @@ func (s *userService) ChangePassword(ctx context.Context, userID, oldPassword, n
 	}
 
 	// Invalidate every other session so a stolen token cannot survive a
-	// password rotation.
-	if _, err := s.tokenRepo.RevokeOtherSessions(ctx, userID, currentSessionFromContext(ctx)); err != nil {
-		return err
+	// password rotation. The password is saved by now: a failed revocation
+	// is logged, not reported as a failed change.
+	keep := s.keepSessionKeys(ctx, userID, currentSessionFromContext(ctx))
+	if _, err := s.tokenRepo.RevokeOtherSessions(ctx, userID, keep...); err != nil {
+		logger.Errorf(ctx, "[auth] password of %s changed but other sessions not revoked: %v", userID, err)
 	}
 	s.security.Audit(ctx, types.AuditActionAuthPasswordChanged, user, types.AuditOutcomeSuccess, nil)
 	s.security.Notify(ctx, user, types.UserNotificationPasswordChanged, 0)
@@ -1285,8 +1291,13 @@ func (s *userService) generateTokensForTenant(
 		UpdatedAt:  now,
 	}
 
-	_ = s.tokenRepo.CreateToken(ctx, accessTokenRecord)
-	_ = s.tokenRepo.CreateToken(ctx, refreshTokenRecord)
+	// a token without its row would be refused on first use: fail instead
+	if err := s.tokenRepo.CreateToken(ctx, accessTokenRecord); err != nil {
+		return "", "", fmt.Errorf("store access token: %w", err)
+	}
+	if err := s.tokenRepo.CreateToken(ctx, refreshTokenRecord); err != nil {
+		return "", "", fmt.Errorf("store refresh token: %w", err)
+	}
 
 	return accessToken, refreshToken, nil
 }
@@ -1354,8 +1365,12 @@ func (s *userService) SwitchTenant(
 	}
 
 	// The new pair continues the sign-in session of the refresh token it
-	// replaces.
+	// replaces, else the session of the caller's bearer token
+	// (WithCurrentSession).
 	mintCtx := ctx
+	if cur := currentSessionFromContext(ctx); cur != "" {
+		mintCtx = withContinuedSession(ctx, cur)
+	}
 	if strings.TrimSpace(currentRefreshToken) != "" {
 		if prev, err := s.tokenRepo.GetTokenByValue(ctx, currentRefreshToken); err == nil && prev != nil && prev.UserID == user.ID {
 			mintCtx = withContinuedSession(ctx, prev.SessionKey())
@@ -1645,16 +1660,13 @@ func (s *userService) RefreshToken(
 	return s.GenerateTokens(withContinuedSession(ctx, tokenRecord.SessionKey()), user)
 }
 
-// Logout invalidates every outstanding session for the user identified by
-// the presented JWT. Access and refresh tokens are both accepted so clients
-// can end the session without refreshing first; expired tokens are allowed
-// so logout still works after the access token TTL.
+// Logout ends the sign-in session of the presented JWT (LogoutSession):
+// the other devices stay signed in. Access and refresh tokens are both
+// accepted so clients can end the session without refreshing first;
+// expired tokens are allowed so logout still works after the access token
+// TTL.
 func (s *userService) Logout(ctx context.Context, tokenString string) error {
-	userID, err := userIDFromSignedToken(tokenString)
-	if err != nil {
-		return err
-	}
-	return s.tokenRepo.RevokeTokensByUserID(ctx, userID)
+	return s.LogoutSession(ctx, tokenString)
 }
 
 // RevokeToken revokes a token

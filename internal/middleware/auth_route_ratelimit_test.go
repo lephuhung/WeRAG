@@ -37,4 +37,16 @@ func TestAuthRouteRateLimitPerIP(t *testing.T) {
 	if code := do("10.0.0.2"); code != http.StatusOK {
 		t.Fatalf("other IP: got %d", code)
 	}
+	// IPv6 addresses of one /64 share a budget
+	for i, ip := range []string{"[2001:db8:1:2::1]", "[2001:db8:1:2::2]", "[2001:db8:1:2:ffff::3]"} {
+		if code := do(ip); code != http.StatusOK {
+			t.Fatalf("v6 request %d: got %d", i, code)
+		}
+	}
+	if code := do("[2001:db8:1:2::99]"); code != http.StatusTooManyRequests {
+		t.Fatalf("same /64 over budget: got %d, want 429", code)
+	}
+	if code := do("[2001:db8:1:3::1]"); code != http.StatusOK {
+		t.Fatalf("other /64: got %d", code)
+	}
 }

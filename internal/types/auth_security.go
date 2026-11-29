@@ -2,8 +2,10 @@ package types
 
 import (
 	"context"
+	"net/netip"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Account security: sign-in sessions (auth_tokens rows grouped by
@@ -27,10 +29,12 @@ const (
 
 type clientInfoKey struct{}
 
-// WithClientInfo returns ctx carrying info, cut to the stored lengths.
+// WithClientInfo returns ctx carrying info: valid UTF-8 (a raw header may
+// carry any bytes; Postgres refuses invalid UTF-8 in text columns), cut to
+// the stored lengths.
 func WithClientInfo(ctx context.Context, info ClientInfo) context.Context {
-	info.UserAgent = cutRunes(strings.TrimSpace(info.UserAgent), ClientUserAgentMaxLen)
-	info.IP = cutRunes(strings.TrimSpace(info.IP), ClientIPMaxLen)
+	info.UserAgent = TruncateUTF8(strings.ToValidUTF8(strings.TrimSpace(info.UserAgent), ""), ClientUserAgentMaxLen)
+	info.IP = TruncateUTF8(strings.ToValidUTF8(strings.TrimSpace(info.IP), ""), ClientIPMaxLen)
 	return context.WithValue(ctx, clientInfoKey{}, info)
 }
 
@@ -43,19 +47,39 @@ func ClientInfoFromContext(ctx context.Context) ClientInfo {
 	return info
 }
 
-func cutRunes(s string, max int) string {
-	if len(s) <= max {
+// TruncateUTF8 cuts s to at most maxBytes bytes without splitting a rune.
+func TruncateUTF8(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
 		return s
 	}
-	// cut on a rune boundary at or below max bytes
-	cut := 0
-	for i := range s {
-		if i > max {
-			break
-		}
-		cut = i
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
 	}
 	return s[:cut]
+}
+
+// NetworkKey is the rate-limit key of a client IP: the address itself for
+// IPv4, its /64 network for IPv6 (one subscriber usually holds a whole
+// /64, so per-address budgets would be free to multiply). Anything that is
+// not an IP is returned as is ("" stays "").
+func NetworkKey(ip string) string {
+	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
+	if err != nil {
+		return ip
+	}
+	addr = addr.Unmap()
+	if addr.Is4() {
+		return addr.String()
+	}
+	prefix, err := addr.Prefix(64)
+	if err != nil {
+		return addr.String()
+	}
+	return prefix.String()
 }
 
 // AuthSession is one signed-in device of the caller (GET /auth/sessions):

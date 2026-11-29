@@ -7,6 +7,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/Tencent/WeKnora/internal/ratelimit"
+	"github.com/Tencent/WeKnora/internal/types"
 )
 
 // auth_route_ratelimit.go — per-IP budgets of the public sign-in surface
@@ -29,9 +30,11 @@ type AuthRouteLimit struct {
 
 // The budgets of the sign-in routes.
 var (
-	// 30 sign-ins a minute from one address covers an office starting the
-	// day; a password spray from it is capped at one guess every 2 s.
-	AuthLoginRateLimit = AuthRouteLimit{Name: "login", Max: 30, Window: time.Minute}
+	// One address can be a whole office (hairpin NAT, the docker gateway
+	// for LAN users on the direct port): 60 sign-ins a minute covers it
+	// starting the day; a password spray from it is capped at one guess a
+	// second, and the per-account throttle stops guessing one account.
+	AuthLoginRateLimit = AuthRouteLimit{Name: "login", Max: 60, Window: time.Minute}
 	// Sign-up: a few colleagues registering together, not a bot farm.
 	AuthRegisterRateLimit = AuthRouteLimit{Name: "register", Max: 10, Window: time.Minute}
 	// Every open tab and add-in pane refreshes on its own.
@@ -51,7 +54,8 @@ func AuthRouteRateLimit(redisClient *redis.Client, limit AuthRouteLimit) gin.Han
 
 func authRouteRateLimit(limiter *ratelimit.Limiter, limit AuthRouteLimit) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		ip := c.ClientIP()
+		// IPv6 clients are counted per /64 (types.NetworkKey)
+		ip := types.NetworkKey(c.ClientIP())
 		if ip == "" {
 			ip = "_unknown_"
 		}

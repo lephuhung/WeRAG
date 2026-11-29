@@ -195,8 +195,17 @@ var registry = map[string]settingSpec{
 		EnvName:  "",
 		Default:  int64(defaultLoginMaxFailures),
 		Category: "auth",
-		Description: "Số lần đăng nhập sai liên tiếp (sai mật khẩu hoặc sai mã xác thực hai bước) trước khi tạm khoá đăng nhập của địa chỉ email đó. " +
-			"Từ 3 đến 50, mặc định 5. Địa chỉ không có tài khoản cũng bị đếm như vậy, để không lộ địa chỉ nào có tài khoản. Có hiệu lực ngay.",
+		Description: "Số lần đăng nhập sai (sai mật khẩu hoặc sai mã xác thực hai bước) vào một địa chỉ email từ cùng một mạng (IP; IPv6 theo dải /64) trước khi tạm khoá đăng nhập của email đó từ mạng đó. " +
+			"Từ 3 đến 50, mặc định 5. Người ở mạng khác vẫn đăng nhập được, nên kẻ lạ không khoá được chủ tài khoản; lưu ý cả văn phòng sau một NAT là một mạng. " +
+			"Địa chỉ không có tài khoản cũng bị đếm như vậy, để không lộ địa chỉ nào có tài khoản. Có hiệu lực ngay.",
+	},
+	LoginMaxFailuresAccountSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginMaxFailuresAccount),
+		Category: "auth",
+		Description: "Số lần đăng nhập sai vào một địa chỉ email từ mọi mạng cộng lại trước khi tạm khoá email đó ở mọi nơi (chống dò mật khẩu từ nhiều IP). " +
+			"Từ 10 đến 1000, mặc định 50; không nhỏ hơn giới hạn theo mạng. Có hiệu lực ngay.",
 	},
 	LoginLockMinutesSettingKey: {
 		Type:     "int",
@@ -1895,13 +1904,16 @@ func validateRegistryEntry(key string, rawValue any) error {
 				return errors.New("the webhook secret may only contain letters, digits, '-' and '_'")
 			}
 		}
-	case LoginMaxFailuresSettingKey, LoginLockMinutesSettingKey:
+	case LoginMaxFailuresSettingKey, LoginMaxFailuresAccountSettingKey, LoginLockMinutesSettingKey:
 		var v int64
 		raw, err := encodeForType("int", rawValue)
 		ok := err == nil && json.Unmarshal(raw, &v) == nil
 		lo, hi := int64(3), int64(50)
-		if key == LoginLockMinutesSettingKey {
+		switch key {
+		case LoginLockMinutesSettingKey:
 			lo, hi = 1, 24*60
+		case LoginMaxFailuresAccountSettingKey:
+			lo, hi = 10, 1000
 		}
 		if !ok || v < lo || v > hi {
 			return fmt.Errorf("the value must be %d to %d", lo, hi)

@@ -72,6 +72,9 @@ func tenantlessAuthHarness(t *testing.T, user *types.User, method, path string) 
 	admin.GET("/stats", ok)
 	r.GET("/api/v1/auth/2fa/status", ok)
 	r.POST("/api/v1/auth/2fa/setup", ok)
+	r.GET("/api/v1/auth/sessions", ok)
+	r.POST("/api/v1/auth/sessions/revoke-others", ok)
+	r.DELETE("/api/v1/auth/sessions/:id", ok)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest(method, path, nil))
 	return w
@@ -91,6 +94,9 @@ func TestTenantlessSuperAdminReachesPlatformAndIdentityRoutes(t *testing.T) {
 		{http.MethodGet, "/api/v1/system/admin/stats"},
 		{http.MethodGet, "/api/v1/auth/2fa/status"},
 		{http.MethodPost, "/api/v1/auth/2fa/setup"},
+		{http.MethodGet, "/api/v1/auth/sessions"},
+		{http.MethodPost, "/api/v1/auth/sessions/revoke-others"},
+		{http.MethodDelete, "/api/v1/auth/sessions/s-1"},
 	}
 	for _, tc := range cases {
 		for _, rt := range routes {
@@ -114,5 +120,15 @@ func TestTenantlessNonAdminCannotReachPlatformRoutes(t *testing.T) {
 	// 2FA is identity-level: every signed-in user manages their own.
 	if w := tenantlessAuthHarness(t, user, http.MethodGet, "/api/v1/auth/2fa/status"); w.Code != http.StatusOK {
 		t.Fatalf("tenantless user must reach 2FA status, got %d %s", w.Code, w.Body.String())
+	}
+	// so are the sign-in sessions (a no-organization account has devices too)
+	for _, rt := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/auth/sessions"},
+		{http.MethodPost, "/api/v1/auth/sessions/revoke-others"},
+		{http.MethodDelete, "/api/v1/auth/sessions/s-1"},
+	} {
+		if w := tenantlessAuthHarness(t, user, rt.method, rt.path); w.Code != http.StatusOK {
+			t.Fatalf("tenantless user must reach %s %s, got %d %s", rt.method, rt.path, w.Code, w.Body.String())
+		}
 	}
 }

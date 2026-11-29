@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -221,30 +223,69 @@ func TestLoginWrongTwoFactorCodeCounts(t *testing.T) {
 	require.ErrorAs(t, err, &lock)
 }
 
-// The in-process store: failures expire with the window, the lock ends on
-// time, reset clears everything.
+var testLimits = loginLimits{pairMax: 5, accountMax: 12, lock: 15 * time.Minute}
+
+// The in-process store: attempts are reserved before they are judged,
+// failures expire with the window, the lock ends on time, a clear removes
+// everything.
 func TestLoginThrottleMemoryTiming(t *testing.T) {
 	clock := time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)
 	th := newLoginThrottle(nil, func() time.Time { return clock })
 	ctx := context.Background()
-	lock := 15 * time.Minute
+	k := newThrottleKeys("a", "10.0.0.1")
+	fail := func() string {
+		require.Zero(t, th.reserve(ctx, k, testLimits))
+		return th.failed(ctx, k, testLimits)
+	}
 	for i := 0; i < 4; i++ {
-		require.False(t, th.fail(ctx, "a", 5, lock))
+		require.Empty(t, fail())
 	}
 	clock = clock.Add(16 * time.Minute) // the 4 failures are forgotten
 	for i := 0; i < 4; i++ {
-		require.False(t, th.fail(ctx, "a", 5, lock))
+		require.Empty(t, fail())
 	}
-	require.True(t, th.fail(ctx, "a", 5, lock))
-	require.Equal(t, lock, th.lockedFor(ctx, "a"))
-	require.Zero(t, th.lockedFor(ctx, "b"))
+	require.Equal(t, lockScopeIP, fail())
+	require.Equal(t, 15*time.Minute, th.reserve(ctx, k, testLimits))
+	require.Zero(t, th.reserve(ctx, newThrottleKeys("b", "10.0.0.1"), testLimits))
 	clock = clock.Add(10 * time.Minute)
-	require.Equal(t, 5*time.Minute, th.lockedFor(ctx, "a"))
+	require.Equal(t, 5*time.Minute, th.reserve(ctx, k, testLimits))
 	clock = clock.Add(5 * time.Minute)
-	require.Zero(t, th.lockedFor(ctx, "a"))
-	require.False(t, th.fail(ctx, "a", 5, lock), "a new window starts after the lock")
-	th.reset(ctx, "a")
-	require.Empty(t, th.entries)
+	require.Empty(t, fail(), "a new window starts after the lock")
+	th.clearIdentifier(ctx, "a")
+	for key := range th.counters {
+		require.False(t, strings.HasPrefix(key, k.id+":"))
+	}
+}
+
+// Attempts in flight hold the budget: a parallel burst gets at most
+// pairMax verifications; a released slot is free again.
+func TestLoginThrottleReservesBeforeVerifying(t *testing.T) {
+	th := newLoginThrottle(nil, nil)
+	ctx := context.Background()
+	k := newThrottleKeys("a", "10.0.0.1")
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	granted := 0
+	for i := 0; i < 40; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if th.reserve(ctx, k, testLimits) == 0 {
+				mu.Lock()
+				granted++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, 5, granted)
+	require.Positive(t, th.reserve(ctx, k, testLimits))
+	th.release(ctx, k)
+	require.Zero(t, th.reserve(ctx, k, testLimits))
+	th.succeeded(ctx, k)
+	for i := 0; i < 5; i++ {
+		require.Zero(t, th.reserve(ctx, k, testLimits), "a success frees the pair")
+	}
 }
 
 // The Redis store behaves the same and keeps no address in its keys.
@@ -253,19 +294,134 @@ func TestLoginThrottleRedis(t *testing.T) {
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
 	th := newLoginThrottle(rdb, nil)
 	ctx := context.Background()
-	for i := 0; i < 4; i++ {
-		require.False(t, th.fail(ctx, "an@example.com", 5, 15*time.Minute))
+	k := newThrottleKeys("an@example.com", "10.0.0.1")
+	other := newThrottleKeys("an@example.com", "10.0.0.2")
+	for i := 0; i < 5; i++ {
+		require.Zero(t, th.reserve(ctx, k, testLimits))
 	}
-	require.True(t, th.fail(ctx, "an@example.com", 5, 15*time.Minute))
-	require.Greater(t, th.lockedFor(ctx, "an@example.com"), 14*time.Minute)
-	for _, k := range mr.Keys() {
-		require.NotContains(t, k, "example")
+	require.Positive(t, th.reserve(ctx, k, testLimits), "in-flight attempts hold the budget")
+	for i := 0; i < 5; i++ {
+		th.release(ctx, k)
+	}
+	for i := 0; i < 4; i++ {
+		require.Zero(t, th.reserve(ctx, k, testLimits))
+		require.Empty(t, th.failed(ctx, k, testLimits))
+	}
+	require.Zero(t, th.reserve(ctx, k, testLimits))
+	require.Equal(t, lockScopeIP, th.failed(ctx, k, testLimits))
+	require.Greater(t, th.reserve(ctx, k, testLimits), 14*time.Minute)
+	require.Zero(t, th.reserve(ctx, other, testLimits), "another network is not locked")
+	th.release(ctx, other)
+	for _, key := range mr.Keys() {
+		require.NotContains(t, key, "example")
+		require.NotContains(t, key, "10.0.0")
 	}
 	mr.FastForward(15*time.Minute + time.Second)
-	require.Zero(t, th.lockedFor(ctx, "an@example.com"))
-	require.False(t, th.fail(ctx, "an@example.com", 5, 15*time.Minute))
-	th.reset(ctx, "an@example.com")
+	require.Zero(t, th.reserve(ctx, k, testLimits))
+	th.clearIdentifier(ctx, "an@example.com")
 	require.Empty(t, mr.Keys())
+
+	// the account ceiling locks every network
+	for i := 0; i < 12; i++ {
+		kk := newThrottleKeys("an@example.com", fmt.Sprintf("10.1.0.%d", i))
+		require.Zero(t, th.reserve(ctx, kk, testLimits), "attempt %d", i)
+		scope := th.failed(ctx, kk, testLimits)
+		if i < 11 {
+			require.Empty(t, scope)
+		} else {
+			require.Equal(t, lockScopeAccount, scope)
+		}
+	}
+	require.Positive(t, th.reserve(ctx, newThrottleKeys("an@example.com", "192.0.2.1"), testLimits))
+}
+
+func ipCtx(ip string) context.Context {
+	return types.WithClientInfo(context.Background(), types.ClientInfo{IP: ip, UserAgent: "test"})
+}
+
+// A stranger locks the address only from their own network: the owner
+// elsewhere signs in. Many networks together hit the account ceiling,
+// which locks everywhere; the owner hears of it once an hour.
+func TestLoginLockPerNetworkAndAccountCeiling(t *testing.T) {
+	f := newSecurityFixture(t, "lock_per_network")
+	f.svc.systemSettingSvc = &mailSettings{values: map[string]any{LoginMaxFailuresAccountSettingKey: int64(10)}}
+	f.sec.settings = f.svc.systemSettingSvc
+	attacker := ipCtx("198.51.100.1")
+	for i := 0; i < 5; i++ {
+		_, _ = f.svc.Login(attacker, &types.LoginRequest{Email: "an@example.com", Password: "nope"})
+	}
+	_, err := f.svc.Login(attacker, &types.LoginRequest{Email: "an@example.com", Password: "Passw0rd!"})
+	var lock *LoginLockedError
+	require.ErrorAs(t, err, &lock)
+	resp, err := f.svc.Login(ipCtx("203.0.113.9"), &types.LoginRequest{Email: "an@example.com", Password: "Passw0rd!"})
+	require.NoError(t, err)
+	require.True(t, resp.Success, "the owner's network is not locked")
+
+	// a second network locks too: still one notice this hour
+	for i := 0; i < 4; i++ {
+		_, _ = f.svc.Login(ipCtx("198.51.100.2"), &types.LoginRequest{Email: "an@example.com", Password: "nope"})
+	}
+	_, err = f.svc.Login(ipCtx("198.51.100.2"), &types.LoginRequest{Email: "an@example.com", Password: "nope"})
+	require.ErrorAs(t, err, &lock)
+	require.Equal(t, []string{types.UserNotificationLoginLocked}, f.kinds(t, "u1"))
+
+	// spread guessing: 10 failures in all lock the address everywhere
+	for i := 0; i < 10; i++ {
+		_, err = f.svc.Login(ipCtx(fmt.Sprintf("192.0.2.%d", i)), &types.LoginRequest{Email: "binh@example.com", Password: "nope"})
+		if i < 9 {
+			require.NoError(t, err)
+		}
+	}
+	require.ErrorAs(t, err, &lock)
+	_, err = f.svc.Login(ipCtx("203.0.113.50"), &types.LoginRequest{Email: "binh@example.com", Password: "Passw0rd!"})
+	require.ErrorAs(t, err, &lock)
+	// the lock message counts the time left
+	f.advance(10 * time.Minute)
+	_, err = f.svc.Login(ipCtx("203.0.113.50"), &types.LoginRequest{Email: "binh@example.com", Password: "Passw0rd!"})
+	require.ErrorAs(t, err, &lock)
+	require.Equal(t, 5, lock.LockMinutes)
+}
+
+// failingUserRepo fails every lookup like a database outage.
+type failingUserRepo struct{ interfaces.UserRepository }
+
+func (failingUserRepo) GetUserByEmail(context.Context, string) (*types.User, error) {
+	return nil, errors.New("connection refused")
+}
+
+// A database error is not a wrong password: it fails the sign-in as an
+// error and counts nothing.
+func TestLoginLookupErrorCountsNothing(t *testing.T) {
+	f := newSecurityFixture(t, "lookup_error")
+	real := f.svc.userRepo
+	f.svc.userRepo = failingUserRepo{real}
+	for i := 0; i < 8; i++ {
+		resp, err := f.svc.Login(ipCtx("10.0.0.1"), &types.LoginRequest{Email: "an@example.com", Password: "nope"})
+		require.Error(t, err)
+		require.Nil(t, resp)
+		var lock *LoginLockedError
+		require.False(t, errors.As(err, &lock))
+	}
+	f.svc.userRepo = real
+	resp, err := f.svc.Login(ipCtx("10.0.0.1"), &types.LoginRequest{Email: "an@example.com", Password: "Passw0rd!"})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+}
+
+// failingCreateRepo cannot store tokens.
+type failingCreateRepo struct{ interfaces.AuthTokenRepository }
+
+func (failingCreateRepo) CreateToken(context.Context, *types.AuthToken) error {
+	return errors.New("disk full")
+}
+
+// Tokens whose rows could not be stored are not handed out.
+func TestLoginFailsWhenTokensCannotBeStored(t *testing.T) {
+	f := newSecurityFixture(t, "token_store_error")
+	f.svc.tokenRepo = failingCreateRepo{f.svc.tokenRepo}
+	resp, err := f.svc.Login(context.Background(), &types.LoginRequest{Email: "an@example.com", Password: "Passw0rd!"})
+	require.Error(t, err)
+	require.Nil(t, resp)
 }
 
 func mint(t *testing.T, f *securityFixture, userID, ua, ip string) (access, refresh string) {
@@ -365,9 +521,13 @@ func TestSecurityNoticesAdminResetAndTwoFactorOff(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		_, _ = f.svc.Login(ctx, &types.LoginRequest{Email: "binh@example.com", Password: "nope"})
 	}
-	require.Error(t, f.sec.CheckLogin(ctx, "binh@example.com"))
+	var lock *LoginLockedError
+	_, err := f.svc.Login(ctx, &types.LoginRequest{Email: "binh@example.com", Password: "nope"})
+	require.ErrorAs(t, err, &lock)
 	require.NoError(t, f.svc.AdminResetPassword(ctx, "u2", "Reset12345"))
-	require.NoError(t, f.sec.CheckLogin(ctx, "binh@example.com"))
+	resp, err := f.svc.Login(ctx, &types.LoginRequest{Email: "binh@example.com", Password: "Reset12345"})
+	require.NoError(t, err)
+	require.True(t, resp.Success, "the reset lifted the lock")
 
 	secret, err := generateTOTPSecret()
 	require.NoError(t, err)
@@ -399,4 +559,123 @@ func TestGroupSessionsNeedsRefreshToken(t *testing.T) {
 	require.Equal(t, "UA", out[0].UserAgent)
 	require.Equal(t, now.Add(-time.Hour), out[0].CreatedAt)
 	require.Equal(t, "legacy-refresh", out[1].ID)
+}
+
+func sessionOf(t *testing.T, f *securityFixture, token string) string {
+	t.Helper()
+	var row types.AuthToken
+	require.NoError(t, f.db.Where("token = ?", token).First(&row).Error)
+	return row.SessionKey()
+}
+
+func liveIDs(t *testing.T, f *securityFixture, userID string) map[string]bool {
+	t.Helper()
+	rows, err := f.svc.tokenRepo.ListLiveTokens(context.Background(), userID, time.Now())
+	require.NoError(t, err)
+	out := map[string]bool{}
+	for _, r := range rows {
+		out[r.ID] = true
+	}
+	return out
+}
+
+// A token from before sessions: "sign out the others" keeps the caller's
+// access row and the newest pre-session refresh row (the device the user
+// is on), and signs out older pre-session rows and new sessions.
+func TestRevokeOthersKeepsPreSessionDevice(t *testing.T) {
+	f := newSecurityFixture(t, "revoke_others_legacy")
+	ctx := context.Background()
+	now := time.Now()
+	legacy := []types.AuthToken{
+		{ID: "old-refresh", UserID: "u1", Token: "t-old-r", TokenType: "refresh_token", ExpiresAt: now.Add(time.Hour), CreatedAt: now.Add(-2 * time.Hour)},
+		{ID: "cur-access", UserID: "u1", Token: "t-cur-a", TokenType: "access_token", ExpiresAt: now.Add(time.Hour), CreatedAt: now.Add(-time.Hour)},
+		{ID: "cur-refresh", UserID: "u1", Token: "t-cur-r", TokenType: "refresh_token", ExpiresAt: now.Add(time.Hour), CreatedAt: now.Add(-time.Hour)},
+	}
+	for i := range legacy {
+		require.NoError(t, f.db.Create(&legacy[i]).Error)
+	}
+	newAccess, _ := mint(t, f, "u1", "Chrome", "10.0.0.2")
+	u1, _ := f.svc.userRepo.GetUserByID(ctx, "u1")
+	_, err := f.svc.RevokeOtherSessions(ctx, u1, "cur-access")
+	require.NoError(t, err)
+	live := liveIDs(t, f, "u1")
+	require.True(t, live["cur-access"])
+	require.True(t, live["cur-refresh"], "the device in use can still refresh")
+	require.False(t, live["old-refresh"])
+	require.False(t, live[sessionOf(t, f, newAccess)])
+	require.Len(t, live, 2)
+}
+
+// Logout ends the presented token's session only.
+func TestLogoutEndsOnlyItsSession(t *testing.T) {
+	f := newSecurityFixture(t, "logout_one_session")
+	ctx := context.Background()
+	laptop, laptopRefresh := mint(t, f, "u1", "Firefox", "10.0.0.1")
+	phone, _ := mint(t, f, "u1", "Safari", "10.0.0.2")
+	require.NoError(t, f.svc.Logout(ctx, laptop))
+	_, _, err := f.svc.ValidateToken(ctx, laptop)
+	require.Error(t, err)
+	_, _, err = f.svc.RefreshToken(ctx, laptopRefresh)
+	require.Error(t, err, "the session's refresh token is revoked too")
+	_, _, err = f.svc.ValidateToken(ctx, phone)
+	require.NoError(t, err, "the other device stays signed in")
+}
+
+// An organization switch without a refresh token continues the bearer's
+// session instead of starting one.
+func TestSwitchTenantContinuesBearerSession(t *testing.T) {
+	f := newSecurityFixture(t, "switch_bearer_session")
+	require.NoError(t, f.db.Model(&types.User{}).Where("id = ?", "u1").Update("is_system_admin", true).Error)
+	f.svc.tenantService = &provisioningTenantService{}
+	ctx := context.Background()
+	access, _ := mint(t, f, "u1", "Firefox", "10.0.0.1")
+	sid := sessionOf(t, f, access)
+	u1, _ := f.svc.userRepo.GetUserByID(ctx, "u1")
+	resp, err := f.svc.SwitchTenant(WithCurrentSession(ctx, f.svc.CurrentSessionKey(ctx, "u1", access)), u1, 42, "")
+	require.NoError(t, err)
+	require.Equal(t, sid, sessionOf(t, f, resp.Token))
+	require.Equal(t, sid, sessionOf(t, f, resp.RefreshToken))
+	sessions, err := f.svc.ListSessions(ctx, "u1", sid)
+	require.NoError(t, err)
+	require.Len(t, sessions, 1)
+}
+
+// Parallel requests of one token write last_used_at once per window.
+func TestClaimTokenTouchOncePerWindow(t *testing.T) {
+	now := time.Now()
+	id := "touch-" + now.String()
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	claims := 0
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if claimTokenTouch(id, now) {
+				mu.Lock()
+				claims++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	require.Equal(t, 1, claims)
+	require.True(t, claimTokenTouch(id, now.Add(accessTokenTouchEvery)))
+}
+
+// failingRevokeRepo cannot revoke sessions.
+type failingRevokeRepo struct{ interfaces.AuthTokenRepository }
+
+func (failingRevokeRepo) RevokeOtherSessions(context.Context, string, ...string) (int64, error) {
+	return 0, errors.New("db down")
+}
+
+// The password is saved before the other sessions are revoked: a failed
+// revocation is logged, the change still reported done.
+func TestChangePasswordSucceedsWhenRevokeFails(t *testing.T) {
+	f := newSecurityFixture(t, "change_pw_revoke_fails")
+	f.svc.tokenRepo = failingRevokeRepo{f.svc.tokenRepo}
+	require.NoError(t, f.svc.ChangePassword(context.Background(), "u1", "Passw0rd!", "NewPassw0rd9"))
+	u, _ := f.svc.userRepo.GetUserByID(context.Background(), "u1")
+	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte("NewPassw0rd9")))
 }

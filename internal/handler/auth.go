@@ -266,9 +266,10 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		return
 	}
 	if err != nil {
+		// the credentials were not judged (database / token store down):
+		// a server error, not "wrong password"
 		logger.Errorf(ctx, "Failed to login user: %v", err)
-		appErr := errors.NewUnauthorizedError("Login failed").WithDetails(err.Error())
-		c.Error(appErr)
+		c.Error(errors.NewInternalServerError("Login failed, please try again"))
 		return
 	}
 
@@ -948,6 +949,10 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		return
 	}
 
+	// without a refresh token the new pair continues the bearer's session
+	if bearer := requestBearerToken(c); bearer != "" {
+		ctx = service.WithCurrentSession(ctx, h.userService.CurrentSessionKey(ctx, user.ID, bearer))
+	}
 	resp, err := h.userService.SwitchTenant(ctx, user, req.TenantID, req.RefreshToken)
 	if err != nil {
 		logger.Errorf(ctx, "SwitchTenant failed user=%s target=%d: %v", user.ID, req.TenantID, err)

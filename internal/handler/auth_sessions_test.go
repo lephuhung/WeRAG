@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -60,6 +61,23 @@ func TestLoginLockedAnswers429(t *testing.T) {
 	require.Equal(t, true, got["login_locked"])
 	require.Equal(t, "LOGIN_LOCKED", got["code"])
 	require.Equal(t, float64(15), got["lock_minutes"])
+}
+
+// A sign-in the server could not judge (database down) is a 500, never a
+// 401 "wrong password".
+func TestLoginServerErrorIs500(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &AuthHandler{userService: &stubSessionsUserService{loginErr: errors.New("look up account: connection refused")}}
+	r := gin.New()
+	r.Use(changePasswordErrorCapture())
+	r.POST("/auth/login", h.Login)
+	body, _ := json.Marshal(map[string]string{"email": "an@example.com", "password": "whatever"})
+	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.NotContains(t, w.Body.String(), "connection refused")
 }
 
 // DELETE /auth/sessions/:id: the caller's identity comes from the token;

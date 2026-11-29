@@ -21,12 +21,23 @@ import (
 // auth_security.go — what the sign-in and account code records about the
 // security of an account:
 //
-//   - the per-account login throttle: consecutive failures (wrong password,
-//     wrong two-factor or recovery code) are counted per normalised login
-//     identifier, whether or not an account has it, so the answers never
-//     tell which addresses exist; after auth.login_max_failures (5) of them
-//     within auth.login_lock_minutes (15) the identifier is locked for that
-//     long; a successful sign-in or a mailed password reset clears it;
+//   - the login throttle. Every sign-in attempt is counted before its
+//     password is checked (so a parallel burst cannot slip guesses past the
+//     limit) under two keys of the normalised login identifier — whether or
+//     not an account has it, so the answers never tell which addresses
+//     exist:
+//     the identifier from the client's network (IP, IPv6 /64):
+//     auth.login_max_failures (5) failures in auth.login_lock_minutes (15)
+//     lock that pair for as long; a stranger elsewhere therefore cannot
+//     lock the owner out (one address may still be a whole office behind
+//     NAT);
+//     the identifier from anywhere: auth.login_max_failures_account (50)
+//     failures in the same window lock it everywhere, against guessing
+//     spread over many addresses.
+//     A successful sign-in clears its counters, a mailed or SuperAdmin
+//     password reset every counter and lock of the identifier; an attempt
+//     that ends neither way (unconfirmed address, disabled account, first
+//     step of two-factor) gives its slot back.
 //   - the audit rows of account events (types.AuditActionAuth*, tenant 0);
 //   - the in-app security notices of the account owner (never email: the
 //     product sends user notices in the app).
@@ -36,17 +47,27 @@ import (
 
 // Settings of the login throttle.
 const (
-	LoginMaxFailuresSettingKey = "auth.login_max_failures"
-	LoginLockMinutesSettingKey = "auth.login_lock_minutes"
-	defaultLoginMaxFailures    = 5
-	defaultLoginLockMinutes    = 15
+	LoginMaxFailuresSettingKey        = "auth.login_max_failures"
+	LoginMaxFailuresAccountSettingKey = "auth.login_max_failures_account"
+	LoginLockMinutesSettingKey        = "auth.login_lock_minutes"
+	defaultLoginMaxFailures           = 5
+	defaultLoginMaxFailuresAccount    = 50
+	defaultLoginLockMinutes           = 15
 )
 
 // LoginLockedError is the answer to a sign-in of a locked identifier, the
-// same for an account and for an address with none.
+// same for an account and for an address with none. RetryAfter is the time
+// left; LockMinutes is it rounded up.
 type LoginLockedError struct {
 	RetryAfter  time.Duration
 	LockMinutes int
+}
+
+func newLoginLockedError(left time.Duration) *LoginLockedError {
+	if left < time.Second {
+		left = time.Second
+	}
+	return &LoginLockedError{RetryAfter: left, LockMinutes: lockMinutes(left)}
 }
 
 func (e *LoginLockedError) Error() string {
@@ -82,78 +103,127 @@ func NewAuthSecurity(
 	return a
 }
 
-func (a *AuthSecurity) loginLimits(ctx context.Context) (int, time.Duration) {
-	maxFailures, minutes := int64(defaultLoginMaxFailures), int64(defaultLoginLockMinutes)
+// loginLimits are the throttle's budgets: per (identifier, network), per
+// identifier, and the window = lock length.
+type loginLimits struct {
+	pairMax, accountMax int
+	lock                time.Duration
+}
+
+func (a *AuthSecurity) loginLimits(ctx context.Context) loginLimits {
+	pair, account, minutes := int64(defaultLoginMaxFailures), int64(defaultLoginMaxFailuresAccount), int64(defaultLoginLockMinutes)
 	if a.settings != nil {
-		maxFailures = a.settings.GetInt(ctx, LoginMaxFailuresSettingKey, "", maxFailures)
+		pair = a.settings.GetInt(ctx, LoginMaxFailuresSettingKey, "", pair)
+		account = a.settings.GetInt(ctx, LoginMaxFailuresAccountSettingKey, "", account)
 		minutes = a.settings.GetInt(ctx, LoginLockMinutesSettingKey, "", minutes)
 	}
-	if maxFailures < 1 {
-		maxFailures = defaultLoginMaxFailures
+	if pair < 1 {
+		pair = defaultLoginMaxFailures
+	}
+	if account < pair {
+		account = pair
 	}
 	if minutes < 1 {
 		minutes = defaultLoginLockMinutes
 	}
-	return int(maxFailures), time.Duration(minutes) * time.Minute
+	return loginLimits{pairMax: int(pair), accountMax: int(account), lock: time.Duration(minutes) * time.Minute}
 }
 
 func lockMinutes(d time.Duration) int { return int((d + time.Minute - 1) / time.Minute) }
 
-// CheckLogin refuses (LoginLockedError) a sign-in of a locked identifier.
-// Called before any account lookup, so the answer does not depend on one.
-func (a *AuthSecurity) CheckLogin(ctx context.Context, identifier string) error {
-	if a == nil {
-		return nil
-	}
-	_, lock := a.loginLimits(ctx)
-	if left := a.throttle.lockedFor(ctx, NormalizeLoginIdentifier(identifier)); left > 0 {
-		return &LoginLockedError{RetryAfter: left, LockMinutes: lockMinutes(lock)}
-	}
-	return nil
+// LoginAttempt is one sign-in attempt holding its throttle slot; end it
+// with exactly one of Failed, Succeeded or Release (Release after another
+// is a no-op, so `defer attempt.Release(ctx)` is safe). A nil attempt (no
+// AuthSecurity) does nothing.
+type LoginAttempt struct {
+	a       *AuthSecurity
+	keys    throttleKeys
+	limits  loginLimits
+	settled bool
 }
 
-// LoginFailed counts a failed sign-in of identifier (user nil when no
-// account has it) and returns a LoginLockedError when this failure locked
-// it. reason: "password" or "two_factor" (audit only).
-func (a *AuthSecurity) LoginFailed(ctx context.Context, identifier string, user *types.User, reason string) error {
+// BeginLogin reserves a slot for a sign-in of identifier from the
+// request's network, or refuses it (LoginLockedError) when the identifier
+// is locked there or everywhere, or its budget is held by attempts in
+// flight. Called before any account lookup, so the answer does not depend
+// on one.
+func (a *AuthSecurity) BeginLogin(ctx context.Context, identifier string) (*LoginAttempt, error) {
 	if a == nil {
+		return nil, nil
+	}
+	limits := a.loginLimits(ctx)
+	keys := newThrottleKeys(NormalizeLoginIdentifier(identifier), types.NetworkKey(types.ClientInfoFromContext(ctx).IP))
+	if left := a.throttle.reserve(ctx, keys, limits); left > 0 {
+		return nil, newLoginLockedError(left)
+	}
+	return &LoginAttempt{a: a, keys: keys, limits: limits}, nil
+}
+
+// Failed ends the attempt as a failure (user nil when no account has the
+// identifier; reason "password" or "two_factor", audit only) and returns a
+// LoginLockedError when this failure locked the identifier.
+func (t *LoginAttempt) Failed(ctx context.Context, user *types.User, reason string) error {
+	if t == nil || t.settled {
 		return nil
 	}
-	maxFailures, lock := a.loginLimits(ctx)
-	locked := a.throttle.fail(ctx, NormalizeLoginIdentifier(identifier), maxFailures, lock)
+	t.settled = true
+	a := t.a
+	scope := a.throttle.failed(ctx, t.keys, t.limits)
 	if user != nil {
 		a.Audit(ctx, types.AuditActionAuthLoginFailed, user, types.AuditOutcomeFailed, map[string]any{"reason": reason})
 	}
-	if !locked {
+	if scope == "" {
 		return nil
 	}
 	if user != nil {
+		failures := t.limits.pairMax
+		if scope == lockScopeAccount {
+			failures = t.limits.accountMax
+		}
 		a.Audit(ctx, types.AuditActionAuthLoginLocked, user, types.AuditOutcomeDenied, map[string]any{
-			"failures": maxFailures, "lock_minutes": lockMinutes(lock),
+			"scope": scope, "failures": failures, "lock_minutes": lockMinutes(t.limits.lock),
 		})
-		a.Notify(ctx, user, types.UserNotificationLoginLocked, lockMinutes(lock))
+		a.Notify(ctx, user, types.UserNotificationLoginLocked, lockMinutes(t.limits.lock))
 	}
-	return &LoginLockedError{RetryAfter: lock, LockMinutes: lockMinutes(lock)}
+	return newLoginLockedError(t.limits.lock)
 }
 
-// LoginSucceeded clears the identifier's failures and audits the sign-in.
-func (a *AuthSecurity) LoginSucceeded(ctx context.Context, identifier string, user *types.User, method string) {
-	if a == nil {
+// Succeeded ends the attempt as a sign-in: its counters are cleared and
+// the sign-in audited.
+func (t *LoginAttempt) Succeeded(ctx context.Context, user *types.User, method string) {
+	if t == nil || t.settled {
 		return
 	}
-	if identifier != "" {
-		a.throttle.reset(ctx, NormalizeLoginIdentifier(identifier))
+	t.settled = true
+	t.a.throttle.succeeded(ctx, t.keys)
+	t.a.Audit(ctx, types.AuditActionAuthLoginSucceeded, user, types.AuditOutcomeSuccess, map[string]any{"method": method})
+}
+
+// Release gives the slot back: the attempt ended neither way.
+func (t *LoginAttempt) Release(ctx context.Context) {
+	if t == nil || t.settled {
+		return
+	}
+	t.settled = true
+	t.a.throttle.release(ctx, t.keys)
+}
+
+// LoginSucceeded audits a sign-in that did not go through the password
+// form (OIDC, browser device login).
+func (a *AuthSecurity) LoginSucceeded(ctx context.Context, user *types.User, method string) {
+	if a == nil {
+		return
 	}
 	a.Audit(ctx, types.AuditActionAuthLoginSucceeded, user, types.AuditOutcomeSuccess, map[string]any{"method": method})
 }
 
-// ClearLoginFailures lifts a lock and its count (a mailed password reset:
-// the owner of the mailbox proved who they are).
+// ClearLoginFailures lifts every lock and count of the identifier, from
+// every network (a mailed or SuperAdmin password reset).
 func (a *AuthSecurity) ClearLoginFailures(ctx context.Context, identifier string) {
-	if a == nil || identifier == "" {
+	if a == nil || strings.TrimSpace(identifier) == "" {
 		return
 	}
-	a.throttle.reset(ctx, NormalizeLoginIdentifier(identifier))
+	a.throttle.clearIdentifier(ctx, NormalizeLoginIdentifier(identifier))
 }
 
 // Audit writes one account event (tenant 0: the SuperAdmin audit log) about
@@ -216,12 +286,22 @@ func (a *AuthSecurity) Notify(ctx context.Context, user *types.User, kind string
 		Title:     title,
 		Body:      body,
 		Payload:   types.JSON(raw),
-		DedupeKey: fmt.Sprintf("%s:%s:%d", kind, user.ID, now.UnixNano()),
+		DedupeKey: securityNoticeKey(kind, user.ID, now),
 		CreatedAt: now,
 	}
 	if _, err := a.notifications.Create(ctx, n); err != nil {
 		logger.Warnf(ctx, "[auth-security] notice %s for %s: %v", kind, user.ID, err)
 	}
+}
+
+// securityNoticeKey is unique per event, except the sign-in lock: at most
+// one notice per account and clock hour, however many networks or rounds
+// lock it (a guessing attack must not flood the owner's bell).
+func securityNoticeKey(kind, userID string, now time.Time) string {
+	if kind == types.UserNotificationLoginLocked {
+		return fmt.Sprintf("%s:%s:h%d", kind, userID, now.Unix()/3600)
+	}
+	return fmt.Sprintf("%s:%s:%d", kind, userID, now.UnixNano())
 }
 
 // securityNoticeText is the stored (Vietnamese) title and body of a
@@ -258,126 +338,265 @@ func securityNoticeText(kind string, p types.UserNotificationSecurityPayload) (s
 const (
 	loginThrottleKeyPrefix = "auth:login_throttle:"
 	// loginThrottleMaxEntries bounds the in-process store against a spray
-	// of random identifiers; expired entries are dropped past it.
-	loginThrottleMaxEntries = 10000
+	// of random identifiers; idle entries are dropped past it.
+	loginThrottleMaxEntries = 20000
+	lockScopeIP             = "ip"
+	lockScopeAccount        = "account"
 )
 
-// loginFailScript counts a failure and locks once max is reached:
-// KEYS[1] = failure count, KEYS[2] = lock; ARGV[1] = max, ARGV[2] = lock ms
-// (also how long failures are counted together). Returns 1 when locked now.
-var loginFailScript = redis.NewScript(`
-local n = redis.call('INCR', KEYS[1])
-if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
-if n >= tonumber(ARGV[1]) then
-  redis.call('SET', KEYS[2], '1', 'PX', ARGV[2])
-  redis.call('DEL', KEYS[1])
-  return 1
+// throttleKeys are the two counters of an attempt: the identifier from one
+// network (pair) and the identifier from anywhere (account). Both are
+// hashes: the store never holds an address.
+type throttleKeys struct {
+	id, pair, account string
+}
+
+func throttleHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:16])
+}
+
+func newThrottleKeys(identifier, network string) throttleKeys {
+	id := throttleHash(identifier)
+	return throttleKeys{id: id, pair: id + ":p:" + throttleHash(network)[:16], account: id + ":a"}
+}
+
+func (k throttleKeys) redisKeys() []string {
+	p := loginThrottleKeyPrefix
+	return []string{p + k.pair + ":n", p + k.pair + ":lock", p + k.account + ":n", p + k.account + ":lock"}
+}
+
+// loginReserveScript: refuse while either key is locked (returns the lock's
+// ms left); else count the attempt in both and, when that passes either
+// budget (attempts in flight hold it), take it back and refuse (returns
+// the window's ms left). 0 = reserved.
+// KEYS: pair n, pair lock, account n, account lock; ARGV: pair max,
+// account max, window ms.
+var loginReserveScript = redis.NewScript(`
+local t = redis.call('PTTL', KEYS[2])
+if t > 0 then return t end
+t = redis.call('PTTL', KEYS[4])
+if t > 0 then return t end
+local p = redis.call('INCR', KEYS[1])
+if p == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[3]) end
+local a = redis.call('INCR', KEYS[3])
+if a == 1 then redis.call('PEXPIRE', KEYS[3], ARGV[3]) end
+if p > tonumber(ARGV[1]) or a > tonumber(ARGV[2]) then
+  redis.call('DECR', KEYS[1])
+  redis.call('DECR', KEYS[3])
+  local left = redis.call('PTTL', KEYS[1])
+  if left <= 0 then left = tonumber(ARGV[3]) end
+  return left
 end
 return 0
 `)
 
-type loginThrottleEntry struct {
-	failures    int
+// loginFailedScript: the attempt failed (its count stays); lock the pair
+// (1) or the account (2) when its count reached the budget, else 0.
+// KEYS as above; ARGV: pair max, account max, lock ms.
+var loginFailedScript = redis.NewScript(`
+local p = tonumber(redis.call('GET', KEYS[1]) or '0')
+if p >= tonumber(ARGV[1]) then
+  redis.call('SET', KEYS[2], '1', 'PX', ARGV[3])
+  redis.call('DEL', KEYS[1])
+  return 1
+end
+local a = tonumber(redis.call('GET', KEYS[3]) or '0')
+if a >= tonumber(ARGV[2]) then
+  redis.call('SET', KEYS[4], '1', 'PX', ARGV[3])
+  redis.call('DEL', KEYS[3])
+  return 2
+end
+return 0
+`)
+
+// loginReleaseScript gives an attempt's slot back in both counters.
+var loginReleaseScript = redis.NewScript(`
+for i = 1, 2 do
+  local k = KEYS[i * 2 - 1]
+  if tonumber(redis.call('GET', k) or '0') > 0 then redis.call('DECR', k) end
+end
+return 0
+`)
+
+type throttleCounter struct {
+	n           int
 	windowEnds  time.Time
 	lockedUntil time.Time
 }
 
-// loginThrottle keeps the failures and locks of login identifiers, in
-// Redis when there is one (shared, survives restarts), else in process.
-// Keys are hashes: the store never holds an address.
+func (c *throttleCounter) idle(now time.Time) bool {
+	return !now.Before(c.windowEnds) && !now.Before(c.lockedUntil)
+}
+
+// loginThrottle keeps the counters and locks, in Redis when there is one
+// (shared, survives restarts), else in process. A Redis error falls back
+// to the in-process store for that call.
 type loginThrottle struct {
-	rdb     *redis.Client
-	now     func() time.Time
-	mu      sync.Mutex
-	entries map[string]*loginThrottleEntry
+	rdb      *redis.Client
+	now      func() time.Time
+	mu       sync.Mutex
+	counters map[string]*throttleCounter
 }
 
 func newLoginThrottle(rdb *redis.Client, now func() time.Time) *loginThrottle {
 	if now == nil {
 		now = time.Now
 	}
-	return &loginThrottle{rdb: rdb, now: now, entries: map[string]*loginThrottleEntry{}}
+	return &loginThrottle{rdb: rdb, now: now, counters: map[string]*throttleCounter{}}
 }
 
-func loginThrottleHash(identifier string) string {
-	sum := sha256.Sum256([]byte(identifier))
-	return hex.EncodeToString(sum[:16])
+func (t *loginThrottle) redisFailed(ctx context.Context, op string, err error) {
+	logger.Warnf(ctx, "[auth-security] login throttle %s (redis) failed, in-process: %v", op, err)
 }
 
-func redisFailKey(h string) string { return loginThrottleKeyPrefix + "fail:" + h }
-func redisLockKey(h string) string { return loginThrottleKeyPrefix + "lock:" + h }
-
-// lockedFor returns how long identifier stays locked (0: not locked).
-func (t *loginThrottle) lockedFor(ctx context.Context, identifier string) time.Duration {
-	h := loginThrottleHash(identifier)
-	if t.rdb != nil {
-		d, err := t.rdb.PTTL(ctx, redisLockKey(h)).Result()
-		if err == nil {
-			if d > 0 {
-				return d
+// counterLocked returns key's live counter (a new window when idle).
+// t.mu must be held.
+func (t *loginThrottle) counterLocked(key string, now time.Time, window time.Duration) *throttleCounter {
+	c := t.counters[key]
+	if c == nil || c.idle(now) {
+		if c == nil && len(t.counters) >= loginThrottleMaxEntries {
+			for k, old := range t.counters {
+				if old.idle(now) {
+					delete(t.counters, k)
+				}
 			}
-			return 0
 		}
-		logger.Warnf(ctx, "[auth-security] login throttle (redis) unavailable, in-process: %v", err)
+		c = &throttleCounter{windowEnds: now.Add(window)}
+		t.counters[key] = c
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if e := t.entries[h]; e != nil {
-		if left := e.lockedUntil.Sub(t.now()); left > 0 {
-			return left
-		}
-	}
-	return 0
+	return c
 }
 
-// fail counts one failure; true when it locked the identifier.
-func (t *loginThrottle) fail(ctx context.Context, identifier string, maxFailures int, lock time.Duration) bool {
-	h := loginThrottleHash(identifier)
+// reserve counts an attempt; > 0 = refused for that long.
+func (t *loginThrottle) reserve(ctx context.Context, k throttleKeys, l loginLimits) time.Duration {
 	if t.rdb != nil {
-		n, err := loginFailScript.Run(ctx, t.rdb, []string{redisFailKey(h), redisLockKey(h)}, maxFailures, lock.Milliseconds()).Int()
+		ms, err := loginReserveScript.Run(ctx, t.rdb, k.redisKeys(), l.pairMax, l.accountMax, l.lock.Milliseconds()).Int64()
 		if err == nil {
-			return n == 1
+			return time.Duration(ms) * time.Millisecond
 		}
-		logger.Warnf(ctx, "[auth-security] login throttle (redis) unavailable, in-process: %v", err)
+		t.redisFailed(ctx, "reserve", err)
 	}
 	now := t.now()
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if len(t.entries) >= loginThrottleMaxEntries {
-		t.pruneLocked(now)
+	pair := t.counterLocked(k.pair, now, l.lock)
+	account := t.counterLocked(k.account, now, l.lock)
+	for _, c := range []*throttleCounter{pair, account} {
+		if left := c.lockedUntil.Sub(now); left > 0 {
+			return left
+		}
 	}
-	e := t.entries[h]
-	if e == nil || (!now.Before(e.windowEnds) && !now.Before(e.lockedUntil)) {
-		e = &loginThrottleEntry{windowEnds: now.Add(lock)}
-		t.entries[h] = e
+	if pair.n >= l.pairMax || account.n >= l.accountMax {
+		left := pair.windowEnds.Sub(now)
+		if account.n >= l.accountMax {
+			left = account.windowEnds.Sub(now)
+		}
+		if left <= 0 {
+			left = l.lock
+		}
+		return left
 	}
-	e.failures++
-	if e.failures >= maxFailures {
-		e.failures = 0
-		e.lockedUntil = now.Add(lock)
-		e.windowEnds = e.lockedUntil
-		return true
-	}
-	return false
+	pair.n++
+	account.n++
+	return 0
 }
 
-// reset forgets the identifier's failures and lock.
-func (t *loginThrottle) reset(ctx context.Context, identifier string) {
-	h := loginThrottleHash(identifier)
+// failed keeps the failed attempt counted and locks once a budget is
+// reached; returns the scope locked ("" none).
+func (t *loginThrottle) failed(ctx context.Context, k throttleKeys, l loginLimits) string {
 	if t.rdb != nil {
-		if err := t.rdb.Del(ctx, redisFailKey(h), redisLockKey(h)).Err(); err != nil {
-			logger.Warnf(ctx, "[auth-security] login throttle reset (redis): %v", err)
+		n, err := loginFailedScript.Run(ctx, t.rdb, k.redisKeys(), l.pairMax, l.accountMax, l.lock.Milliseconds()).Int()
+		if err == nil {
+			switch n {
+			case 1:
+				return lockScopeIP
+			case 2:
+				return lockScopeAccount
+			}
+			return ""
+		}
+		t.redisFailed(ctx, "failed", err)
+	}
+	now := t.now()
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	pair := t.counterLocked(k.pair, now, l.lock)
+	account := t.counterLocked(k.account, now, l.lock)
+	lock := func(c *throttleCounter) {
+		c.n = 0
+		c.lockedUntil = now.Add(l.lock)
+		c.windowEnds = c.lockedUntil
+	}
+	if pair.n >= l.pairMax {
+		lock(pair)
+		return lockScopeIP
+	}
+	if account.n >= l.accountMax {
+		lock(account)
+		return lockScopeAccount
+	}
+	return ""
+}
+
+// release gives a slot back.
+func (t *loginThrottle) release(ctx context.Context, k throttleKeys) {
+	if t.rdb != nil {
+		keys := k.redisKeys()
+		if err := loginReleaseScript.Run(ctx, t.rdb, []string{keys[0], keys[1], keys[2]}).Err(); err == nil {
+			return
+		} else {
+			t.redisFailed(ctx, "release", err)
 		}
 	}
 	t.mu.Lock()
-	delete(t.entries, h)
-	t.mu.Unlock()
+	defer t.mu.Unlock()
+	for _, key := range []string{k.pair, k.account} {
+		if c := t.counters[key]; c != nil && c.n > 0 {
+			c.n--
+		}
+	}
 }
 
-func (t *loginThrottle) pruneLocked(now time.Time) {
-	for k, e := range t.entries {
-		if !now.Before(e.windowEnds) && !now.Before(e.lockedUntil) {
-			delete(t.entries, k)
+// succeeded clears the pair (count and lock) and the account count.
+func (t *loginThrottle) succeeded(ctx context.Context, k throttleKeys) {
+	if t.rdb != nil {
+		keys := k.redisKeys()
+		if err := t.rdb.Del(ctx, keys[0], keys[1], keys[2]).Err(); err != nil {
+			t.redisFailed(ctx, "clear", err)
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	delete(t.counters, k.pair)
+	if c := t.counters[k.account]; c != nil {
+		c.n = 0
+	}
+}
+
+// clearIdentifier removes every counter and lock of the identifier, from
+// every network.
+func (t *loginThrottle) clearIdentifier(ctx context.Context, identifier string) {
+	id := throttleHash(identifier)
+	if t.rdb != nil {
+		iter := t.rdb.Scan(ctx, 0, loginThrottleKeyPrefix+id+":*", 200).Iterator()
+		var keys []string
+		for iter.Next(ctx) {
+			keys = append(keys, iter.Val())
+		}
+		if err := iter.Err(); err != nil {
+			t.redisFailed(ctx, "scan", err)
+		} else if len(keys) > 0 {
+			if err := t.rdb.Del(ctx, keys...).Err(); err != nil {
+				t.redisFailed(ctx, "clear", err)
+			}
+		}
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for key := range t.counters {
+		if strings.HasPrefix(key, id+":") {
+			delete(t.counters, key)
 		}
 	}
 }

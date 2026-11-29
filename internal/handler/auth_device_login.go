@@ -402,7 +402,7 @@ func (h *AuthHandler) DeviceLoginPoll(c *gin.Context) {
 		c.Error(errors.NewInternalServerError("cannot issue tokens"))
 		return
 	}
-	h.security.LoginSucceeded(ctx, "", user, "device")
+	h.security.LoginSucceeded(ctx, user, "device")
 	logger.Infof(ctx, "[DeviceLogin] %s signed in through the browser (client %s)", user.ID, e.Client)
 	c.JSON(http.StatusOK, gin.H{
 		"success":       true,
