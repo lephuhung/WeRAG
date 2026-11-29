@@ -269,6 +269,11 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, emailH
 	// readable by any authenticated user.
 	r.GET("/auth/provinces", handler.ListProvinces)
 	r.POST("/auth/change-password", handler.ChangePassword)
+	// Sign-in sessions (devices) of the caller; identity and the current
+	// session come from the bearer token only.
+	r.GET("/auth/sessions", handler.ListSessions)
+	r.POST("/auth/sessions/revoke-others", handler.RevokeOtherSessions)
+	r.DELETE("/auth/sessions/:id", handler.RevokeSession)
 	// Two-factor authentication (TOTP). Identity is derived from the token
 	// in every handler, so any authenticated user manages their own enrolment.
 	r.GET("/auth/2fa/status", handler.TwoFactorStatus)

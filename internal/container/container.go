@@ -296,6 +296,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewTenantTemplateStyleRepository))
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))
+	// login throttle, account audit rows and in-app security notices
+	must(container.Provide(service.NewAuthSecurity))
 	must(container.Provide(service.NewUserService))
 	must(container.Provide(service.NewSystemSettingService))
 	must(container.Provide(func(
@@ -629,6 +631,11 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
+	// account events of mailed resets / activations and device sign-ins
+	must(container.Invoke(func(a *service.AccountEmailService, h *handler.AuthHandler, sec *service.AuthSecurity) {
+		a.UseAuthSecurity(sec)
+		h.UseAuthSecurity(sec)
+	}))
 	must(container.Provide(handler.NewSystemHandler))
 	must(container.Provide(handler.NewMCPServiceHandler))
 	must(container.Provide(handler.NewMCPCredentialsHandler))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
@@ -399,4 +400,46 @@ func (r *authTokenRepository) DeleteExpiredTokens(ctx context.Context) error {
 // RevokeTokensByUserID revokes all tokens for a user
 func (r *authTokenRepository) RevokeTokensByUserID(ctx context.Context, userID string) error {
 	return r.db.WithContext(ctx).Model(&types.AuthToken{}).Where("user_id = ?", userID).Update("is_revoked", true).Error
+}
+
+// ListLiveTokens returns the user's unrevoked, unexpired tokens, newest first.
+func (r *authTokenRepository) ListLiveTokens(ctx context.Context, userID string, now time.Time) ([]*types.AuthToken, error) {
+	var tokens []*types.AuthToken
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND is_revoked = ? AND expires_at > ?", userID, false, now).
+		Order("created_at DESC").
+		Find(&tokens).Error
+	return tokens, err
+}
+
+// sessionMatch selects the rows of one session: its session_id, or the row
+// itself for rows from before sessions were recorded.
+const sessionMatch = "(session_id = ? OR (session_id = '' AND id = ?))"
+
+// RevokeSession revokes the user's live tokens of one session.
+func (r *authTokenRepository) RevokeSession(ctx context.Context, userID, sessionKey string) (int64, error) {
+	if sessionKey == "" {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).Model(&types.AuthToken{}).
+		Where("user_id = ? AND is_revoked = ? AND "+sessionMatch, userID, false, sessionKey, sessionKey).
+		Updates(map[string]any{"is_revoked": true, "updated_at": time.Now()})
+	return res.RowsAffected, res.Error
+}
+
+// RevokeOtherSessions revokes the user's live tokens of every other session.
+func (r *authTokenRepository) RevokeOtherSessions(ctx context.Context, userID, keepSessionKey string) (int64, error) {
+	q := r.db.WithContext(ctx).Model(&types.AuthToken{}).Where("user_id = ? AND is_revoked = ?", userID, false)
+	if keepSessionKey != "" {
+		q = q.Where("NOT "+sessionMatch, keepSessionKey, keepSessionKey)
+	}
+	res := q.Updates(map[string]any{"is_revoked": true, "updated_at": time.Now()})
+	return res.RowsAffected, res.Error
+}
+
+// TouchToken records a use of the token, at most once per staleness window.
+func (r *authTokenRepository) TouchToken(ctx context.Context, id string, at, staleBefore time.Time) error {
+	return r.db.WithContext(ctx).Model(&types.AuthToken{}).
+		Where("id = ? AND (last_used_at IS NULL OR last_used_at < ?)", id, staleBefore).
+		UpdateColumn("last_used_at", at).Error
 }

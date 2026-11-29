@@ -114,6 +114,18 @@ type UserService interface {
 	// RevokeSystemAdmin removes system-admin privileges with the
 	// last-admin/self-revoke checks performed atomically.
 	RevokeSystemAdmin(ctx context.Context, userID, actorID string) (*types.User, error)
+	// CurrentSessionKey returns the sign-in session of the caller's access
+	// token ("" when unknown or not userID's).
+	CurrentSessionKey(ctx context.Context, userID, accessToken string) string
+	// ListSessions returns userID's live sign-in sessions (devices), the
+	// current one first and marked.
+	ListSessions(ctx context.Context, userID, currentSessionKey string) ([]types.AuthSession, error)
+	// RevokeSession signs out one of user's own sessions
+	// (service.ErrSessionNotFound when user has no live session of that id).
+	RevokeSession(ctx context.Context, user *types.User, sessionID string) error
+	// RevokeOtherSessions signs out every session of user but the current
+	// one; returns how many tokens were revoked.
+	RevokeOtherSessions(ctx context.Context, user *types.User, currentSessionKey string) (int64, error)
 	// UpdateUserPreferences partially updates the calling user's
 	// preferences blob (PATCH semantics: only keys present in `patch`
 	// overwrite existing values). Returns the updated, persisted prefs.
@@ -180,6 +192,19 @@ type AuthTokenRepository interface {
 	DeleteExpiredTokens(ctx context.Context) error
 	// RevokeTokensByUserID revokes all tokens for a user
 	RevokeTokensByUserID(ctx context.Context, userID string) error
+	// ListLiveTokens returns the user's tokens that are neither revoked nor
+	// expired at now, newest first (the sign-in sessions list).
+	ListLiveTokens(ctx context.Context, userID string, now time.Time) ([]*types.AuthToken, error)
+	// RevokeSession revokes the user's live tokens of one session
+	// (types.AuthToken.SessionKey); returns how many. Another user's
+	// session matches nothing.
+	RevokeSession(ctx context.Context, userID, sessionKey string) (int64, error)
+	// RevokeOtherSessions revokes the user's live tokens of every session
+	// but keepSessionKey ("" = all); returns how many.
+	RevokeOtherSessions(ctx context.Context, userID, keepSessionKey string) (int64, error)
+	// TouchToken sets last_used_at = at on token id when it is unset or
+	// before staleBefore (one write per token every few minutes at most).
+	TouchToken(ctx context.Context, id string, at, staleBefore time.Time) error
 }
 
 // UserEmailTokenRepository stores the mailed one-time links

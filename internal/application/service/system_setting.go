@@ -190,6 +190,22 @@ var registry = map[string]settingSpec{
 			"cho tới khi mở liên kết; tránh người dùng điền sai email. Cần cấu hình SMTP (email.*) và FRONTEND_BASE_URL; khi SMTP chưa sẵn sàng, tài khoản mới được tạo như đã xác nhận. " +
 			"Tài khoản do quản trị viên tạo, tài khoản OIDC và tài khoản có từ trước không bị ảnh hưởng.",
 	},
+	LoginMaxFailuresSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginMaxFailures),
+		Category: "auth",
+		Description: "Số lần đăng nhập sai liên tiếp (sai mật khẩu hoặc sai mã xác thực hai bước) trước khi tạm khoá đăng nhập của địa chỉ email đó. " +
+			"Từ 3 đến 50, mặc định 5. Địa chỉ không có tài khoản cũng bị đếm như vậy, để không lộ địa chỉ nào có tài khoản. Có hiệu lực ngay.",
+	},
+	LoginLockMinutesSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginLockMinutes),
+		Category: "auth",
+		Description: "Thời gian tạm khoá đăng nhập (phút) sau khi nhập sai quá số lần cho phép; cũng là khoảng thời gian các lần sai được đếm dồn. " +
+			"Từ 1 đến 1440, mặc định 15. Đăng nhập đúng hoặc đặt lại mật khẩu qua email thì xoá bộ đếm. Có hiệu lực ngay.",
+	},
 	"auth.complex_password_enabled": {
 		Type:     "bool",
 		EnvName:  "WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED",
@@ -1878,6 +1894,17 @@ func validateRegistryEntry(key string, rawValue any) error {
 			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '_') {
 				return errors.New("the webhook secret may only contain letters, digits, '-' and '_'")
 			}
+		}
+	case LoginMaxFailuresSettingKey, LoginLockMinutesSettingKey:
+		var v int64
+		raw, err := encodeForType("int", rawValue)
+		ok := err == nil && json.Unmarshal(raw, &v) == nil
+		lo, hi := int64(3), int64(50)
+		if key == LoginLockMinutesSettingKey {
+			lo, hi = 1, 24*60
+		}
+		if !ok || v < lo || v > hi {
+			return fmt.Errorf("the value must be %d to %d", lo, hi)
 		}
 	case types.BillingOrderTTLMinutesSettingKey:
 		// a bank transfer needs a few minutes; a week is the most an order

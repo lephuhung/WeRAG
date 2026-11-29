@@ -54,7 +54,13 @@ type AccountEmailService struct {
 	now      func() time.Time
 	// send mails synchronously (the caller reports failures); tests swap it.
 	send func(ctx context.Context, cfg mailer.Config, c emailContent, to string) error
+	// security audits account events and notifies the owner (optional).
+	security *AuthSecurity
 }
+
+// UseAuthSecurity sets where account events are audited and the owner is
+// notified (optional).
+func (s *AccountEmailService) UseAuthSecurity(sec *AuthSecurity) { s.security = sec }
 
 // NewAccountEmailService wires the service.
 func NewAccountEmailService(
@@ -217,6 +223,7 @@ func (s *AccountEmailService) VerifyEmail(ctx context.Context, token string) (*t
 			return nil, err
 		}
 	}
+	s.security.Audit(ctx, types.AuditActionAuthEmailVerified, user, types.AuditOutcomeSuccess, nil)
 	logger.Infof(ctx, "[AccountEmail] email confirmed for user %s (token %s)", user.ID, row.ID)
 	return user, nil
 }
@@ -299,6 +306,10 @@ func (s *AccountEmailService) ResetPassword(ctx context.Context, token, newPassw
 			logger.Warnf(ctx, "[AccountEmail] revoke sessions of %s after reset: %v", user.ID, err)
 		}
 	}
+	// the mailbox owner proved who they are: a sign-in lock is lifted
+	s.security.ClearLoginFailures(ctx, user.Email)
+	s.security.Audit(ctx, types.AuditActionAuthPasswordReset, user, types.AuditOutcomeSuccess, nil)
+	s.security.Notify(ctx, user, types.UserNotificationPasswordReset, 0)
 	logger.Infof(ctx, "[AccountEmail] password reset for user %s (token %s)", user.ID, row.ID)
 	return user, nil
 }

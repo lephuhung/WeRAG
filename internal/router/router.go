@@ -166,6 +166,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 	// Middleware cơ bản (không cần xác thực)
 	r.Use(middleware.RequestID())
+	r.Use(middleware.ClientInfo())
 	r.Use(middleware.Language())
 	r.Use(middleware.MemoryOptOut())
 	r.Use(middleware.Logger())
