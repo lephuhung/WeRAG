@@ -43,27 +43,52 @@ func (r *convSessions) GetByID(_ context.Context, tenantID uint64, id string) (*
 	return &types.Session{ID: id, TenantID: tenantID, UserID: owner}, nil
 }
 
-// convMessages pages messages like the repository (created_at, id order).
+// convMessages pages messages like the repository (created_at, id order,
+// user and assistant rows only). block, when set, holds every call until
+// it is closed, after a send on entered.
 type convMessages struct {
 	exportMessages
-	pages int
+	block   chan struct{}
+	entered chan struct{}
 }
 
-func (r *convMessages) GetMessagesBySession(_ context.Context, sessionID string, page, pageSize int) ([]*types.Message, error) {
-	r.pages++
+func (r *convMessages) ListSessionMessagesForExport(_ context.Context, sessionID string, offset, limit int) ([]*types.Message, error) {
+	if r.block != nil {
+		r.entered <- struct{}{}
+		<-r.block
+	}
 	var all []*types.Message
 	for _, m := range r.msgs {
-		if m.SessionID == sessionID {
+		if m.SessionID == sessionID && (m.Role == "user" || m.Role == "assistant") {
 			cp := *m
 			all = append(all, &cp)
 		}
 	}
-	from := (page - 1) * pageSize
-	if from >= len(all) {
+	if offset >= len(all) {
 		return nil, nil
 	}
-	to := min(from+pageSize, len(all))
-	return all[from:to], nil
+	return all[offset:min(offset+limit, len(all))], nil
+}
+
+// countingKBs / countingReviews count the lookups of one export.
+type countingKBs struct {
+	exportKBs
+	calls *int
+}
+
+func (k countingKBs) GetKnowledgeBasesByIDsOnly(ctx context.Context, ids []string) ([]*types.KnowledgeBase, error) {
+	*k.calls++
+	return k.exportKBs.GetKnowledgeBasesByIDsOnly(ctx, ids)
+}
+
+type countingReviews struct {
+	exportReviews
+	calls *int
+}
+
+func (r countingReviews) ApprovedLinksForKnowledge(ctx context.Context, ids []string) (map[string]*types.LegalDocumentLink, error) {
+	*r.calls++
+	return r.exportReviews.ApprovedLinksForKnowledge(ctx, ids)
 }
 
 type convAgents struct {
@@ -77,12 +102,23 @@ func (convAgents) GetAgentByID(_ context.Context, id string) (*types.CustomAgent
 	return nil, fmt.Errorf("agent %s not found", id)
 }
 
+type convFixture struct {
+	repo                *convMessages
+	kbCalls, legalCalls int
+}
+
 func newConversationEngine(t *testing.T, userID string, role types.TenantRole, msgs []*types.Message) *gin.Engine {
+	r, _ := newConversationFixture(t, userID, role, msgs)
+	return r
+}
+
+func newConversationFixture(t *testing.T, userID string, role types.TenantRole, msgs []*types.Message) (*gin.Engine, *convFixture) {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
-	repo := &convMessages{exportMessages: exportMessages{msgs: msgs}}
+	f := &convFixture{repo: &convMessages{exportMessages: exportMessages{msgs: msgs}}}
 	sessions := &convSessions{exportSessions{owners: map[string]string{"s-alice": "alice", "s-bob": "bob"}}}
-	answers := service.NewAnswerExportService(repo, sessions, exportKBs{}, nil, nil, exportReviews{}, exportCatalog{})
+	answers := service.NewAnswerExportService(f.repo, sessions, countingKBs{calls: &f.kbCalls}, nil, nil,
+		countingReviews{calls: &f.legalCalls}, exportCatalog{})
 	h := NewAnswerExportHandler(answers, service.NewConversationExportService(answers, convAgents{}))
 	r := gin.New()
 	r.Use(middleware.ErrorHandler())
@@ -97,7 +133,7 @@ func newConversationEngine(t *testing.T, userID string, role types.TenantRole, m
 	})
 	r.GET("/sessions/:id/export.docx", h.ExportConversationDocx)
 	r.GET("/sessions/:id/export.md", h.ExportConversationMarkdown)
-	return r
+	return r, f
 }
 
 func conversationMessages() []*types.Message {
@@ -279,5 +315,51 @@ func TestExportConversationCap(t *testing.T) {
 		if got := strings.Contains(md, "tệp chỉ gồm 2000 tin nhắn đầu tiên"); got != tc.notice {
 			t.Errorf("n=%d: notice = %v, want %v", tc.n, got, tc.notice)
 		}
+	}
+}
+
+// Lookups of sources are made once per export, not once per answer.
+func TestExportConversationCachesLookups(t *testing.T) {
+	msgs := conversationMessages()
+	at := msgs[len(msgs)-1].CreatedAt
+	for i := 0; i < 5; i++ {
+		msgs = append(msgs, &types.Message{ID: fmt.Sprintf("x%d", i), SessionID: "s-alice", Role: "assistant", IsCompleted: true,
+			CreatedAt: at.Add(time.Duration(i+10) * time.Minute), Content: "Xem thêm",
+			KnowledgeReferences: types.References{
+				{ID: "c1", KnowledgeID: "k-nd30", KnowledgeBaseID: "kb-legal", KnowledgeTitle: "Nghị định công tác văn thư"},
+			}})
+	}
+	r, f := newConversationFixture(t, "alice", "", msgs)
+	if rec := getConversation(r, "s-alice", "md"); rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	if f.kbCalls != 1 || f.legalCalls != 1 {
+		t.Errorf("knowledge base lookups %d, legal lookups %d; want 1 each for 6 answers", f.kbCalls, f.legalCalls)
+	}
+}
+
+// One export at a time per user: a second one while the first runs is
+// refused with 429, and the user can
+// export again once it is done.
+func TestExportConversationOneAtATimePerUser(t *testing.T) {
+	r, f := newConversationFixture(t, "alice", "", conversationMessages())
+	f.repo.block = make(chan struct{})
+	f.repo.entered = make(chan struct{}, 100)
+	first := make(chan int)
+	go func() { first <- getConversation(r, "s-alice", "md").Code }()
+	select {
+	case <-f.repo.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("first export did not start")
+	}
+	if rec := getConversation(r, "s-alice", "md"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("second export while the first runs: %d, want 429", rec.Code)
+	}
+	close(f.repo.block)
+	if code := <-first; code != http.StatusOK {
+		t.Fatalf("first export: %d", code)
+	}
+	if rec := getConversation(r, "s-alice", "md"); rec.Code != http.StatusOK {
+		t.Errorf("after the first finished: %d", rec.Code)
 	}
 }

@@ -85,6 +85,11 @@ type MessageRepository interface {
 	GetMessage(ctx context.Context, sessionID string, id string) (*types.Message, error)
 	// GetMessagesBySession gets all messages of a session
 	GetMessagesBySession(ctx context.Context, sessionID string, page int, pageSize int) ([]*types.Message, error)
+	// ListSessionMessagesForExport pages the user and assistant messages of
+	// a session oldest first (created_at, id) with only the columns the
+	// conversation export reads: no agent steps, images, artifacts or
+	// abbreviation state.
+	ListSessionMessagesForExport(ctx context.Context, sessionID string, offset, limit int) ([]*types.Message, error)
 	// GetRecentMessagesBySession gets recent messages of a session
 	GetRecentMessagesBySession(ctx context.Context, sessionID string, limit int) ([]*types.Message, error)
 	// GetMessagesBySessionBeforeTime gets messages before a specific time of a session

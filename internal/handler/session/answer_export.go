@@ -84,6 +84,7 @@ const markdownContentType = "text/markdown; charset=utf-8"
 // @Param        session_id  path  string  true  "ID cuộc trò chuyện"
 // @Success      200  {file}  binary
 // @Failure      404  {object}  errors.AppError  "Không tìm thấy"
+// @Failure      429  {object}  errors.AppError  "Đang có một lần xuất khác của người này"
 // @Security     Bearer
 // @Router       /sessions/{session_id}/export.docx [get]
 func (h *AnswerExportHandler) ExportConversationDocx(c *gin.Context) {
@@ -98,6 +99,7 @@ func (h *AnswerExportHandler) ExportConversationDocx(c *gin.Context) {
 // @Param        session_id  path  string  true  "ID cuộc trò chuyện"
 // @Success      200  {file}  binary
 // @Failure      404  {object}  errors.AppError  "Không tìm thấy"
+// @Failure      429  {object}  errors.AppError  "Đang có một lần xuất khác của người này"
 // @Security     Bearer
 // @Router       /sessions/{session_id}/export.md [get]
 func (h *AnswerExportHandler) ExportConversationMarkdown(c *gin.Context) {
@@ -120,6 +122,8 @@ func (h *AnswerExportHandler) exportConversation(c *gin.Context, format service.
 		switch {
 		case stderrors.Is(err, errors.ErrSessionNotFound), stderrors.Is(err, gorm.ErrRecordNotFound):
 			_ = c.Error(errors.NewNotFoundError("session not found"))
+		case stderrors.Is(err, service.ErrConversationExportBusy):
+			_ = c.Error(errors.NewTooManyRequestsError(err.Error()))
 		case stderrors.Is(err, context.Canceled):
 			c.AbortWithStatus(499)
 		default:

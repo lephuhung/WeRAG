@@ -223,6 +223,24 @@ func firstDocuments(refs types.References, n int) types.References {
 // its knowledge base and, for a reviewed legal document, its catalogue
 // title and số hiệu; other titles are the file name without extension.
 func (s *AnswerExportService) references(ctx context.Context, refs types.References) []answerdocx.Reference {
+	return s.referencesWith(ctx, refs, newReferenceLookups())
+}
+
+// referenceLookups remembers the lookups of references across the answers
+// of one export: the knowledge base of a document, knowledge base names,
+// and catalogue documents (nil = looked up, none).
+type referenceLookups struct {
+	knowledgeKB map[string]string
+	kbNames     map[string]string
+	legal       map[string]*types.LegalDocument
+}
+
+func newReferenceLookups() *referenceLookups {
+	return &referenceLookups{knowledgeKB: map[string]string{}, kbNames: map[string]string{}, legal: map[string]*types.LegalDocument{}}
+}
+
+// referencesWith is references reusing (and filling) the lookups in c.
+func (s *AnswerExportService) referencesWith(ctx context.Context, refs types.References, c *referenceLookups) []answerdocx.Reference {
 	type entry struct {
 		ref         answerdocx.Reference
 		knowledgeID string
@@ -270,9 +288,14 @@ func (s *AnswerExportService) references(ctx context.Context, refs types.Referen
 	if s.reader.knowService != nil {
 		for _, e := range entries {
 			if e.kbID == "" && e.knowledgeID != "" {
-				if k, err := s.reader.knowService.GetKnowledgeByIDOnly(ctx, e.knowledgeID); err == nil && k != nil {
-					e.kbID = k.KnowledgeBaseID
+				kbID, ok := c.knowledgeKB[e.knowledgeID]
+				if !ok {
+					if k, err := s.reader.knowService.GetKnowledgeByIDOnly(ctx, e.knowledgeID); err == nil && k != nil {
+						kbID = k.KnowledgeBaseID
+					}
+					c.knowledgeKB[e.knowledgeID] = kbID
 				}
+				e.kbID = kbID
 			}
 		}
 	}
@@ -286,8 +309,32 @@ func (s *AnswerExportService) references(ctx context.Context, refs types.Referen
 			knowledgeIDs = append(knowledgeIDs, e.knowledgeID)
 		}
 	}
-	kbNames := s.kbNames(ctx, kbIDs)
-	legal := s.legalDocuments(ctx, knowledgeIDs)
+	// only what this export has not looked up yet
+	missingKBs := map[string]bool{}
+	for id := range kbIDs {
+		if _, ok := c.kbNames[id]; !ok {
+			missingKBs[id] = true
+		}
+	}
+	for id, name := range s.kbNames(ctx, missingKBs) {
+		c.kbNames[id] = name
+	}
+	for id := range missingKBs {
+		if _, ok := c.kbNames[id]; !ok {
+			c.kbNames[id] = ""
+		}
+	}
+	var missingDocs []string
+	for _, id := range knowledgeIDs {
+		if _, ok := c.legal[id]; !ok {
+			missingDocs = append(missingDocs, id)
+		}
+	}
+	found := s.legalDocuments(ctx, missingDocs)
+	for _, id := range missingDocs {
+		c.legal[id] = found[id]
+	}
+	kbNames, legal := c.kbNames, c.legal
 
 	out := make([]answerdocx.Reference, 0, len(entries))
 	// the first document of a catalogue entry takes its title; another

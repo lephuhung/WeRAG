@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Tencent/WeKnora/internal/docformat/answerdocx"
@@ -27,7 +29,13 @@ type ConversationExportService struct {
 	answers *AnswerExportService
 	agents  interfaces.CustomAgentService
 	now     func() time.Time
+	// running holds the callers with an export in progress.
+	running sync.Map
 }
+
+// ErrConversationExportBusy: the caller already has an export running
+// (one at a time per user and backend instance).
+var ErrConversationExportBusy = errors.New("an export of a conversation is already running; try again when it finishes")
 
 // MaxConversationExportMessages caps the messages of one export; a longer
 // chat is cut there, with a notice in the document.
@@ -60,6 +68,14 @@ func NewConversationExportService(answers *AnswerExportService, agents interface
 // Export writes session sessionID. Errors: apperrors.ErrSessionNotFound
 // when the caller cannot read it.
 func (s *ConversationExportService) Export(ctx context.Context, sessionID string, format ConversationExportFormat) (*AnswerExportFile, error) {
+	// A long chat costs seconds and megabytes: one export at a time per
+	// caller (ErrConversationExportBusy otherwise).
+	if key := exportCallerKey(ctx); key != "" {
+		if _, busy := s.running.LoadOrStore(key, struct{}{}); busy {
+			return nil, ErrConversationExportBusy
+		}
+		defer s.running.Delete(key)
+	}
 	in, err := s.input(ctx, sessionID)
 	if err != nil {
 		return nil, err
@@ -94,10 +110,14 @@ func (s *ConversationExportService) input(ctx context.Context, sessionID string)
 	}
 
 	names := map[string]string{}
+	filter := reader.newReferenceFilter(ctx)
+	lookups := newReferenceLookups()
 	read := 0
 	truncated := false
-	for page := 1; ; page++ {
-		rows, err := reader.messageRepo.GetMessagesBySession(ctx, sessionID, page, conversationExportPage)
+	for {
+		// narrow rows: only the columns a turn uses (agent steps, images
+		// and artifacts would weigh tens of kilobytes per row)
+		rows, err := reader.messageRepo.ListSessionMessagesForExport(ctx, sessionID, read, conversationExportPage)
 		if err != nil {
 			return nil, err
 		}
@@ -113,9 +133,9 @@ func (s *ConversationExportService) input(ctx context.Context, sessionID string)
 			truncated = true
 		}
 		read += len(rows)
-		reader.hideUnreadableReferences(ctx, rows)
+		filter(rows)
 		for _, m := range rows {
-			if t, ok := s.turn(ctx, m, names); ok {
+			if t, ok := s.turn(ctx, m, names, lookups); ok {
 				in.Turns = append(in.Turns, t)
 			}
 		}
@@ -123,9 +143,8 @@ func (s *ConversationExportService) input(ctx context.Context, sessionID string)
 			break
 		}
 		if read == MaxConversationExportMessages {
-			// exactly at the cap: one more row means the chat goes on (pages
-			// of one row: page cap+1 is the row after the cap)
-			more, err := reader.messageRepo.GetMessagesBySession(ctx, sessionID, MaxConversationExportMessages+1, 1)
+			// exactly at the cap: one more row means the chat goes on
+			more, err := reader.messageRepo.ListSessionMessagesForExport(ctx, sessionID, read, 1)
 			truncated = err == nil && len(more) > 0
 			break
 		}
@@ -140,6 +159,18 @@ func (s *ConversationExportService) input(ctx context.Context, sessionID string)
 	return in, nil
 }
 
+// exportCallerKey names the caller for the concurrency guard: the user, or
+// the session owner of a principal without one (API key, portal guest).
+func exportCallerKey(ctx context.Context) string {
+	if id, ok := types.UserIDFromContext(ctx); ok && id != "" {
+		return "user:" + id
+	}
+	if id := types.SessionOwnerIDFromContext(ctx); id != "" {
+		return "owner:" + id
+	}
+	return ""
+}
+
 func roleRank(role string) int {
 	if role == "user" {
 		return 0
@@ -151,7 +182,7 @@ func roleRank(role string) int {
 // answer without reasoning and envelopes, signed by its agent. Rows the
 // chat does not show (other roles, an answer with nothing to show) are
 // left out.
-func (s *ConversationExportService) turn(ctx context.Context, m *types.Message, names map[string]string) (answerdocx.Turn, bool) {
+func (s *ConversationExportService) turn(ctx context.Context, m *types.Message, names map[string]string, lookups *referenceLookups) (answerdocx.Turn, bool) {
 	if m == nil {
 		return answerdocx.Turn{}, false
 	}
@@ -178,7 +209,7 @@ func (s *ConversationExportService) turn(ctx context.Context, m *types.Message, 
 	}
 	if visible != "" && m.ExecutionContext.TurnFailure == "" {
 		t.Content = m.Content
-		t.References = s.answers.references(ctx, citedReferences(m.Content, m.KnowledgeReferences))
+		t.References = s.answers.referencesWith(ctx, citedReferences(m.Content, m.KnowledgeReferences), lookups)
 	}
 	return t, true
 }
