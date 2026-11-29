@@ -265,6 +265,12 @@ func (h *AuthHandler) Login(c *gin.Context) {
 		writeLoginLocked(c, locked)
 		return
 	}
+	var busy *service.LoginBusyError
+	if stderrors.As(err, &busy) {
+		logger.Warnf(ctx, "Login refused: attempts still in flight")
+		writeLoginBusy(c, busy)
+		return
+	}
 	if err != nil {
 		// the credentials were not judged (database / token store down):
 		// a server error, not "wrong password"

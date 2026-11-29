@@ -57,6 +57,9 @@ export type LoginResult = {
   loginLockedMinutes?: number;
   /** Too many sign-in requests from this network (HTTP 429). */
   tooManyRequests?: boolean;
+  /** A double submit refused while the first attempt is still being
+   * checked (HTTP 429 LOGIN_BUSY): retry in a moment. */
+  loginBusy?: boolean;
   /** The server could not judge the sign-in (HTTP 5xx). */
   serverError?: boolean;
 };
@@ -224,6 +227,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login_locked?: boolean;
         lock_minutes?: number;
         retry_after_seconds?: number;
+        code?: string;
         active_tenant?: { id?: number | string };
         tenant?: { id?: number | string };
         user?: { tenant_id?: number | string };
@@ -233,6 +237,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           // the time left, not the lock length: a lock 10 minutes old says 5
           const minutes = data.retry_after_seconds ? Math.ceil(data.retry_after_seconds / 60) : data.lock_minutes || 15;
           return { error: data.message ?? "Sign-in temporarily locked", twoFactorRequired: false, loginLockedMinutes: Math.max(1, minutes) };
+        }
+        if (data.code === "LOGIN_BUSY") {
+          // a double submit while the first is still checked: nothing is locked
+          return { error: data.message ?? "Please retry", twoFactorRequired: false, loginBusy: true };
         }
         return { error: data.message ?? "Too many requests", twoFactorRequired: false, tooManyRequests: true };
       }

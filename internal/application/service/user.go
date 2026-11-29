@@ -1651,13 +1651,20 @@ func (s *userService) RefreshToken(
 		return "", "", err
 	}
 
-	// Revoke old refresh token
+	// Mint the new pair first, in the same sign-in session (its
+	// last_used_at is the refresh), and only then revoke the old refresh
+	// token: a failed mint (the token store down) leaves the old one
+	// usable instead of signing the device out.
+	accessToken, newRefreshToken, err = s.GenerateTokens(withContinuedSession(ctx, tokenRecord.SessionKey()), user)
+	if err != nil {
+		return "", "", err
+	}
 	tokenRecord.IsRevoked = true
-	_ = s.tokenRepo.UpdateToken(ctx, tokenRecord)
-
-	// Generate new tokens, in the same sign-in session (the new pair's
-	// last_used_at is the refresh)
-	return s.GenerateTokens(withContinuedSession(ctx, tokenRecord.SessionKey()), user)
+	tokenRecord.UpdatedAt = time.Now()
+	if err := s.tokenRepo.UpdateToken(ctx, tokenRecord); err != nil {
+		logger.Warnf(ctx, "[auth] revoke refreshed token %s: %v", tokenRecord.ID, err)
+	}
+	return accessToken, newRefreshToken, nil
 }
 
 // Logout ends the sign-in session of the presented JWT (LogoutSession):

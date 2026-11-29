@@ -47,6 +47,23 @@ func writeLoginLocked(c *gin.Context, e *service.LoginLockedError) {
 	})
 }
 
+// writeLoginBusy answers a double submit refused while the earlier attempt
+// is still being checked: 429 with a short retry, not the lock message
+// (nothing is locked).
+func writeLoginBusy(c *gin.Context, e *service.LoginBusyError) {
+	secs := int(e.RetryAfter.Seconds())
+	if secs < 1 {
+		secs = 1
+	}
+	c.Header("Retry-After", strconv.Itoa(secs))
+	c.JSON(http.StatusTooManyRequests, gin.H{
+		"success":             false,
+		"code":                "LOGIN_BUSY",
+		"message":             e.Error(),
+		"retry_after_seconds": secs,
+	})
+}
+
 // ListSessions godoc
 // @Summary      Phiên đăng nhập của tôi
 // @Description  Các thiết bị đang đăng nhập vào tài khoản (phiên còn refresh token hợp lệ), phiên hiện tại đứng đầu

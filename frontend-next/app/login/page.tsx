@@ -114,6 +114,10 @@ function LoginForm() {
         setError(t("auth.loginLocked", { minutes: result.loginLockedMinutes }));
         return;
       }
+      if (result.loginBusy) {
+        setError(t("auth.loginBusyRetry"));
+        return;
+      }
       if (result.tooManyRequests) {
         setError(t("err.tooMany"));
         return;

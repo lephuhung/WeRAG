@@ -225,6 +225,26 @@ func TestLoginWrongTwoFactorCodeCounts(t *testing.T) {
 
 var testLimits = loginLimits{pairMax: 5, accountMax: 12, lock: 15 * time.Minute}
 
+// reserveState is a reservation's outcome in one word: "ok", "busy" or
+// "locked".
+func reserveState(th *loginThrottle, k throttleKeys) string {
+	left, busy := th.reserve(context.Background(), k, testLimits)
+	switch {
+	case busy:
+		return "busy"
+	case left > 0:
+		return "locked"
+	}
+	return "ok"
+}
+
+func lockLeft(t *testing.T, th *loginThrottle, k throttleKeys) time.Duration {
+	t.Helper()
+	left, busy := th.reserve(context.Background(), k, testLimits)
+	require.False(t, busy)
+	return left
+}
+
 // The in-process store: attempts are reserved before they are judged,
 // failures expire with the window, the lock ends on time, a clear removes
 // everything.
@@ -233,24 +253,24 @@ func TestLoginThrottleMemoryTiming(t *testing.T) {
 	th := newLoginThrottle(nil, func() time.Time { return clock })
 	ctx := context.Background()
 	k := newThrottleKeys("a", "10.0.0.1")
-	fail := func() string {
-		require.Zero(t, th.reserve(ctx, k, testLimits))
+	fail := func() throttleLocks {
+		require.Equal(t, "ok", reserveState(th, k))
 		return th.failed(ctx, k, testLimits)
 	}
 	for i := 0; i < 4; i++ {
-		require.Empty(t, fail())
+		require.Equal(t, throttleLocks{}, fail())
 	}
 	clock = clock.Add(16 * time.Minute) // the 4 failures are forgotten
 	for i := 0; i < 4; i++ {
-		require.Empty(t, fail())
+		require.Equal(t, throttleLocks{}, fail())
 	}
-	require.Equal(t, lockScopeIP, fail())
-	require.Equal(t, 15*time.Minute, th.reserve(ctx, k, testLimits))
-	require.Zero(t, th.reserve(ctx, newThrottleKeys("b", "10.0.0.1"), testLimits))
+	require.Equal(t, throttleLocks{ip: true}, fail())
+	require.Equal(t, 15*time.Minute, lockLeft(t, th, k))
+	require.Equal(t, "ok", reserveState(th, newThrottleKeys("b", "10.0.0.1")))
 	clock = clock.Add(10 * time.Minute)
-	require.Equal(t, 5*time.Minute, th.reserve(ctx, k, testLimits))
+	require.Equal(t, 5*time.Minute, lockLeft(t, th, k))
 	clock = clock.Add(5 * time.Minute)
-	require.Empty(t, fail(), "a new window starts after the lock")
+	require.Equal(t, throttleLocks{}, fail(), "a new window starts after the lock")
 	th.clearIdentifier(ctx, "a")
 	for key := range th.counters {
 		require.False(t, strings.HasPrefix(key, k.id+":"))
@@ -258,37 +278,43 @@ func TestLoginThrottleMemoryTiming(t *testing.T) {
 }
 
 // Attempts in flight hold the budget: a parallel burst gets at most
-// pairMax verifications; a released slot is free again.
+// pairMax verifications, the rest are told "busy" (nothing is locked); a
+// released slot is free again.
 func TestLoginThrottleReservesBeforeVerifying(t *testing.T) {
 	th := newLoginThrottle(nil, nil)
 	ctx := context.Background()
 	k := newThrottleKeys("a", "10.0.0.1")
 	var wg sync.WaitGroup
 	var mu sync.Mutex
-	granted := 0
+	granted, busy := 0, 0
 	for i := 0; i < 40; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if th.reserve(ctx, k, testLimits) == 0 {
-				mu.Lock()
+			st := reserveState(th, k)
+			mu.Lock()
+			defer mu.Unlock()
+			switch st {
+			case "ok":
 				granted++
-				mu.Unlock()
+			case "busy":
+				busy++
 			}
 		}()
 	}
 	wg.Wait()
 	require.Equal(t, 5, granted)
-	require.Positive(t, th.reserve(ctx, k, testLimits))
+	require.Equal(t, 35, busy)
 	th.release(ctx, k)
-	require.Zero(t, th.reserve(ctx, k, testLimits))
+	require.Equal(t, "ok", reserveState(th, k))
 	th.succeeded(ctx, k)
 	for i := 0; i < 5; i++ {
-		require.Zero(t, th.reserve(ctx, k, testLimits), "a success frees the pair")
+		require.Equal(t, "ok", reserveState(th, k), "a success frees the pair")
 	}
 }
 
-// The Redis store behaves the same and keeps no address in its keys.
+// The Redis store behaves the same, keeps no address in its keys, and a
+// reset deletes the identifier's keys through its pair set (no scan).
 func TestLoginThrottleRedis(t *testing.T) {
 	mr := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
@@ -297,42 +323,129 @@ func TestLoginThrottleRedis(t *testing.T) {
 	k := newThrottleKeys("an@example.com", "10.0.0.1")
 	other := newThrottleKeys("an@example.com", "10.0.0.2")
 	for i := 0; i < 5; i++ {
-		require.Zero(t, th.reserve(ctx, k, testLimits))
+		require.Equal(t, "ok", reserveState(th, k))
 	}
-	require.Positive(t, th.reserve(ctx, k, testLimits), "in-flight attempts hold the budget")
+	require.Equal(t, "busy", reserveState(th, k), "in-flight attempts hold the budget")
 	for i := 0; i < 5; i++ {
 		th.release(ctx, k)
 	}
 	for i := 0; i < 4; i++ {
-		require.Zero(t, th.reserve(ctx, k, testLimits))
-		require.Empty(t, th.failed(ctx, k, testLimits))
+		require.Equal(t, "ok", reserveState(th, k))
+		require.Equal(t, throttleLocks{}, th.failed(ctx, k, testLimits))
 	}
-	require.Zero(t, th.reserve(ctx, k, testLimits))
-	require.Equal(t, lockScopeIP, th.failed(ctx, k, testLimits))
-	require.Greater(t, th.reserve(ctx, k, testLimits), 14*time.Minute)
-	require.Zero(t, th.reserve(ctx, other, testLimits), "another network is not locked")
+	require.Equal(t, "ok", reserveState(th, k))
+	require.Equal(t, throttleLocks{ip: true}, th.failed(ctx, k, testLimits))
+	require.Greater(t, lockLeft(t, th, k), 14*time.Minute)
+	require.Equal(t, "ok", reserveState(th, other), "another network is not locked")
 	th.release(ctx, other)
 	for _, key := range mr.Keys() {
 		require.NotContains(t, key, "example")
 		require.NotContains(t, key, "10.0.0")
 	}
 	mr.FastForward(15*time.Minute + time.Second)
-	require.Zero(t, th.reserve(ctx, k, testLimits))
+	require.Equal(t, "ok", reserveState(th, k))
+	// lock a pair again, then reset: every key of the identifier goes
+	for i := 0; i < 4; i++ {
+		require.Equal(t, throttleLocks{}, th.failed(ctx, k, testLimits))
+		require.Equal(t, "ok", reserveState(th, k))
+	}
+	require.Equal(t, throttleLocks{ip: true}, th.failed(ctx, k, testLimits))
 	th.clearIdentifier(ctx, "an@example.com")
 	require.Empty(t, mr.Keys())
+	require.Equal(t, "ok", reserveState(th, k))
+	th.release(ctx, k)
 
 	// the account ceiling locks every network
 	for i := 0; i < 12; i++ {
 		kk := newThrottleKeys("an@example.com", fmt.Sprintf("10.1.0.%d", i))
-		require.Zero(t, th.reserve(ctx, kk, testLimits), "attempt %d", i)
-		scope := th.failed(ctx, kk, testLimits)
+		require.Equal(t, "ok", reserveState(th, kk), "attempt %d", i)
+		got := th.failed(ctx, kk, testLimits)
 		if i < 11 {
-			require.Empty(t, scope)
+			require.Equal(t, throttleLocks{}, got)
 		} else {
-			require.Equal(t, lockScopeAccount, scope)
+			require.Equal(t, throttleLocks{account: true}, got)
 		}
 	}
-	require.Positive(t, th.reserve(ctx, newThrottleKeys("an@example.com", "192.0.2.1"), testLimits))
+	require.Equal(t, "locked", reserveState(th, newThrottleKeys("an@example.com", "192.0.2.1")))
+}
+
+// A failure that reaches both budgets locks both scopes, audited per scope.
+func TestLoginFailureLocksBothScopes(t *testing.T) {
+	f := newSecurityFixture(t, "lock_both_scopes")
+	settings := &mailSettings{values: map[string]any{LoginMaxFailuresAccountSettingKey: int64(5)}}
+	f.svc.systemSettingSvc, f.sec.settings = settings, settings
+	ctx := ipCtx("198.51.100.1")
+	var err error
+	for i := 0; i < 5; i++ {
+		_, err = f.svc.Login(ctx, &types.LoginRequest{Email: "an@example.com", Password: "nope"})
+	}
+	var lock *LoginLockedError
+	require.ErrorAs(t, err, &lock)
+	_, err = f.svc.Login(ipCtx("203.0.113.1"), &types.LoginRequest{Email: "an@example.com", Password: "Passw0rd!"})
+	require.ErrorAs(t, err, &lock, "the account lock holds on every network")
+	var scopes []string
+	for _, r := range f.audit.rows {
+		if r.Action == types.AuditActionAuthLoginLocked {
+			var d map[string]any
+			require.NoError(t, json.Unmarshal(r.Details, &d))
+			scopes = append(scopes, d["scope"].(string))
+		}
+	}
+	require.ElementsMatch(t, []string{lockScopeIP, lockScopeAccount}, scopes)
+	require.Equal(t, []string{types.UserNotificationLoginLocked}, f.kinds(t, "u1"))
+}
+
+// A second submit while the first is still checked, with 4 failures
+// counted, is told "busy", not "locked".
+func TestLoginDoubleSubmitIsBusyNotLocked(t *testing.T) {
+	f := newSecurityFixture(t, "login_busy")
+	ctx := ipCtx("198.51.100.1")
+	for i := 0; i < 4; i++ {
+		_, _ = f.svc.Login(ctx, &types.LoginRequest{Email: "an@example.com", Password: "nope"})
+	}
+	inFlight, err := f.sec.BeginLogin(ctx, "an@example.com")
+	require.NoError(t, err)
+	_, err = f.svc.Login(ctx, &types.LoginRequest{Email: "an@example.com", Password: "Passw0rd!"})
+	var busy *LoginBusyError
+	require.ErrorAs(t, err, &busy)
+	var lock *LoginLockedError
+	require.False(t, errors.As(err, &lock))
+	inFlight.Release(ctx)
+	resp, err := f.svc.Login(ctx, &types.LoginRequest{Email: "an@example.com", Password: "Passw0rd!"})
+	require.NoError(t, err)
+	require.True(t, resp.Success)
+}
+
+// flakyCreateRepo fails CreateToken while fail is set.
+type flakyCreateRepo struct {
+	interfaces.AuthTokenRepository
+	fail bool
+}
+
+func (r *flakyCreateRepo) CreateToken(ctx context.Context, tok *types.AuthToken) error {
+	if r.fail {
+		return errors.New("db blip")
+	}
+	return r.AuthTokenRepository.CreateToken(ctx, tok)
+}
+
+// A refresh whose new pair cannot be stored leaves the old refresh token
+// usable: a transient error does not sign the device out.
+func TestRefreshKeepsOldTokenWhenMintFails(t *testing.T) {
+	f := newSecurityFixture(t, "refresh_mint_fails")
+	_, refresh := mint(t, f, "u1", "Firefox", "10.0.0.1")
+	flaky := &flakyCreateRepo{AuthTokenRepository: f.svc.tokenRepo, fail: true}
+	f.svc.tokenRepo = flaky
+	ctx := context.Background()
+	_, _, err := f.svc.RefreshToken(ctx, refresh)
+	require.Error(t, err)
+	flaky.fail = false
+	_, newRefresh, err := f.svc.RefreshToken(ctx, refresh)
+	require.NoError(t, err, "the old refresh token still works")
+	_, _, err = f.svc.RefreshToken(ctx, refresh)
+	require.Error(t, err, "after a successful refresh the old token is spent")
+	_, _, err = f.svc.RefreshToken(ctx, newRefresh)
+	require.NoError(t, err)
 }
 
 func ipCtx(ip string) context.Context {

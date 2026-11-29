@@ -47,6 +47,7 @@ const STRING_CODE_KEYS: Record<string, LocaleKey> = {
   TENANT_MEMBERSHIP_REQUIRED: "chat.err.tenantRequired",
   ACCOUNT_DISABLED: "auth.accountDisabled",
   LOGIN_LOCKED: "auth.loginLockedShort",
+  LOGIN_BUSY: "auth.loginBusyRetry",
   FORK_SOURCE_BUSY: "err.forkSourceBusy",
 };
 

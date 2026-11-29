@@ -63,6 +63,26 @@ func TestLoginLockedAnswers429(t *testing.T) {
 	require.Equal(t, float64(15), got["lock_minutes"])
 }
 
+// A double submit refused while the first is still checked: 429
+// LOGIN_BUSY with a short retry, no lock fields.
+func TestLoginBusyAnswersShortRetry(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	h := &AuthHandler{userService: &stubSessionsUserService{loginErr: &service.LoginBusyError{RetryAfter: 3 * time.Second}}}
+	r := gin.New()
+	r.POST("/auth/login", h.Login)
+	body, _ := json.Marshal(map[string]string{"email": "an@example.com", "password": "whatever"})
+	req := httptest.NewRequest(http.MethodPost, "/auth/login", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	require.Equal(t, http.StatusTooManyRequests, w.Code)
+	require.Equal(t, "3", w.Header().Get("Retry-After"))
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &got))
+	require.Equal(t, "LOGIN_BUSY", got["code"])
+	require.Nil(t, got["login_locked"])
+}
+
 // A sign-in the server could not judge (database down) is a 500, never a
 // 401 "wrong password".
 func TestLoginServerErrorIs500(t *testing.T) {

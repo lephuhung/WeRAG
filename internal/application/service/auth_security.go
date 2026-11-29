@@ -70,6 +70,19 @@ func newLoginLockedError(left time.Duration) *LoginLockedError {
 	return &LoginLockedError{RetryAfter: left, LockMinutes: lockMinutes(left)}
 }
 
+// LoginBusyError: the identifier's budget is held by attempts still being
+// checked (a double submit), nothing is locked: retry in a moment.
+type LoginBusyError struct {
+	RetryAfter time.Duration
+}
+
+// loginBusyRetry is how long a refused double submit is told to wait.
+const loginBusyRetry = 3 * time.Second
+
+func (e *LoginBusyError) Error() string {
+	return "another sign-in attempt is still being checked; please retry in a moment"
+}
+
 func (e *LoginLockedError) Error() string {
 	return fmt.Sprintf("login temporarily locked for %d minutes after too many failed attempts", e.LockMinutes)
 }
@@ -143,9 +156,9 @@ type LoginAttempt struct {
 }
 
 // BeginLogin reserves a slot for a sign-in of identifier from the
-// request's network, or refuses it (LoginLockedError) when the identifier
-// is locked there or everywhere, or its budget is held by attempts in
-// flight. Called before any account lookup, so the answer does not depend
+// request's network, or refuses it: LoginLockedError when the identifier
+// is locked there or everywhere, LoginBusyError when its budget is only
+// held by attempts still in flight. Called before any account lookup, so the answer does not depend
 // on one.
 func (a *AuthSecurity) BeginLogin(ctx context.Context, identifier string) (*LoginAttempt, error) {
 	if a == nil {
@@ -153,7 +166,11 @@ func (a *AuthSecurity) BeginLogin(ctx context.Context, identifier string) (*Logi
 	}
 	limits := a.loginLimits(ctx)
 	keys := newThrottleKeys(NormalizeLoginIdentifier(identifier), types.NetworkKey(types.ClientInfoFromContext(ctx).IP))
-	if left := a.throttle.reserve(ctx, keys, limits); left > 0 {
+	left, busy := a.throttle.reserve(ctx, keys, limits)
+	if busy {
+		return nil, &LoginBusyError{RetryAfter: loginBusyRetry}
+	}
+	if left > 0 {
 		return nil, newLoginLockedError(left)
 	}
 	return &LoginAttempt{a: a, keys: keys, limits: limits}, nil
@@ -168,21 +185,27 @@ func (t *LoginAttempt) Failed(ctx context.Context, user *types.User, reason stri
 	}
 	t.settled = true
 	a := t.a
-	scope := a.throttle.failed(ctx, t.keys, t.limits)
+	locked := a.throttle.failed(ctx, t.keys, t.limits)
 	if user != nil {
 		a.Audit(ctx, types.AuditActionAuthLoginFailed, user, types.AuditOutcomeFailed, map[string]any{"reason": reason})
 	}
-	if scope == "" {
+	if !locked.ip && !locked.account {
 		return nil
 	}
 	if user != nil {
-		failures := t.limits.pairMax
-		if scope == lockScopeAccount {
-			failures = t.limits.accountMax
+		// one row per scope locked (both when the failure reached both
+		// budgets); one notice (deduplicated per hour anyway)
+		for _, sc := range []struct {
+			on       bool
+			scope    string
+			failures int
+		}{{locked.ip, lockScopeIP, t.limits.pairMax}, {locked.account, lockScopeAccount, t.limits.accountMax}} {
+			if sc.on {
+				a.Audit(ctx, types.AuditActionAuthLoginLocked, user, types.AuditOutcomeDenied, map[string]any{
+					"scope": sc.scope, "failures": sc.failures, "lock_minutes": lockMinutes(t.limits.lock),
+				})
+			}
 		}
-		a.Audit(ctx, types.AuditActionAuthLoginLocked, user, types.AuditOutcomeDenied, map[string]any{
-			"scope": scope, "failures": failures, "lock_minutes": lockMinutes(t.limits.lock),
-		})
 		a.Notify(ctx, user, types.UserNotificationLoginLocked, lockMinutes(t.limits.lock))
 	}
 	return newLoginLockedError(t.limits.lock)
@@ -361,17 +384,21 @@ func newThrottleKeys(identifier, network string) throttleKeys {
 	return throttleKeys{id: id, pair: id + ":p:" + throttleHash(network)[:16], account: id + ":a"}
 }
 
+// redisKeys: pair count, pair lock, account count, account lock, and the
+// set of the identifier's pair keys (what a reset deletes).
 func (k throttleKeys) redisKeys() []string {
 	p := loginThrottleKeyPrefix
-	return []string{p + k.pair + ":n", p + k.pair + ":lock", p + k.account + ":n", p + k.account + ":lock"}
+	return []string{p + k.pair + ":n", p + k.pair + ":lock", p + k.account + ":n", p + k.account + ":lock", p + k.id + ":pairs"}
 }
 
 // loginReserveScript: refuse while either key is locked (returns the lock's
 // ms left); else count the attempt in both and, when that passes either
-// budget (attempts in flight hold it), take it back and refuse (returns
-// the window's ms left). 0 = reserved.
-// KEYS: pair n, pair lock, account n, account lock; ARGV: pair max,
-// account max, window ms.
+// budget (attempts in flight hold it), take it back and refuse with -1
+// (busy, nothing locked). 0 = reserved; the pair's keys join the
+// identifier's set (KEYS[5]) for a reset, kept twice the window (a lock
+// set at the end of the window outlives it by a window).
+// KEYS: pair n, pair lock, account n, account lock, pair set; ARGV: pair
+// max, account max, window ms.
 var loginReserveScript = redis.NewScript(`
 local t = redis.call('PTTL', KEYS[2])
 if t > 0 then return t end
@@ -384,30 +411,32 @@ if a == 1 then redis.call('PEXPIRE', KEYS[3], ARGV[3]) end
 if p > tonumber(ARGV[1]) or a > tonumber(ARGV[2]) then
   redis.call('DECR', KEYS[1])
   redis.call('DECR', KEYS[3])
-  local left = redis.call('PTTL', KEYS[1])
-  if left <= 0 then left = tonumber(ARGV[3]) end
-  return left
+  return -1
 end
+redis.call('SADD', KEYS[5], KEYS[1], KEYS[2])
+redis.call('PEXPIRE', KEYS[5], tonumber(ARGV[3]) * 2)
 return 0
 `)
 
 // loginFailedScript: the attempt failed (its count stays); lock the pair
-// (1) or the account (2) when its count reached the budget, else 0.
+// and/or the account when its count reached the budget. Returns a bit
+// mask: 1 = pair locked, 2 = account locked.
 // KEYS as above; ARGV: pair max, account max, lock ms.
 var loginFailedScript = redis.NewScript(`
+local r = 0
 local p = tonumber(redis.call('GET', KEYS[1]) or '0')
 if p >= tonumber(ARGV[1]) then
   redis.call('SET', KEYS[2], '1', 'PX', ARGV[3])
   redis.call('DEL', KEYS[1])
-  return 1
+  r = r + 1
 end
 local a = tonumber(redis.call('GET', KEYS[3]) or '0')
 if a >= tonumber(ARGV[2]) then
   redis.call('SET', KEYS[4], '1', 'PX', ARGV[3])
   redis.call('DEL', KEYS[3])
-  return 2
+  r = r + 2
 end
-return 0
+return r
 `)
 
 // loginReleaseScript gives an attempt's slot back in both counters.
@@ -468,12 +497,19 @@ func (t *loginThrottle) counterLocked(key string, now time.Time, window time.Dur
 	return c
 }
 
-// reserve counts an attempt; > 0 = refused for that long.
-func (t *loginThrottle) reserve(ctx context.Context, k throttleKeys, l loginLimits) time.Duration {
+// throttleLocks says which scopes a failure locked.
+type throttleLocks struct{ ip, account bool }
+
+// reserve counts an attempt. Refused: left > 0 (locked for that long) or
+// busy (the budget is held by attempts in flight, nothing locked).
+func (t *loginThrottle) reserve(ctx context.Context, k throttleKeys, l loginLimits) (left time.Duration, busy bool) {
 	if t.rdb != nil {
 		ms, err := loginReserveScript.Run(ctx, t.rdb, k.redisKeys(), l.pairMax, l.accountMax, l.lock.Milliseconds()).Int64()
 		if err == nil {
-			return time.Duration(ms) * time.Millisecond
+			if ms < 0 {
+				return 0, true
+			}
+			return time.Duration(ms) * time.Millisecond, false
 		}
 		t.redisFailed(ctx, "reserve", err)
 	}
@@ -484,37 +520,24 @@ func (t *loginThrottle) reserve(ctx context.Context, k throttleKeys, l loginLimi
 	account := t.counterLocked(k.account, now, l.lock)
 	for _, c := range []*throttleCounter{pair, account} {
 		if left := c.lockedUntil.Sub(now); left > 0 {
-			return left
+			return left, false
 		}
 	}
 	if pair.n >= l.pairMax || account.n >= l.accountMax {
-		left := pair.windowEnds.Sub(now)
-		if account.n >= l.accountMax {
-			left = account.windowEnds.Sub(now)
-		}
-		if left <= 0 {
-			left = l.lock
-		}
-		return left
+		return 0, true
 	}
 	pair.n++
 	account.n++
-	return 0
+	return 0, false
 }
 
-// failed keeps the failed attempt counted and locks once a budget is
-// reached; returns the scope locked ("" none).
-func (t *loginThrottle) failed(ctx context.Context, k throttleKeys, l loginLimits) string {
+// failed keeps the failed attempt counted and locks each scope whose
+// budget it reached.
+func (t *loginThrottle) failed(ctx context.Context, k throttleKeys, l loginLimits) throttleLocks {
 	if t.rdb != nil {
-		n, err := loginFailedScript.Run(ctx, t.rdb, k.redisKeys(), l.pairMax, l.accountMax, l.lock.Milliseconds()).Int()
+		n, err := loginFailedScript.Run(ctx, t.rdb, k.redisKeys()[:4], l.pairMax, l.accountMax, l.lock.Milliseconds()).Int()
 		if err == nil {
-			switch n {
-			case 1:
-				return lockScopeIP
-			case 2:
-				return lockScopeAccount
-			}
-			return ""
+			return throttleLocks{ip: n&1 != 0, account: n&2 != 0}
 		}
 		t.redisFailed(ctx, "failed", err)
 	}
@@ -528,15 +551,16 @@ func (t *loginThrottle) failed(ctx context.Context, k throttleKeys, l loginLimit
 		c.lockedUntil = now.Add(l.lock)
 		c.windowEnds = c.lockedUntil
 	}
+	var out throttleLocks
 	if pair.n >= l.pairMax {
 		lock(pair)
-		return lockScopeIP
+		out.ip = true
 	}
 	if account.n >= l.accountMax {
 		lock(account)
-		return lockScopeAccount
+		out.account = true
 	}
-	return ""
+	return out
 }
 
 // release gives a slot back.
@@ -579,17 +603,17 @@ func (t *loginThrottle) succeeded(ctx context.Context, k throttleKeys) {
 func (t *loginThrottle) clearIdentifier(ctx context.Context, identifier string) {
 	id := throttleHash(identifier)
 	if t.rdb != nil {
-		iter := t.rdb.Scan(ctx, 0, loginThrottleKeyPrefix+id+":*", 200).Iterator()
-		var keys []string
-		for iter.Next(ctx) {
-			keys = append(keys, iter.Val())
+		// the pair keys the identifier's reservations recorded, its
+		// account keys and the set itself: no keyspace scan
+		p := loginThrottleKeyPrefix
+		set := p + id + ":pairs"
+		keys, err := t.rdb.SMembers(ctx, set).Result()
+		if err != nil {
+			t.redisFailed(ctx, "pairs", err)
 		}
-		if err := iter.Err(); err != nil {
-			t.redisFailed(ctx, "scan", err)
-		} else if len(keys) > 0 {
-			if err := t.rdb.Del(ctx, keys...).Err(); err != nil {
-				t.redisFailed(ctx, "clear", err)
-			}
+		keys = append(keys, p+id+":a:n", p+id+":a:lock", set)
+		if err := t.rdb.Del(ctx, keys...).Err(); err != nil {
+			t.redisFailed(ctx, "clear", err)
 		}
 	}
 	t.mu.Lock()
