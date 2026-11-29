@@ -213,6 +213,7 @@ func (h *SystemHandler) systemUserItem(ctx context.Context, u *types.User) *Syst
 	return &SystemUserItem{
 		UserInfo:        u.ToUserInfo(),
 		EmailVerifiedAt: u.EmailVerifiedAt,
+		LastLoginAt:     u.LastLoginAt,
 		Memberships:     h.userSvc.BuildLoginMemberships(ctx, u, nil),
 	}
 }

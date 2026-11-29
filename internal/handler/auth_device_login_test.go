@@ -17,8 +17,11 @@ import (
 type deviceTestUsers struct {
 	interfaces.UserService
 	minted   int
+	signIns  int
 	disabled bool // the approver's account is locked by the time the add-in polls
 }
+
+func (s *deviceTestUsers) RecordSignIn(context.Context, *types.User) { s.signIns++ }
 
 func (s *deviceTestUsers) GetCurrentUser(ctx context.Context) (*types.User, error) {
 	return &types.User{ID: "approver", IsActive: true}, nil
@@ -90,6 +93,7 @@ func TestDeviceLoginFlow(t *testing.T) {
 	replay := callDevice(t, h.DeviceLoginPoll, "POST", "/", map[string]string{"device_code": device})
 	require.Equal(t, "expired", replay["status"])
 	require.Equal(t, 1, users.minted)
+	require.Equal(t, 1, users.signIns, "the device sign-in is recorded once")
 }
 
 func TestDeviceLoginDenyAndUnknown(t *testing.T) {

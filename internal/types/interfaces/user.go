@@ -56,6 +56,11 @@ type UserService interface {
 	AdminResetPassword(ctx context.Context, userID string, newPassword string) error
 	// ValidatePassword validates user password
 	ValidatePassword(ctx context.Context, userID string, password string) error
+	// RecordSignIn stamps the user's last sign-in time (users.last_login_at)
+	// after a successful sign-in that minted tokens outside Login /
+	// LoginWithOIDC (device login, register-by-invite). Best effort: a
+	// failure is logged, never fails the sign-in. Not for token refresh.
+	RecordSignIn(ctx context.Context, user *types.User)
 	// GenerateTokens generates access and refresh tokens for user
 	GenerateTokens(ctx context.Context, user *types.User) (accessToken, refreshToken string, err error)
 	// BuildLoginMemberships projects the user's tenant memberships into
@@ -167,6 +172,8 @@ type UserRepository interface {
 	GetUserByTenantID(ctx context.Context, tenantID uint64) (*types.User, error)
 	// UpdateUser updates a user
 	UpdateUser(ctx context.Context, user *types.User) error
+	// RecordLogin stamps users.last_login_at (targeted write, forward only).
+	RecordLogin(ctx context.Context, userID string, at time.Time) error
 	// DeleteUser deletes a user
 	DeleteUser(ctx context.Context, id string) error
 	// ListUsers lists users with pagination. query optionally filters on

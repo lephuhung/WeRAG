@@ -210,6 +210,8 @@ func (r *userRepository) TakeOverUnverifiedUser(ctx context.Context, user *types
 			"email_verified_at": user.EmailVerifiedAt,
 			"terms_accepted_at": user.TermsAcceptedAt,
 			"terms_version":     user.TermsVersion,
+			// a new owner has not signed in yet
+			"last_login_at": nil,
 		})
 	if res.Error != nil {
 		return false, res.Error

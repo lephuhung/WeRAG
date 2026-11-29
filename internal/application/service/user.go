@@ -410,6 +410,7 @@ func (s *userService) Login(ctx context.Context, req *types.LoginRequest) (*type
 	memberships := s.buildMembershipsForUser(ctx, user, tenant)
 
 	attempt.Succeeded(ctx, user, "password")
+	s.RecordSignIn(ctx, user)
 	logger.Info(ctx, "User logged in successfully")
 	return &types.LoginResponse{
 		Success:      true,
@@ -660,6 +661,7 @@ func (s *userService) LoginWithOIDC(
 		return nil, fmt.Errorf("failed to generate local tokens: %w", err)
 	}
 	s.security.LoginSucceeded(ctx, user, "oidc")
+	s.RecordSignIn(ctx, user)
 
 	// Lấy tenant + memberships để cấu trúc trả về của đăng nhập OIDC giống đăng nhập nội bộ,
 	// frontend không phải gọi riêng /auth/me cho OIDC mới lấy được vai trò.
@@ -1039,6 +1041,23 @@ func (s *userService) ValidatePassword(ctx context.Context, userID string, passw
 	}
 
 	return bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password))
+}
+
+// RecordSignIn stamps users.last_login_at with a targeted update (see
+// UserRepository.RecordLogin) and mirrors it on user. Every successful
+// sign-in calls it: Login (after the two-factor step too), LoginWithOIDC,
+// the device login of the Word add-in and register-by-invite. RefreshToken
+// and SwitchTenant do not: they continue a sign-in. Best effort.
+func (s *userService) RecordSignIn(ctx context.Context, user *types.User) {
+	if user == nil || user.ID == "" || s.userRepo == nil {
+		return
+	}
+	now := time.Now()
+	if err := s.userRepo.RecordLogin(ctx, user.ID, now); err != nil {
+		logger.Warnf(ctx, "Failed to record the sign-in time of user %s: %v", user.ID, err)
+		return
+	}
+	user.LastLoginAt = &now
 }
 
 // GenerateTokens generates access and refresh tokens for user. The
