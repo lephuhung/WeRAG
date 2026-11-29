@@ -716,7 +716,8 @@ func TestRefundPayoutDetailsPurgedAfterClosing(t *testing.T) {
 	require.NoError(t, err)
 	_, err = e.svc.Approve(ctx, refundSuper, r.ID)
 	require.NoError(t, err)
-	_, err = e.svc.PostMessage(ctx, refundMe, r.ID, types.UsageRefundMessageInput{BankName: "BIDV", AccountNo: "5210192524", AccountName: "A"})
+	_, err = e.svc.PostMessage(ctx, refundMe, r.ID, types.UsageRefundMessageInput{BankName: "BIDV", AccountNo: "5210192524", AccountName: "A",
+		Body: "STK 0123 4567 89 nhé, đơn 2026"})
 	require.NoError(t, err)
 	_, err = e.svc.MarkPaid(ctx, refundSuper, r.ID, types.UsageRefundPayment{TransferRef: "FT9"})
 	require.NoError(t, err)
@@ -738,6 +739,7 @@ func TestRefundPayoutDetailsPurgedAfterClosing(t *testing.T) {
 	var msg types.UsageRefundMessage
 	require.NoError(t, e.db.Where("refund_id = ?", r.ID).First(&msg).Error)
 	require.Empty(t, msg.AccountNo)
+	require.Equal(t, "STK [đã ẩn] nhé, đơn 2026", msg.Body, "account numbers typed in the text are masked, short numbers stay")
 }
 
 func TestProRataRefundBigNumbers(t *testing.T) {
@@ -748,4 +750,76 @@ func TestProRataRefundBigNumbers(t *testing.T) {
 	require.InDelta(t, 0.25, ratio, 1e-9)
 	amount, _ = proRataRefund(paid, included, 0)
 	require.Equal(t, paid, amount)
+}
+
+// A renewal whose own months have started: what it paid for the period
+// before them (seats added then) was used then and is never refunded; an
+// add-on bought before the renewal's start goes to manual handling, one
+// bought after is refunded with it.
+func TestRefundOfAStartedRenewalKeepsItsCurrentPeriodPart(t *testing.T) {
+	ctx := context.Background()
+	setup := func(t *testing.T) (*refundEnv, time.Time) {
+		e := newRefundEnv(t)
+		e.plan(t, "p", monthTokens4M, types.UsagePlanScopeTenant, types.UsageModeSeat)
+		prev := time.Date(2026, 10, 10, 3, 0, 0, 0, time.UTC)
+		start := types.SubscriptionEndVN(prev, 1)
+		end := types.SubscriptionEndVN(start, 1)
+		e.sub(t, "sub-t", types.UsageScopeTenant, "10003", "p", prev, end, 5)
+		e.order(t, "o1", types.UsageScopeTenant, "10003", "sub-t", 98000, prev, start, prev, func(o *types.UsageOrder) {
+			o.Mode, o.Seats = types.UsageModeSeat, 2
+		})
+		priced := 2
+		// paid on 1/11 for the month from 11/11, + 3 seats for the rest of
+		// the old month (proration 40.000), half off
+		e.order(t, "o2", types.UsageScopeTenant, "10003", "sub-t", 142500, start, end, time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC),
+			func(o *types.UsageOrder) {
+				o.Mode, o.Seats, o.PricedSeats = types.UsageModeSeat, 5, &priced
+				o.SubtotalVND, o.ProrationVND, o.DiscountVND = 285000, 40000, 142500
+			})
+		return e, start
+	}
+	t.Run("kept part", func(t *testing.T) {
+		e, _ := setup(t)
+		q, err := e.svc.Quote(ctx, refundAdmin, "o2")
+		require.NoError(t, err)
+		require.True(t, q.Eligible, q.Message)
+		require.Equal(t, types.UsageRefundEndNow, q.Breakdown.EndMode)
+		require.EqualValues(t, 20000, q.Breakdown.KeptVND)
+		require.EqualValues(t, 122500, q.Breakdown.PaidVND)
+	})
+	t.Run("add-on bought before the renewal started", func(t *testing.T) {
+		e, start := setup(t)
+		e.order(t, "o3", types.UsageScopeTenant, "10003", "sub-t", 27000, start, start.AddDate(0, 1, 0),
+			time.Date(2026, 11, 5, 3, 0, 0, 0, time.UTC), func(o *types.UsageOrder) { o.Kind = types.UsageOrderKindAddon })
+		q, err := e.svc.Quote(ctx, refundAdmin, "o2")
+		require.NoError(t, err)
+		require.Equal(t, types.UsageRefundRefusedManual, q.Reason)
+		require.Contains(t, q.Message, "WRO3")
+	})
+	t.Run("add-on bought after the renewal started", func(t *testing.T) {
+		e, start := setup(t)
+		e.order(t, "o3", types.UsageScopeTenant, "10003", "sub-t", 27000, start, start.AddDate(0, 1, 0),
+			time.Date(2026, 11, 15, 3, 0, 0, 0, time.UTC), func(o *types.UsageOrder) { o.Kind = types.UsageOrderKindAddon })
+		q, err := e.svc.Quote(ctx, refundAdmin, "o2")
+		require.NoError(t, err)
+		require.True(t, q.Eligible, q.Message)
+		require.Len(t, q.Breakdown.Dependents, 1)
+	})
+}
+
+// The request limit stops a buyer asking again and again, not a SuperAdmin
+// opening one for them.
+func TestRefundRequestLimitDoesNotBindASuperAdmin(t *testing.T) {
+	ctx := context.Background()
+	e := newRefundEnv(t)
+	e.personal(t, nil)
+	for i := 0; i < types.UsageRefundMaxRequestsPerOrder; i++ {
+		r, err := e.svc.Request(ctx, refundMe, "o1", types.UsageRefundRequest{})
+		require.NoError(t, err)
+		_, err = e.svc.Cancel(ctx, refundMe, r.ID, types.UsageRefundDecision{})
+		require.NoError(t, err)
+	}
+	r, err := e.svc.Request(ctx, refundSuper, "o1", types.UsageRefundRequest{})
+	require.NoError(t, err)
+	require.True(t, r.ByAdmin)
 }

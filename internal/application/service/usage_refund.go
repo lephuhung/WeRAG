@@ -24,31 +24,40 @@ import (
 // Refunds of paid orders (types/usage_refund.go for the policy and the
 // states). Which orders a refund can be computed for, and how:
 //
-//   - A paid plan order (kind "plan": a fresh plan, a renewal or a plan
-//     change) whose package is still active and whose time has not run out.
-//     Add-on and seat orders have no token quota of their own (they ride on
-//     the plan's) and are refused; so is a plan order with a later paid
-//     order on the same package (a renewal, add-ons, seats bought after it),
-//     since taking its time back would take theirs too: the newest order is
-//     refunded first.
-//   - Paid = what the order transferred (TotalVND, after promo codes) plus
-//     the plan-change credit it used (CreditVND: the replaced package's
-//     unused paid days, paid earlier and not refundable any more).
+//   - A paid, not refunded plan order (kind "plan": a fresh plan, a renewal
+//     or a plan change) whose package is still active and whose time has
+//     not run out. An order paid before orders recorded the time they
+//     bought (no PeriodStartsAt) is refused: a SuperAdmin handles it.
+//   - The newest plan order of a package is refunded first (a later plan
+//     order refuses). Add-on and seat orders paid on the package after it
+//     are refunded with it (asking for one of them alone is refused): ending
+//     the package ends what they bought. Those bought before the order's own
+//     time started (on a renewal paid ahead) cannot be split and are sent to
+//     manual handling.
+//   - Paid = what the order transferred (TotalVND, after promo codes) + the
+//     plan-change credit it used (CreditVND: money paid earlier) + what the
+//     add-on / seat orders refunded with it paid − what a renewal paid for
+//     the period before its own months (KeptVND: seats added then, add-on
+//     time up to that end — used then or in use now).
 //   - Tokens included = the package's token limit (its override, else the
 //     plan's; a month limit, else a day limit) × the months (or calendar
-//     days) the order bought × its seats in seat mode. No token limit
-//     (unlimited, questions only) = refused: there is nothing to prorate.
-//   - Tokens used = the "tokens" day counters the usage guard counts for the
-//     package (the Tổ chức's for an organization package, the person's for
-//     a personal one) over the order's own time, from its start to now. A
-//     day is counted whole (the first day includes what was used before the
-//     purchase that day).
+//     days) the order bought × its seats in seat mode, + each seat order's
+//     seats for its own time. No token limit (unlimited, questions only) =
+//     refused: there is nothing to prorate.
+//   - Tokens used = the "tokens" day counters the usage guard charges the
+//     package to (the Tổ chức's for an organization package; the person's
+//     "user" and, for public-portal turns, "guest" counters for a personal
+//     one) over the order's own time, from its start to now. A day counts
+//     whole (the first day includes what was used before the purchase).
 //   - Amount = floor(paid × (included − min(used, included)) ÷ included).
-//   - Approval: an order whose time has started cancels the package now
-//     (seats and add-ons go with it); a renewal paid ahead (its time not
-//     started) moves the package's end back to where it was, keeps the
-//     earlier paid time, and takes back the seats and add-on time the
-//     renewal added.
+//   - Approval marks the orders refunded (usage_orders.refunded_at: credit
+//     and later refunds skip them). An order whose time has started cancels
+//     the package now (seats and add-ons go with it); a renewal paid ahead
+//     moves the package end back to where the earlier orders paid it to and
+//     cuts add-on time beyond it; seats stay until then.
+//   - Telegram and the audit log never carry reasons, messages or bank
+//     details; the access log keeps no refund bodies; payout details are
+//     cleared UsageRefundPayoutRetentionDays after the refund closed.
 
 // usageRefundService implements interfaces.UsageRefundService.
 type usageRefundService struct {
@@ -299,12 +308,19 @@ func (s *usageRefundService) compute(ctx context.Context, o *types.UsageOrder) (
 			message: "gói còn đơn gói thanh toán sau đơn này (" + strings.Join(laterPlans, ", ") + "); hãy hoàn đơn mới nhất trước",
 			details: map[string]any{"order_codes": laterPlans}}, nil
 	}
-	if rewind && len(dependents) > 0 {
-		// a renewal paid ahead keeps the current period: add-ons and seats
-		// bought since are priced to the renewed end and cannot be split
-		return nil, &refundRefusal{reason: types.UsageRefundRefusedLaterOrder,
-			message: "gói có đơn mua thêm (" + strings.Join(dependentCodes, ", ") + ") sau đơn gia hạn chưa bắt đầu; SuperAdmin xử lý thủ công",
-			details: map[string]any{"order_codes": dependentCodes}}, nil
+	// add-ons and seats bought before the order's own time started (on a
+	// renewal paid ahead) were priced across the current period and the
+	// renewed one: they cannot be split at the renewal's ratio
+	var manual []string
+	for _, x := range dependents {
+		if rewind || paidAt(x).Before(start) {
+			manual = append(manual, x.OrderCode)
+		}
+	}
+	if len(manual) > 0 {
+		return nil, &refundRefusal{reason: types.UsageRefundRefusedManual,
+			message: "gói có đơn mua thêm (" + strings.Join(manual, ", ") + ") trước khi đơn gia hạn bắt đầu; SuperAdmin xử lý thủ công",
+			details: map[string]any{"order_codes": manual}}, nil
 	}
 	limit, period := tokenQuota(sub.EffectiveLimits())
 	if limit <= 0 {
@@ -347,18 +363,20 @@ func (s *usageRefundService) compute(ctx context.Context, o *types.UsageOrder) (
 			b.InvoiceIssued = true
 		}
 	}
+	// what a renewal paid for the period before its own months (seats added
+	// then, add-on time up to that end) was used then, or is in use now:
+	// never refunded, whether the renewal has started or not
+	b.KeptVND = min(netPaid(o, renewalCurrentPart(o)), b.PaidVND)
+	b.PaidVND -= b.KeptVND
+	if b.PaidVND <= 0 {
+		return nil, &refundRefusal{reason: types.UsageRefundRefusedNothingPaid, message: "đơn không có số tiền đã trả để hoàn"}, nil
+	}
 	if rewind {
-		// a renewal paid ahead: nothing of its own months used yet; what it
-		// paid for the current period stays
+		// a renewal paid ahead: nothing of its own months used yet
 		b.EndMode = types.UsageRefundEndRewind
 		back := start
 		b.RewindTo = &back
 		b.UsedUntil = start
-		b.KeptVND = min(netPaid(o, renewalCurrentPart(o)), b.PaidVND)
-		b.PaidVND -= b.KeptVND
-		if b.PaidVND <= 0 {
-			return nil, &refundRefusal{reason: types.UsageRefundRefusedNothingPaid, message: "đơn không có số tiền đã trả để hoàn"}, nil
-		}
 	} else {
 		b.EndMode = types.UsageRefundEndNow
 		b.UsedUntil = now
@@ -636,7 +654,8 @@ func (s *usageRefundService) Request(
 		if err != nil {
 			return err
 		}
-		if len(previous) >= types.UsageRefundMaxRequestsPerOrder {
+		// the limit stops a buyer asking again and again, not a SuperAdmin
+		if !a.SuperAdmin && len(previous) >= types.UsageRefundMaxRequestsPerOrder {
 			return (&refundRefusal{reason: types.UsageRefundRefusedLimit,
 				message: fmt.Sprintf("đơn đã có %d yêu cầu hoàn tiền; hãy liên hệ SuperAdmin", len(previous)),
 				details: map[string]any{"max": types.UsageRefundMaxRequestsPerOrder}}).err()

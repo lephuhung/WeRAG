@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"regexp"
 	"time"
 
 	"gorm.io/gorm"
@@ -200,6 +201,19 @@ func (r *usageRefundRepository) PurgeClosedPayout(ctx context.Context, before ti
 			Updates(map[string]any{"bank_name": "", "account_no": "", "account_name": ""}).Error; err != nil {
 			return err
 		}
+		// account numbers typed into the text of a message go too
+		var msgs []*types.UsageRefundMessage
+		if err := db.Select("id", "body").Where("refund_id IN (?) AND body <> ''", closed).Find(&msgs).Error; err != nil {
+			return err
+		}
+		for _, m := range msgs {
+			if masked := MaskAccountNumbers(m.Body); masked != m.Body {
+				if err := db.Model(&types.UsageRefundMessage{}).Where("id = ?", m.ID).
+					UpdateColumn("body", masked).Error; err != nil {
+					return err
+				}
+			}
+		}
 		// updated_at is left alone: it dates the closing
 		res := db.Model(&types.UsageRefund{}).
 			Where("status IN ? AND updated_at < ? AND (payout_bank_name <> '' OR payout_account_no <> '' OR payout_account_name <> '')",
@@ -215,4 +229,13 @@ func (r *usageRefundRepository) CapAddonEnds(ctx context.Context, subscriptionID
 	return r.conn(ctx).Model(&types.UsageSubscriptionAddon{}).
 		Where("subscription_id = ? AND ends_at > ?", subscriptionID, end).
 		Update("ends_at", end).Error
+}
+
+// accountNumberRe: 8 digits or more, single spaces, dots or dashes between
+// them allowed (how account numbers are typed).
+var accountNumberRe = regexp.MustCompile(`\d(?:[ .\-]?\d){7,}`)
+
+// MaskAccountNumbers hides what looks like an account number in text.
+func MaskAccountNumbers(text string) string {
+	return accountNumberRe.ReplaceAllString(text, "[đã ẩn]")
 }

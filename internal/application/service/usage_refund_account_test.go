@@ -75,3 +75,25 @@ func TestAccountExportIncludesOwnRefunds(t *testing.T) {
 		require.False(t, strings.Contains(got, other), "leaked %q", other)
 	}
 }
+
+// The only member of a Tổ chức cannot delete the account (which deletes the
+// Tổ chức) while a refund of it is open.
+func TestAccountDeletionWaitsForAnOpenRefundOfARunAloneOrganization(t *testing.T) {
+	ctx := context.Background()
+	f := newAccountDeleteFixture(t)
+	require.NoError(t, f.db.AutoMigrate(&types.UsageRefund{}, &types.UsageRefundMessage{}))
+	f.user(t, "solo", "solo@example.com")
+	f.tenant(t, 20, "Văn phòng Luật Một Mình")
+	f.member(t, 20, "solo", types.TenantRoleAdmin)
+	now := time.Now()
+	r := &types.UsageRefund{ID: "r1", RefundCode: "HT1", OrderID: "o1", ScopeType: "tenant", ScopeID: "20",
+		Status: types.UsageRefundRequested, CreatedAt: now, UpdatedAt: now}
+	require.NoError(t, f.db.Create(r).Error)
+	err := f.svc.CheckDeletable(ctx, "solo")
+	require.ErrorIs(t, err, ErrAccountDeleteOpenRefund)
+	var org *AccountDeleteOpenRefundError
+	require.ErrorAs(t, err, &org)
+	require.Equal(t, "Văn phòng Luật Một Mình", org.TenantName)
+	require.NoError(t, f.db.Model(r).Update("status", types.UsageRefundRejected).Error)
+	require.NoError(t, f.svc.CheckDeletable(ctx, "solo"))
+}

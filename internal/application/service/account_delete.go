@@ -33,6 +33,23 @@ var (
 	ErrAccountDeleteOpenRefund = errors.New("đang có yêu cầu hoàn tiền chưa xong")
 )
 
+// AccountDeleteOpenRefundError: an organization the person runs alone (it
+// would be deleted with the account) has a refund not finished yet. It
+// matches ErrAccountDeleteOpenRefund with errors.Is.
+type AccountDeleteOpenRefundError struct {
+	TenantID   uint64
+	TenantName string
+}
+
+func (e *AccountDeleteOpenRefundError) Error() string {
+	return fmt.Sprintf("%s (tổ chức %q)", ErrAccountDeleteOpenRefund.Error(), e.TenantName)
+}
+
+// Is makes errors.Is(err, ErrAccountDeleteOpenRefund) true.
+func (e *AccountDeleteOpenRefundError) Is(target error) bool {
+	return target == ErrAccountDeleteOpenRefund
+}
+
 // AccountDeleteSoleAdminError refuses the deletion of the only Owner, or
 // the only administrator (Owner or Admin), of an organization that still
 // has other members. Owner says which rule applied.
@@ -243,6 +260,22 @@ func (s *AccountDeletionService) deletableUser(ctx context.Context, db *gorm.DB,
 			}
 			if otherAdmins == 0 {
 				return nil, nil, &AccountDeleteSoleAdminError{TenantID: tenant.ID, TenantName: tenant.Name}
+			}
+		}
+	}
+	// an organization deleted with the account must not take a refund
+	// still owed to it (requested, or approved with the money held)
+	if len(solo) > 0 && db.Migrator().HasTable(&types.UsageRefund{}) {
+		for _, t := range solo {
+			var open int64
+			if err := db.Model(&types.UsageRefund{}).
+				Where("scope_type = ? AND scope_id = ? AND status IN ?", types.UsageScopeTenant,
+					types.UsageTenantScopeID(t.ID), types.UsageRefundOpenStatuses).
+				Count(&open).Error; err != nil {
+				return nil, nil, err
+			}
+			if open > 0 {
+				return nil, nil, &AccountDeleteOpenRefundError{TenantID: t.ID, TenantName: t.Name}
 			}
 		}
 	}

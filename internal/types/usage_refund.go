@@ -88,6 +88,10 @@ const (
 	// UsageRefundRefusedSelf: a SuperAdmin cannot approve a refund of their
 	// own package (personal, or of a Tổ chức they administer).
 	UsageRefundRefusedSelf = "refund_self_approval"
+	// UsageRefundRefusedManual: add-on or seat orders the system cannot
+	// split from the renewal (bought before the renewal's time started):
+	// a SuperAdmin handles the refund by hand.
+	UsageRefundRefusedManual = "refund_manual"
 )
 
 // UsageRefundMaxRequestsPerOrder bounds the refund requests of one order
