@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -39,12 +40,13 @@ func newAccountSelfTestRouter(t *testing.T, caller *types.User) (*gin.Engine, *g
 	caller.IsActive = true
 	require.NoError(t, db.Omit("tenant_id").Create(caller).Error)
 	h := NewAccountSelfHandler(&ctxUserService{user: caller}, nil,
-		service.NewAccountDeletionService(db, nil, nil), service.NewAccountExportService(db), nil, nil)
+		service.NewAccountDeletionService(db, nil, nil, nil, nil), service.NewAccountExportService(db), nil, nil)
 	r := gin.New()
 	r.Use(errorCapture())
 	r.POST("/auth/me/delete", h.DeleteMyAccount)
 	r.DELETE("/system/admin/users/:user_id", h.AdminDeleteUser)
 	r.GET("/auth/me/export", h.ExportMyData)
+	r.GET("/auth/me/delete/preview", h.PreviewMyAccountDeletion)
 	return r, db
 }
 
@@ -107,4 +109,45 @@ func TestExportMyDataStreamsZipOncePerMinute(t *testing.T) {
 	require.Equal(t, "PK", w.Body.String()[:2])
 	w = post(r, http.MethodGet, "/auth/me/export", "")
 	require.Equal(t, http.StatusTooManyRequests, w.Code)
+}
+
+func TestReauthLimitOnDelete(t *testing.T) {
+	r, _ := newAccountSelfTestRouter(t, &types.User{ID: "u1", Username: "an", Email: "an@example.com"})
+	for i := 0; i < reauthMaxFailures; i++ {
+		w := post(r, http.MethodPost, "/auth/me/delete", `{"password":"wrong"}`)
+		require.Equal(t, http.StatusBadRequest, w.Code)
+	}
+	w := post(r, http.MethodPost, "/auth/me/delete", `{"password":"Passw0rd!"}`)
+	require.Equal(t, http.StatusTooManyRequests, w.Code, "blocked even with the right password")
+}
+
+func TestReauthLimiterWindow(t *testing.T) {
+	l := newReauthLimiter()
+	now := time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return now }
+	for i := 0; i < reauthMaxFailures; i++ {
+		l.Fail("k")
+	}
+	require.True(t, l.Blocked("k"))
+	require.False(t, l.Blocked("other"))
+	now = now.Add(reauthWindow + time.Second)
+	require.False(t, l.Blocked("k"), "failures expire")
+	require.Empty(t, l.fails, "pruned")
+}
+
+func TestExportFailureDoesNotSpendCooldown(t *testing.T) {
+	r, db := newAccountSelfTestRouter(t, &types.User{ID: "u1", Username: "an", Email: "an@example.com"})
+	require.NoError(t, db.Exec("DELETE FROM users WHERE id = 'u1'").Error) // Prepare fails before any byte
+	w := post(r, http.MethodGet, "/auth/me/export", "")
+	require.Equal(t, http.StatusInternalServerError, w.Code)
+	require.NotEqual(t, "application/zip", w.Header().Get("Content-Type"))
+	w = post(r, http.MethodGet, "/auth/me/export", "")
+	require.NotEqual(t, http.StatusTooManyRequests, w.Code, "a failed export is not counted")
+}
+
+func TestPreviewMyAccountDeletion(t *testing.T) {
+	r, _ := newAccountSelfTestRouter(t, &types.User{ID: "u1", Username: "an", Email: "an@example.com"})
+	w := post(r, http.MethodGet, "/auth/me/delete/preview", "")
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	require.Contains(t, w.Body.String(), `"has_password":true`)
 }

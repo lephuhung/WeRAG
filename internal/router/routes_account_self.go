@@ -14,8 +14,11 @@ import (
 //     signed-in person (identity from the token; tenant-optional, so a
 //     Guest reaches them). Not declared to the API-key gate, which
 //     therefore refuses every API key.
-//   - POST /auth/email/change/confirm: public (the link mailed to the new
-//     address), behind the shared IP limit of the mailed-link endpoints.
+//   - POST /auth/email/change/confirm (link mailed to the new address, plus
+//     the account password), /auth/email/revert (link mailed to the old
+//     address), /auth/email/delete-account/confirm (deletion link of an
+//     account without password): public, behind the shared IP limit of the
+//     mailed-link endpoints.
 //   - DELETE /system/admin/users/:user_id: SuperAdmin only. Kept out of
 //     RegisterSystemAdminRoutes so that function's signature stays stable;
 //     the /system/admin group guard is the same.
@@ -24,8 +27,12 @@ func RegisterAccountSelfRoutes(r *gin.RouterGroup, h *handler.AccountSelfHandler
 		return
 	}
 	r.GET("/auth/me/export", h.ExportMyData)
+	r.GET("/auth/me/delete/preview", h.PreviewMyAccountDeletion)
 	r.POST("/auth/me/delete", h.DeleteMyAccount)
 	r.POST("/auth/me/email", h.RequestEmailChange)
-	r.POST("/auth/email/change/confirm", middleware.PublicAuthRateLimit(), h.ConfirmEmailChange)
+	publicRL := middleware.PublicAuthRateLimit()
+	r.POST("/auth/email/change/confirm", publicRL, h.ConfirmEmailChange)
+	r.POST("/auth/email/revert", publicRL, h.RevertEmailChange)
+	r.POST("/auth/email/delete-account/confirm", publicRL, h.ConfirmAccountDeletion)
 	r.Group("/system/admin", g.SystemAdmin()).DELETE("/users/:user_id", h.AdminDeleteUser)
 }

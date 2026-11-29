@@ -87,3 +87,8 @@ func (r *userEmailTokenRepository) DeleteExpired(ctx context.Context, before tim
 	res := r.db.WithContext(ctx).Where("expires_at < ?", before).Delete(&types.UserEmailToken{})
 	return res.RowsAffected, res.Error
 }
+
+// DeleteUnused removes every unused token of the user.
+func (r *userEmailTokenRepository) DeleteUnused(ctx context.Context, userID string) error {
+	return r.db.WithContext(ctx).Where("user_id = ? AND used_at IS NULL", userID).Delete(&types.UserEmailToken{}).Error
+}

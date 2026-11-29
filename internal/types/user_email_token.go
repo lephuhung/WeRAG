@@ -11,6 +11,12 @@ const (
 	// EmailTokenChangeEmail moves the account to the address it was
 	// mailed to (PendingEmail).
 	EmailTokenChangeEmail = "change_email"
+	// EmailTokenRevertEmail, mailed to the old address after a change,
+	// moves the account back there (PendingEmail = the old address).
+	EmailTokenRevertEmail = "revert_email"
+	// EmailTokenDeleteAccount confirms the deletion of an account that has
+	// no usable password (provisioned through OIDC).
+	EmailTokenDeleteAccount = "delete_account"
 )
 
 // Lifetimes of the mailed links.
@@ -18,6 +24,8 @@ const (
 	EmailVerifyTokenTTL = 24 * time.Hour
 	EmailResetTokenTTL  = time.Hour
 	EmailChangeTokenTTL = 24 * time.Hour
+	EmailRevertTokenTTL = 72 * time.Hour
+	EmailDeleteTokenTTL = time.Hour
 	// EmailTokenResendCooldown is the least time between two mails of the
 	// same purpose to one account (abuse and mailbox flooding).
 	EmailTokenResendCooldown = 60 * time.Second

@@ -66,8 +66,12 @@ var noAuthAPI = map[string][]string{
 	"/api/v1/auth/email/resend":    {"POST"},
 	"/api/v1/auth/password/forgot": {"POST"},
 	"/api/v1/auth/password/reset":  {"POST"},
-	// The confirmation link mailed to the new address of an email change.
-	"/api/v1/auth/email/change/confirm": {"POST"},
+	// Account self-service links: the new address of an email change, the
+	// revert link mailed to the old one, the deletion link of an account
+	// without password.
+	"/api/v1/auth/email/change/confirm":         {"POST"},
+	"/api/v1/auth/email/revert":                 {"POST"},
+	"/api/v1/auth/email/delete-account/confirm": {"POST"},
 	// IM platforms commonly issue a HEAD request
 	// before GET to validate Content-Type / Content-Length when rendering
 	// image previews — both verbs must be allowed for image links to work.
@@ -143,6 +147,7 @@ var tenantOptionalRoutes = []tenantOptionalRoute{
 	// Own-data export, account deletion and email change (a Guest too).
 	{scope: routeScopeIdentity, path: "/api/v1/auth/me/export", methods: []string{http.MethodGet}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/me/delete", methods: []string{http.MethodPost}},
+	{scope: routeScopeIdentity, path: "/api/v1/auth/me/delete/preview", methods: []string{http.MethodGet}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/me/email", methods: []string{http.MethodPost}},
 	{scope: routeScopeIdentity, path: "/api/v1/me/invitations", prefix: true},
 	// The person's own in-app notifications (a Guest too).

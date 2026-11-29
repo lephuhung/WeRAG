@@ -198,4 +198,7 @@ type UserEmailTokenRepository interface {
 	MarkUsed(ctx context.Context, id string, at time.Time) (bool, error)
 	// DeleteExpired removes tokens that expired before `before`.
 	DeleteExpired(ctx context.Context, before time.Time) (int64, error)
+	// DeleteUnused removes every unused token of the user (all purposes):
+	// the pending links stop working.
+	DeleteUnused(ctx context.Context, userID string) error
 }

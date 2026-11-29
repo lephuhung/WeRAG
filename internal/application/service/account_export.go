@@ -110,18 +110,90 @@ type exportMessage struct {
 	CreatedAt       time.Time          `json:"created_at"`
 }
 
-// WriteExport writes the export of userID to w as a zip archive. The
-// identity comes from the caller (the token), never from the request.
+// AccountExport is an export whose small tables are already read: the
+// person's account, memberships, sessions, memory, notifications and
+// orders. Prepare fails before any byte is sent; Write streams the archive
+// with the messages read page by page.
+type AccountExport struct {
+	svc           *AccountExportService
+	user          types.User
+	memberships   []exportMembership
+	sessions      []exportSession
+	memory        []types.MemoryItem
+	notifications []types.UserNotification
+	orders        []types.UsageOrder
+}
+
+// WriteExport prepares and writes the export of userID to w (tests and
+// callers that need no split).
 func (s *AccountExportService) WriteExport(ctx context.Context, userID string, w io.Writer) (*AccountExportStats, error) {
+	exp, err := s.Prepare(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	return exp.Write(ctx, w)
+}
+
+// Prepare reads everything of the export except the messages. The
+// identity comes from the caller (the token), never from the request.
+func (s *AccountExportService) Prepare(ctx context.Context, userID string) (*AccountExport, error) {
 	db := s.db.WithContext(ctx)
-	var user types.User
-	if err := db.Where("id = ?", userID).Take(&user).Error; err != nil {
+	exp := &AccountExport{
+		svc: s, memberships: []exportMembership{}, sessions: []exportSession{},
+		memory: []types.MemoryItem{}, notifications: []types.UserNotification{}, orders: []types.UsageOrder{},
+	}
+	if err := db.Where("id = ?", userID).Take(&exp.user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrAccountNotFound
 		}
 		return nil, err
 	}
-	stats := &AccountExportStats{}
+	m := db.Migrator()
+	if m.HasTable("tenant_members") {
+		if err := db.Table("tenant_members AS m").
+			Select("m.tenant_id, COALESCE(t.name, '') AS tenant_name, m.role, m.status, m.joined_at, m.created_at").
+			Joins("LEFT JOIN tenants t ON t.id = m.tenant_id").
+			Where("m.user_id = ? AND m.deleted_at IS NULL", userID).
+			Order("m.created_at").Scan(&exp.memberships).Error; err != nil {
+			return nil, err
+		}
+	}
+	if m.HasTable("sessions") {
+		if err := db.Table("sessions").
+			Select("id, tenant_id, COALESCE(title, '') AS title, COALESCE(description, '') AS description, "+
+				"COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(chat_root_id, '') AS chat_root_id, created_at, updated_at").
+			Where("user_id = ? AND deleted_at IS NULL", userID).
+			Order("created_at").Scan(&exp.sessions).Error; err != nil {
+			return nil, err
+		}
+	}
+	if m.HasTable("memory_items") {
+		principal := types.Principal{Type: types.PrincipalWebUser, ID: userID}.StorageID()
+		if err := db.Where("subject_id = ?", principal).Order("created_at").Find(&exp.memory).Error; err != nil {
+			return nil, err
+		}
+	}
+	if m.HasTable("user_notifications") {
+		if err := db.Where("user_id = ?", userID).Order("created_at").Find(&exp.notifications).Error; err != nil {
+			return nil, err
+		}
+	}
+	if m.HasTable("usage_orders") {
+		if err := db.Where("created_by = ? OR (scope_type = ? AND scope_id = ?)", userID, "user", userID).
+			Order("created_at").Find(&exp.orders).Error; err != nil {
+			return nil, err
+		}
+	}
+	return exp, nil
+}
+
+// Write streams the archive to w. An error after the first byte leaves a
+// cut archive: the HTTP caller must abort the response.
+func (exp *AccountExport) Write(ctx context.Context, w io.Writer) (*AccountExportStats, error) {
+	s := exp.svc
+	user := exp.user
+	userID := user.ID
+	stats := &AccountExportStats{Sessions: int64(len(exp.sessions))}
 	zw := zip.NewWriter(w)
 	entry := func(name string) (io.Writer, error) {
 		f, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: s.now()})
@@ -139,9 +211,6 @@ func (s *AccountExportService) WriteExport(ctx context.Context, userID string, w
 		enc.SetIndent("", "  ")
 		return enc.Encode(v)
 	}
-	m := db.Migrator()
-	has := func(table string) bool { return m.HasTable(table) }
-
 	if err := writeJSON("profile.json", exportProfile{
 		ID: user.ID, Username: user.Username, Email: user.Email, Avatar: user.Avatar,
 		HomeTenantID: user.TenantID, IsActive: user.IsActive, IsSystemAdmin: user.IsSystemAdmin,
@@ -151,72 +220,32 @@ func (s *AccountExportService) WriteExport(ctx context.Context, userID string, w
 	}); err != nil {
 		return nil, err
 	}
-
-	memberships := []exportMembership{}
-	if has("tenant_members") {
-		if err := db.Table("tenant_members AS m").
-			Select("m.tenant_id, COALESCE(t.name, '') AS tenant_name, m.role, m.status, m.joined_at, m.created_at").
-			Joins("LEFT JOIN tenants t ON t.id = m.tenant_id").
-			Where("m.user_id = ? AND m.deleted_at IS NULL", userID).
-			Order("m.created_at").Scan(&memberships).Error; err != nil {
+	for _, f := range []struct {
+		name string
+		v    any
+	}{
+		{"memberships.json", exp.memberships},
+		{"chat_sessions.json", exp.sessions},
+	} {
+		if err := writeJSON(f.name, f.v); err != nil {
 			return nil, err
 		}
 	}
-	if err := writeJSON("memberships.json", memberships); err != nil {
-		return nil, err
-	}
-
-	sessions := []exportSession{}
-	if has("sessions") {
-		if err := db.Table("sessions").
-			Select("id, tenant_id, COALESCE(title, '') AS title, COALESCE(description, '') AS description, "+
-				"COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(chat_root_id, '') AS chat_root_id, created_at, updated_at").
-			Where("user_id = ? AND deleted_at IS NULL", userID).
-			Order("created_at").Scan(&sessions).Error; err != nil {
-			return nil, err
-		}
-	}
-	stats.Sessions = int64(len(sessions))
-	if err := writeJSON("chat_sessions.json", sessions); err != nil {
-		return nil, err
-	}
-
 	if err := s.writeMessages(ctx, userID, entry, stats); err != nil {
 		return nil, err
 	}
-
-	memory := []types.MemoryItem{}
-	if has("memory_items") {
-		principal := types.Principal{Type: types.PrincipalWebUser, ID: userID}.StorageID()
-		if err := db.Where("subject_id = ?", principal).Order("created_at").Find(&memory).Error; err != nil {
+	for _, f := range []struct {
+		name string
+		v    any
+	}{
+		{"memory.json", exp.memory},
+		{"notifications.json", exp.notifications},
+		{"billing_orders.json", exp.orders},
+	} {
+		if err := writeJSON(f.name, f.v); err != nil {
 			return nil, err
 		}
 	}
-	if err := writeJSON("memory.json", memory); err != nil {
-		return nil, err
-	}
-
-	notifications := []types.UserNotification{}
-	if has("user_notifications") {
-		if err := db.Where("user_id = ?", userID).Order("created_at").Find(&notifications).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := writeJSON("notifications.json", notifications); err != nil {
-		return nil, err
-	}
-
-	orders := []types.UsageOrder{}
-	if has("usage_orders") {
-		if err := db.Where("created_by = ? OR (scope_type = ? AND scope_id = ?)", userID, "user", userID).
-			Order("created_at").Find(&orders).Error; err != nil {
-			return nil, err
-		}
-	}
-	if err := writeJSON("billing_orders.json", orders); err != nil {
-		return nil, err
-	}
-
 	readme, err := entry("README.txt")
 	if err != nil {
 		return nil, err
