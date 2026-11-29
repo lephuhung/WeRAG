@@ -213,3 +213,26 @@ func TestPasswordResetWithoutSMTP(t *testing.T) {
 	f.addUser(t, "u1", "an@example.com", true)
 	require.ErrorIs(t, f.svc.RequestPasswordReset(context.Background(), "an@example.com"), ErrEmailNotConfigured)
 }
+
+// A link mailed before the account was locked must not reset its password
+// or confirm its address (even if the row survived the lock's clean-up).
+func TestMailedLinksRefuseLockedAccount(t *testing.T) {
+	ctx := context.Background()
+	f := newAccountEmailFixture(t, smtpOn())
+	f.addUser(t, "u1", "an@example.com", false)
+	require.NoError(t, f.svc.SendVerification(ctx, f.reload(t, "u1")))
+	require.NoError(t, f.svc.RequestPasswordReset(ctx, "an@example.com"))
+	toks := f.tokens(t)
+	require.Len(t, toks, 2)
+
+	require.NoError(t, f.db.Model(&types.User{}).Where("id = ?", "u1").Update("is_active", false).Error)
+
+	_, err := f.svc.VerifyEmail(ctx, toks[0])
+	require.ErrorIs(t, err, ErrEmailTokenInvalid)
+	_, err = f.svc.ResetPassword(ctx, toks[1], "NewPassw0rd!", false)
+	require.ErrorIs(t, err, ErrEmailTokenInvalid)
+
+	after := f.reload(t, "u1")
+	require.Nil(t, after.EmailVerifiedAt)
+	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(after.PasswordHash), []byte("OldPassw0rd")))
+}

@@ -203,18 +203,22 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 
 	if stale != nil {
 		now := time.Now()
+		readCreatedAt := stale.CreatedAt
 		stale.Username = req.Username
 		stale.Email = req.Email
 		stale.PasswordHash = string(hashedPassword)
 		stale.CreatedAt = now
 		stale.UpdatedAt = now
-		stale.EmailVerifiedAt = nil
-		if req.EmailVerified {
-			stale.EmailVerifiedAt = &now
-		}
-		if err := s.userRepo.UpdateUser(ctx, stale); err != nil {
+		// One conditional UPDATE: if the row was confirmed, locked or taken
+		// over by another sign-up since it was read, nothing is written and
+		// the address counts as taken.
+		ok, err := s.userRepo.TakeOverUnverifiedUser(ctx, stale, readCreatedAt)
+		if err != nil {
 			logger.Errorf(ctx, "Failed to take over stale unverified account %s: %v", stale.ID, err)
 			return nil, errors.New("failed to create user")
+		}
+		if !ok {
+			return nil, ErrUserEmailExists
 		}
 		logger.Infof(ctx, "Stale unverified account %s re-registered", stale.ID)
 		return stale, nil
@@ -619,11 +623,10 @@ func (s *userService) LoginWithOIDC(
 	// The identity provider vouched for the address: an account that
 	// never opened its activation link counts as confirmed from now on.
 	if user.EmailVerifiedAt == nil {
-		at := time.Now()
-		user.EmailVerifiedAt = &at
-		user.UpdatedAt = at
-		if err := s.userRepo.UpdateUser(ctx, user); err != nil {
+		if verified, _, err := s.userRepo.MarkEmailVerified(ctx, user.ID, time.Now()); err != nil {
 			logger.Warnf(ctx, "Failed to mark OIDC user %s as email-verified: %v", user.ID, err)
+		} else {
+			user = verified
 		}
 	}
 
@@ -717,9 +720,9 @@ func (s *userService) ListSystemAdmins(
 // ListUsers lists every user for the system-admin user-management
 // endpoint. Thin pass-through — the handler enforces SystemAdmin gating.
 func (s *userService) ListUsers(
-	ctx context.Context, offset, limit int, query string,
+	ctx context.Context, offset, limit int, query string, status types.UserStatusFilter,
 ) ([]*types.User, int64, error) {
-	return s.userRepo.ListUsers(ctx, offset, limit, query)
+	return s.userRepo.ListUsers(ctx, offset, limit, query, status)
 }
 
 // RevokeSystemAdmin removes system-admin privileges through the
