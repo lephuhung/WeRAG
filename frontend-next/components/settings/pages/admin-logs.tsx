@@ -50,6 +50,7 @@ const WARN_ACTIONS = new Set([
   "system.admin_revoked",
   "system.user_enabled",
   "system.user_email_verified",
+  "system.user_lock_refused",
   "system.setting_changed",
   "system.queue_task_retried",
   "system.queue_task_run_now",
