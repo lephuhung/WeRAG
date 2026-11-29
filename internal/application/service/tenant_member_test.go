@@ -772,3 +772,6 @@ func (*cleanupTokenRepo) RevokeLegacyTokens(context.Context, string) (int64, err
 func (*cleanupTokenRepo) RotateRefreshToken(context.Context, string, ...*types.AuthToken) (bool, error) {
 	return true, nil
 }
+
+func (r *cleanupUserRepo) IsAbandonedSignup(context.Context, string) (bool, error) { return false, nil }
+func (r *cleanupUserRepo) ReleaseUser(context.Context, string) error               { return nil }

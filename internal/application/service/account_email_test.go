@@ -44,7 +44,7 @@ func newAccountEmailFixture(t *testing.T, settings *mailSettings) *accountEmailF
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+t.Name()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}, &types.UserEmailToken{}, &types.AuthToken{}))
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}, &types.UserEmailToken{}, &types.AuthToken{}, &types.TenantMember{}))
 	f := &accountEmailFixture{db: db, sender: &fakeMailSender{}, now: time.Date(2026, 11, 28, 9, 0, 0, 0, time.UTC)}
 	users := repository.NewUserRepository(db)
 	tokens := repository.NewUserEmailTokenRepository(db)

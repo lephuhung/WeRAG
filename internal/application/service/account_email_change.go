@@ -106,7 +106,7 @@ func (s *AccountEmailService) RequestEmailChange(ctx context.Context, userID, ne
 	if err := s.cooldown(ctx, user.ID, types.EmailTokenChangeEmail); err != nil {
 		return "", err
 	}
-	if taken, _, err := s.emailTaken(ctx, addr, user.ID); err != nil {
+	if taken, _, err := s.emailTaken(ctx, addr, user.ID, nil); err != nil {
 		return "", err
 	} else if taken {
 		return "", ErrEmailChangeTaken
@@ -123,18 +123,27 @@ func (s *AccountEmailService) RequestEmailChange(ctx context.Context, userID, ne
 	return addr, nil
 }
 
-// staleSignup reports whether u is a sign-up that never opened its
-// activation link within its lifetime: its address counts as free (same
-// rule as the Register takeover).
-func (s *AccountEmailService) staleSignup(u *types.User) bool {
-	return u != nil && u.EmailVerifiedAt == nil && s.now().Sub(u.CreatedAt) > types.EmailVerifyTokenTTL
+// abandonedSignup reports whether u is a sign-up that never opened its
+// activation link within its lifetime and was never used (no organization,
+// membership or session): its address counts as free (same rule as the
+// Register takeover).
+func (s *AccountEmailService) abandonedSignup(ctx context.Context, u *types.User) bool {
+	if u == nil || u.EmailVerifiedAt != nil || s.now().Sub(u.CreatedAt) <= types.EmailVerifyTokenTTL {
+		return false
+	}
+	ok, err := s.users.IsAbandonedSignup(ctx, u.ID)
+	if err != nil {
+		logger.Warnf(ctx, "[AccountEmail] abandoned-signup check of %s: %v", u.ID, err)
+	}
+	return ok
 }
 
-// emailTaken reports whether another live account uses addr (any case). A
-// stale never-confirmed sign-up does not count (with anyUnverified, no
-// never-confirmed sign-up counts, whatever its age); it is returned so the
-// caller can release the address.
-func (s *AccountEmailService) emailTaken(ctx context.Context, addr, selfID string, anyUnverified ...bool) (bool, *types.User, error) {
+// emailTaken reports whether another live account uses addr (any case). An
+// abandoned sign-up does not count, nor (releaseSince set, i.e. a revert)
+// an unconfirmed account created at or after releaseSince — the moment the
+// address was left, so a squatter cannot block the owner's way back. A
+// releasable account is returned so the caller can release the address.
+func (s *AccountEmailService) emailTaken(ctx context.Context, addr, selfID string, releaseSince *time.Time) (bool, *types.User, error) {
 	other, err := s.users.GetUserByEmail(ctx, addr)
 	if err != nil && !isUserLookupNotFound(err) {
 		return false, nil, err
@@ -142,27 +151,25 @@ func (s *AccountEmailService) emailTaken(ctx context.Context, addr, selfID strin
 	if other == nil || other.ID == selfID {
 		return false, nil, nil
 	}
-	if s.staleSignup(other) || (len(anyUnverified) > 0 && anyUnverified[0] && other.EmailVerifiedAt == nil) {
+	if s.abandonedSignup(ctx, other) ||
+		(releaseSince != nil && other.EmailVerifiedAt == nil && !other.CreatedAt.Before(*releaseSince)) {
 		return false, other, nil
 	}
 	return true, nil, nil
 }
 
-// releaseStaleAddress frees the address of a stale never-confirmed
-// sign-up: the row is anonymized and soft-deleted (it never signed in).
+// releaseStaleAddress frees the address held by a releasable unconfirmed
+// account: anonymized, locked, its memberships, sessions and pending links
+// removed, soft-deleted.
 func (s *AccountEmailService) releaseStaleAddress(ctx context.Context, stale *types.User) error {
 	if stale == nil {
 		return nil
 	}
-	stale.Username = DeletedUsername(stale.ID)
-	stale.Email = DeletedUserEmail(stale.ID)
-	stale.IsActive = false
-	stale.UpdatedAt = s.now()
-	if err := s.users.UpdateUser(ctx, stale); err != nil {
+	if err := s.users.ReleaseUser(ctx, stale.ID); err != nil {
 		return err
 	}
-	logger.Infof(ctx, "[AccountEmail] stale unconfirmed sign-up %s released its address", stale.ID)
-	return s.users.DeleteUser(ctx, stale.ID)
+	logger.Infof(ctx, "[AccountEmail] unconfirmed account %s released its address", stale.ID)
+	return nil
 }
 
 // moveAccount sets the address of user (confirmed) and revokes every
@@ -170,8 +177,9 @@ func (s *AccountEmailService) releaseStaleAddress(ctx context.Context, stale *ty
 // never-confirmed sign-up holding it is released whatever its age, and the
 // password is replaced by a random one, so the owner sets a new one
 // through the restored mailbox (whoever changed the address knew it).
-func (s *AccountEmailService) moveAccount(ctx context.Context, user *types.User, addr string, reverting bool) error {
-	taken, stale, err := s.emailTaken(ctx, addr, user.ID, reverting)
+func (s *AccountEmailService) moveAccount(ctx context.Context, user *types.User, addr string, releaseSince *time.Time) error {
+	reverting := releaseSince != nil
+	taken, stale, err := s.emailTaken(ctx, addr, user.ID, releaseSince)
 	if err != nil {
 		return err
 	}
@@ -197,6 +205,12 @@ func (s *AccountEmailService) moveAccount(ctx context.Context, user *types.User,
 		user.PasswordHash = string(hash)
 	}
 	if err := s.users.UpdateUser(ctx, user); err != nil {
+		return err
+	}
+	// UpdateUser leaves email_verified_at alone; the link proved the
+	// mailbox, so stamp it with the targeted write (an unconfirmed invite
+	// account becomes confirmed here).
+	if _, _, err := s.users.MarkEmailVerified(ctx, user.ID, now); err != nil {
 		return err
 	}
 	if s.auth != nil {
@@ -226,7 +240,7 @@ func (s *AccountEmailService) ConfirmEmailChange(ctx context.Context, token, pas
 		return nil, ErrEmailChangeBadPassword
 	}
 	old := user.Email
-	if err := s.moveAccount(ctx, user, addr, false); err != nil {
+	if err := s.moveAccount(ctx, user, addr, nil); err != nil {
 		return nil, err
 	}
 	// spent after the move: a concurrent confirm of the same link moved
@@ -278,7 +292,7 @@ func (s *AccountEmailService) RevertEmailChange(ctx context.Context, token strin
 		return nil, ErrEmailTokenInvalid
 	}
 	current := user.Email
-	if err := s.moveAccount(ctx, user, old, true); err != nil {
+	if err := s.moveAccount(ctx, user, old, &row.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := s.spendToken(ctx, row); err != nil && !errors.Is(err, ErrEmailTokenInvalid) {

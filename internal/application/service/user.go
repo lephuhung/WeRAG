@@ -181,8 +181,14 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 	var stale *types.User
 	existingUser, _ := s.userRepo.GetUserByEmail(ctx, req.Email)
 	if existingUser != nil {
+		abandoned := false
 		if existingUser.EmailVerifiedAt == nil && !req.EmailVerified &&
 			time.Since(existingUser.CreatedAt) > types.EmailVerifyTokenTTL {
+			// only a sign-up that was never used (an invite account is
+			// unconfirmed too, but signed in and holds a membership)
+			abandoned, _ = s.userRepo.IsAbandonedSignup(ctx, existingUser.ID)
+		}
+		if abandoned {
 			stale = existingUser
 		} else {
 			return nil, ErrUserEmailExists

@@ -492,3 +492,8 @@ func (*stubAuthTokenRepo) RevokeLegacyTokens(context.Context, string) (int64, er
 func (*stubAuthTokenRepo) RotateRefreshToken(context.Context, string, ...*types.AuthToken) (bool, error) {
 	return true, nil
 }
+
+func (s *stubUserRepoForAuth) IsAbandonedSignup(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (s *stubUserRepoForAuth) ReleaseUser(context.Context, string) error { return nil }

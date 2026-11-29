@@ -94,7 +94,10 @@ func (r *userRepository) SetUserActive(ctx context.Context, userID, actorID stri
 		}
 		if !active {
 			// pending links die with the lock, also on a repeated lock
-			if err := tx.Where("user_id = ? AND used_at IS NULL", userID).
+			// The owner's 72 h revert link survives (lookups refuse links
+			// while the account is locked): a lock as incident response
+			// must not lift the guard against a takeover's email change.
+			if err := tx.Where("user_id = ? AND used_at IS NULL AND purpose <> ?", userID, types.EmailTokenRevertEmail).
 				Delete(&types.UserEmailToken{}).Error; err != nil {
 				return err
 			}
@@ -196,6 +199,7 @@ func (r *userRepository) TakeOverUnverifiedUser(ctx context.Context, user *types
 	res := r.db.WithContext(ctx).Model(&types.User{}).
 		Where("id = ? AND email_verified_at IS NULL AND is_active = ? AND created_at = ? AND deleted_at IS NULL",
 			user.ID, true, readCreatedAt).
+		Scopes(abandonedSignupScope).
 		UpdateColumns(map[string]any{
 			"username":      user.Username,
 			"email":         user.Email,
@@ -227,4 +231,53 @@ func (r *userRepository) GrantFirstSystemAdmin(ctx context.Context, userID strin
 		return false, res.Error
 	}
 	return res.RowsAffected == 1, nil
+}
+
+// abandonedSignupScope narrows a users query to sign-ups that were never
+// used: no home organization, no membership and no sign-in session. Only
+// those may lose their address to someone else (a stale self-serve sign-up
+// cannot sign in before confirming, so it has none of these). An invite
+// account or one a SuperAdmin added to an organization is a live account
+// even while its address is unconfirmed.
+func abandonedSignupScope(db *gorm.DB) *gorm.DB {
+	return db.Where("users.tenant_id IS NULL").
+		Where("NOT EXISTS (SELECT 1 FROM tenant_members tm WHERE tm.user_id = users.id AND tm.deleted_at IS NULL)").
+		Where("NOT EXISTS (SELECT 1 FROM auth_tokens atk WHERE atk.user_id = users.id)")
+}
+
+// IsAbandonedSignup reports whether userID is an unconfirmed sign-up that
+// was never used (see abandonedSignupScope). Age is the caller's rule.
+func (r *userRepository) IsAbandonedSignup(ctx context.Context, userID string) (bool, error) {
+	var n int64
+	err := r.db.WithContext(ctx).Model(&types.User{}).
+		Where("users.id = ? AND users.email_verified_at IS NULL", userID).
+		Scopes(abandonedSignupScope).Count(&n).Error
+	return n == 1, err
+}
+
+// ReleaseUser frees the address of an unconfirmed account that loses it to
+// someone else: in one transaction the row is anonymized and locked, its
+// memberships, sessions and pending links go, and it is soft-deleted.
+func (r *userRepository) ReleaseUser(ctx context.Context, userID string) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		if err := tx.Model(&types.User{}).Where("id = ?", userID).UpdateColumns(map[string]any{
+			"username":   "deleted-" + userID,
+			"email":      "deleted-" + userID + "@deleted.invalid",
+			"is_active":  false,
+			"updated_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&types.TenantMember{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", userID).Delete(&types.AuthToken{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ? AND used_at IS NULL", userID).Delete(&types.UserEmailToken{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", userID).Delete(&types.User{}).Error
+	})
 }

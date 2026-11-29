@@ -180,6 +180,13 @@ type UserRepository interface {
 	SetUserActive(ctx context.Context, userID, actorID string, active bool) (*types.User, bool, error)
 	// MarkEmailVerified stamps email_verified_at when it is still empty.
 	MarkEmailVerified(ctx context.Context, userID string, at time.Time) (*types.User, bool, error)
+	// IsAbandonedSignup reports an unconfirmed sign-up that was never used
+	// (no home organization, membership or session).
+	IsAbandonedSignup(ctx context.Context, userID string) (bool, error)
+	// ReleaseUser anonymizes, locks and soft-deletes an unconfirmed account
+	// whose address goes to someone else, with its memberships, sessions
+	// and pending links.
+	ReleaseUser(ctx context.Context, userID string) error
 	// PromoteSystemAdmin grants the SuperAdmin role (targeted write, actor
 	// re-checked, locked target refused). changed=false when already admin.
 	PromoteSystemAdmin(ctx context.Context, userID, actorID string) (*types.User, bool, error)

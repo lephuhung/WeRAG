@@ -23,7 +23,7 @@ import (
 func TestLoginRefusesUnconfirmedEmail(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:login_unverified?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}))
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}, &types.TenantMember{}, &types.AuthToken{}))
 	hash, _ := bcrypt.GenerateFromPassword([]byte("Passw0rd!"), bcrypt.MinCost)
 	require.NoError(t, db.Omit("tenant_id").Create(&types.User{ID: "u1", Username: "u1", Email: "an@example.com", PasswordHash: string(hash), IsActive: true}).Error)
 
@@ -51,7 +51,7 @@ func TestLoginRefusesUnconfirmedEmail(t *testing.T) {
 func TestRegisterTakesOverStaleUnverifiedAccount(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:register_stale?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}))
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}, &types.TenantMember{}, &types.AuthToken{}))
 	svc := &userService{userRepo: repository.NewUserRepository(db), systemSettingSvc: &mailSettings{values: map[string]any{}}}
 	ctx := context.Background()
 
@@ -114,7 +114,7 @@ func TestRegisterTakeoverLosesRace(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			db, err := gorm.Open(sqlite.Open("file:register_race_"+strings.ReplaceAll(name, " ", "_")+"?mode=memory&cache=shared"), &gorm.Config{})
 			require.NoError(t, err)
-			require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}))
+			require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}, &types.TenantMember{}, &types.AuthToken{}))
 			repo := repository.NewUserRepository(db)
 			ctx := context.Background()
 			plain := &userService{userRepo: repo, systemSettingSvc: &mailSettings{values: map[string]any{}}}
@@ -143,7 +143,7 @@ func TestRegisterTakeoverLosesRace(t *testing.T) {
 func TestRegisterTakeoverWritesConsentAndVerification(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open("file:register_takeover_terms?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}))
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}, &types.TenantMember{}, &types.AuthToken{}))
 	svc := &userService{userRepo: repository.NewUserRepository(db), systemSettingSvc: &mailSettings{values: map[string]any{}}}
 	ctx := context.Background()
 
