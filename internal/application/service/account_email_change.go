@@ -292,7 +292,11 @@ func (s *AccountEmailService) RevertEmailChange(ctx context.Context, token strin
 		return nil, ErrEmailTokenInvalid
 	}
 	current := user.Email
-	if err := s.moveAccount(ctx, user, old, &row.CreatedAt); err != nil {
+	// The revert link is minted just after the account left the old
+	// address; until then the address was the owner's (no one else could
+	// register it), so a minute's margin covers that gap safely.
+	since := row.CreatedAt.Add(-time.Minute)
+	if err := s.moveAccount(ctx, user, old, &since); err != nil {
 		return nil, err
 	}
 	if err := s.spendToken(ctx, row); err != nil && !errors.Is(err, ErrEmailTokenInvalid) {
