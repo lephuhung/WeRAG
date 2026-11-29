@@ -42,6 +42,7 @@ import LegalLinksSection from "@/components/settings/pages/admin-legal-links";
 import LegalLookupMissesSection from "@/components/settings/pages/admin-legal-lookup-misses";
 import LegalSyncSection from "@/components/settings/pages/admin-legal-sync";
 import { listLegalRequests, type LegalRequestCounts } from "@/lib/api/legal-requests";
+import { listLegalDrafts } from "@/lib/api/legal-drafts";
 import { listLegalLinkDocuments } from "@/lib/api/legal-link-candidates";
 import { legalStatusTextBadgeClass } from "@/lib/legal-status";
 import { userErrorMessage } from "@/lib/user-error";
@@ -221,6 +222,7 @@ export default function AdminLegalDocuments() {
   }, []);
   const [requestCounts, setRequestCounts] = useState<LegalRequestCounts | null>(null);
   const [linksPending, setLinksPending] = useState(0);
+  const [draftsPending, setDraftsPending] = useState(0);
   const denyRequests = useCallback(() => setAllowed(false), []);
 
   useEffect(() => {
@@ -290,6 +292,25 @@ export default function AdminLegalDocuments() {
     };
   }, [allowed, view]);
 
+  /* the OCR drafts waiting for a reviewer (ready, or opened but not yet
+   * approved), on the drafts tab; read again on every tab change so it
+   * drops after an approval or a discard */
+  useEffect(() => {
+    if (!allowed) return;
+    let alive = true;
+    Promise.all(
+      (["ready", "reviewing"] as const).map((status) => listLegalDrafts({ status, page: 1, pageSize: 1 })),
+    ).then(
+      (res) => alive && setDraftsPending(res.reduce((n, r) => n + (r.data?.total ?? 0), 0)),
+      () => {
+        /* the badge is optional */
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [allowed, view]);
+
   const scan = async () => {
     setScanning(true);
     setError("");
@@ -330,6 +351,8 @@ export default function AdminLegalDocuments() {
           badge:
             v === "requests" && (requestCounts?.requested ?? 0) > 0 ? (
               <span className="badge-pill badge-warning text-[10.5px] tabular-nums">{requestCounts?.requested}</span>
+            ) : v === "drafts" && draftsPending > 0 ? (
+              <span className="badge-pill badge-warning text-[10.5px] tabular-nums">{draftsPending}</span>
             ) : v === "links" && linksPending > 0 ? (
               <span className="badge-pill badge-warning text-[10.5px] tabular-nums">{linksPending}</span>
             ) : undefined,
