@@ -14,7 +14,7 @@ export const LEGAL_OPERATOR = {
   name: "[Tên đơn vị vận hành weRAG]",
   address: "[Địa chỉ trụ sở]",
   email: "[email hỗ trợ]",
-  updated: "03/11/2026",
+  updated: "29/11/2026",
 };
 
 export type LegalBlock = { heading: string; paragraphs?: string[]; bullets?: string[] };
@@ -35,7 +35,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
           "Nội dung bạn cung cấp: câu hỏi, tin nhắn, tệp tải lên kho tri thức hoặc vào cuộc trò chuyện.",
           "Nội dung văn bản Word: khi bạn dùng add-in, nội dung văn bản đang mở (hoặc đoạn bạn chọn) được gửi tới máy chủ weRAG để trả lời, kiểm tra chính tả, thể thức hoặc đề xuất viết lại.",
           "Dữ liệu sử dụng: số câu hỏi, số token, số trang đã xử lý, thời điểm sử dụng — để tính hạn mức gói cước.",
-          "Dữ liệu kỹ thuật: địa chỉ IP, loại trình duyệt, nhật ký lỗi — để vận hành và bảo mật dịch vụ.",
+          "Dữ liệu kỹ thuật: địa chỉ IP, loại trình duyệt và thiết bị của từng phiên đăng nhập, nhật ký đăng nhập và lỗi — để vận hành và bảo mật dịch vụ (bạn xem và đăng xuất các phiên trong mục Bảo mật).",
           "Thông tin thanh toán: mã đơn và nội dung chuyển khoản. Chúng tôi không nhận và không lưu số thẻ.",
         ],
       },
@@ -73,13 +73,17 @@ const vi: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "6. Thời gian lưu giữ",
         paragraphs: [
-          `Dữ liệu được giữ trong thời gian tài khoản còn hoạt động. Khi bạn xóa cuộc trò chuyện hoặc tài liệu, dữ liệu đó không còn truy cập được qua dịch vụ và tệp gốc được xóa khỏi kho lưu trữ. Để xóa hẳn toàn bộ dữ liệu hoặc xóa tài khoản, gửi yêu cầu tới ${op.email}; các bản sao lưu cũ tự hết hạn theo chu kỳ sao lưu.`,
+          `Dữ liệu được giữ trong thời gian tài khoản còn hoạt động. Khi bạn xóa cuộc trò chuyện hoặc tài liệu, dữ liệu đó không còn truy cập được qua dịch vụ.`,
+          "Bạn tự xóa tài khoản trong mục Tài khoản. Khi đó các cuộc trò chuyện, tệp đính kèm, ghi nhớ, thông báo và phiên đăng nhập của bạn bị xóa hẳn, kể cả tệp gốc trong kho lưu trữ; kho tri thức của tổ chức chỉ có mình bạn cũng bị xóa (trừ kho đang chia sẻ cho tổ chức khác hoặc công khai — trang xóa tài khoản cho biết trước). Tài khoản được ẩn danh nên email có thể đăng ký lại.",
+          "Sau khi xóa tài khoản, chúng tôi vẫn giữ đơn hàng, hóa đơn và nhật ký kiểm toán (có thể chứa email của bạn) theo nghĩa vụ kế toán và an ninh; tài liệu bạn đã đưa vào kho tri thức của một tổ chức thuộc về tổ chức đó. Các bản sao lưu cũ tự hết hạn theo chu kỳ sao lưu.",
         ],
       },
       {
         heading: "7. Quyền của bạn",
         paragraphs: [
-          `Theo pháp luật Việt Nam về bảo vệ dữ liệu cá nhân, bạn có quyền xem, sửa, xóa dữ liệu của mình, rút lại sự đồng ý và khiếu nại. Gửi yêu cầu tới ${op.email}.`,
+          `Theo pháp luật Việt Nam về bảo vệ dữ liệu cá nhân, bạn có quyền xem, sửa, xóa dữ liệu của mình, rút lại sự đồng ý và khiếu nại.`,
+          "Bạn tự thực hiện trong mục Tài khoản: tải dữ liệu của tôi (tệp .zip gồm hồ sơ, tổ chức, cuộc trò chuyện, ghi nhớ, thông báo và đơn hàng), sửa hồ sơ, đổi email (có xác nhận qua email mới và liên kết hoàn tác gửi về email cũ) và xóa tài khoản. Rút lại sự đồng ý được thực hiện bằng cách xóa tài khoản.",
+          `Yêu cầu khác hoặc khiếu nại: gửi tới ${op.email}.`,
         ],
       },
       {
@@ -113,6 +117,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
         heading: "2. Tài khoản",
         bullets: [
           "Bạn chịu trách nhiệm giữ bí mật thông tin đăng nhập và mọi hoạt động dưới tài khoản của mình.",
+          "Để bảo vệ tài khoản, đăng nhập sai nhiều lần sẽ bị tạm khóa trong thời gian ngắn; bạn được thông báo khi mật khẩu đổi, 2FA tắt hoặc đăng nhập bị khóa.",
           "Quản trị viên tổ chức có thể quản lý thành viên và quyền truy cập trong tổ chức.",
         ],
       },
@@ -146,7 +151,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "7. Tạm ngừng và chấm dứt",
         paragraphs: [
-          "Chúng tôi có thể tạm khóa tài khoản vi phạm các điều khoản này. Bạn có thể ngừng sử dụng và yêu cầu xóa tài khoản bất cứ lúc nào.",
+          "Chúng tôi có thể tạm khóa tài khoản vi phạm các điều khoản này. Bạn có thể ngừng sử dụng và tự xóa tài khoản trong mục Tài khoản bất cứ lúc nào (xem Chính sách quyền riêng tư về dữ liệu được giữ lại).",
         ],
       },
       {
@@ -208,7 +213,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
           "Content you provide: questions, messages, and files uploaded to a knowledge base or a conversation.",
           "Word document content: when you use the add-in, the text of the open document (or the passage you selected) is sent to the weRAG server to answer, check spelling or formatting, or suggest rewrites.",
           "Usage data: number of questions, tokens, processed pages and times of use — to meter plan quotas.",
-          "Technical data: IP address, browser type and error logs — to run and secure the service.",
+          "Technical data: the IP address, browser and device of each sign-in session, sign-in and error logs — to run and secure the service (you can review and sign out sessions under Security).",
           "Payment information: order codes and bank-transfer references. We never receive or store card numbers.",
         ],
       },
@@ -246,13 +251,17 @@ const en: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "6. Retention",
         paragraphs: [
-          `Data is kept while your account is active. When you delete a conversation or document, it is no longer accessible through the service and the original file is removed from storage. To have all your data purged or your account deleted, send a request to ${op.email}; older backups expire on the backup schedule.`,
+          `Data is kept while your account is active. When you delete a conversation or document, it is no longer accessible through the service.`,
+          "You can delete your account yourself under Account. Your conversations, attachments, memory, notifications and sign-in sessions are then removed for good, including the original files in storage; knowledge bases of an organisation that has only you are deleted too (except ones shared with another organisation or public — the deletion page tells you first). The account is anonymised, so the email can be registered again.",
+          "After an account is deleted we keep orders, invoices and audit logs (which may contain your email) for accounting and security obligations; documents you added to an organisation's knowledge base belong to that organisation. Older backups expire on the backup schedule.",
         ],
       },
       {
         heading: "7. Your rights",
         paragraphs: [
-          `Under Vietnamese personal data protection law you may access, correct and delete your data, withdraw consent and lodge a complaint. Send requests to ${op.email}.`,
+          `Under Vietnamese personal data protection law you may access, correct and delete your data, withdraw consent and lodge a complaint.`,
+          "You can do this yourself under Account: download my data (a .zip with your profile, organisations, conversations, memory, notifications and orders), edit your profile, change your email (confirmed through the new address, with an undo link sent to the old one) and delete your account. Consent is withdrawn by deleting the account.",
+          `Other requests or complaints: ${op.email}.`,
         ],
       },
       {
@@ -286,6 +295,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
         heading: "2. Accounts",
         bullets: [
           "You are responsible for keeping your sign-in details secret and for all activity under your account.",
+          "To protect accounts, repeated failed sign-ins are locked for a short time; you are notified when your password changes, 2FA is turned off or sign-in is locked.",
           "Organisation administrators may manage members and access within their organisation.",
         ],
       },
@@ -319,7 +329,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "7. Suspension and termination",
         paragraphs: [
-          "We may suspend accounts that breach these terms. You may stop using the service and ask us to delete your account at any time.",
+          "We may suspend accounts that breach these terms. You may stop using the service and delete your account yourself under Account at any time (see the privacy policy for what is kept).",
         ],
       },
       {
