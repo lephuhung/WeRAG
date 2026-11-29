@@ -333,14 +333,38 @@ func DeletedUserEmail(userID string) string {
 	return "deleted-" + userID + "@" + types.DeletedUserEmailDomain
 }
 
-// actingAs is ctx acting as the person in one organization (their own
-// membership role there): how their chat-history knowledge and the
-// knowledge bases of an organization they run alone are deleted.
-func actingAs(ctx context.Context, userID string, tenantID uint64, role types.TenantRole) context.Context {
-	ctx = context.WithoutCancel(ctx)
-	ctx = context.WithValue(ctx, types.UserIDContextKey, userID)
-	ctx = types.WithCaller(ctx, types.Caller{TenantID: tenantID, UserID: userID, Role: role})
-	return context.WithValue(ctx, types.TenantIDContextKey, tenantID)
+// actingAs is a context acting as the person in one organization (their
+// own membership role there): how their chat-history knowledge and the
+// knowledge bases of an organization they run alone are deleted. It is
+// built from a clean base — only the request id, logger and language of
+// the request survive — so nothing of the caller's own organization (a
+// SuperAdmin's, or the public portal of a mailed-link confirm) leaks into
+// the delete paths, which read the tenant row (TenantInfoContextKey) for
+// storage accounting, chunk and vector deletion and retriever engines.
+// ok=false when the organization row cannot be loaded: the caller skips.
+func (s *AccountDeletionService) actingAs(ctx context.Context, userID string, tenantID uint64, role types.TenantRole) (context.Context, bool) {
+	if tenantID == 0 {
+		return nil, false
+	}
+	var tenant types.Tenant
+	if err := s.db.WithContext(ctx).Where("id = ?", tenantID).Take(&tenant).Error; err != nil {
+		logger.Warnf(ctx, "[AccountDelete] organization %d of user %s not loaded, its data is skipped: %v", tenantID, userID, err)
+		return nil, false
+	}
+	acting := context.Background()
+	for _, k := range []types.ContextKey{types.RequestIDContextKey, types.LoggerContextKey, types.LanguageContextKey} {
+		if v := ctx.Value(k); v != nil {
+			acting = context.WithValue(acting, k, v)
+		}
+	}
+	acting = context.WithValue(acting, types.UserIDContextKey, userID)
+	acting = context.WithValue(acting, types.TenantIDContextKey, tenantID)
+	acting = context.WithValue(acting, types.TenantInfoContextKey, &tenant)
+	if role.IsValid() {
+		acting = context.WithValue(acting, types.TenantRoleContextKey, role)
+	}
+	acting = types.WithCaller(acting, types.Caller{TenantID: tenantID, UserID: userID, Role: role})
+	return acting, true
 }
 
 // purgeSessionSideState releases what the normal session delete releases
@@ -370,7 +394,11 @@ func (s *AccountDeletionService) purgeSessionSideState(ctx context.Context, user
 			Distinct().Pluck("knowledge_id", &ids).Error; err != nil {
 			logger.Warnf(ctx, "[AccountDelete] chat-history knowledge of session %s: %v", sess.ID, err)
 		}
-		purger.purgeSessionSideState(actingAs(ctx, userID, sess.TenantID, roles[sess.TenantID]), sess, ids)
+		acting, ok := s.actingAs(ctx, userID, sess.TenantID, roles[sess.TenantID])
+		if !ok {
+			continue
+		}
+		purger.purgeSessionSideState(acting, sess, ids)
 	}
 }
 
@@ -386,7 +414,13 @@ func (s *AccountDeletionService) deleteSoloKBs(ctx context.Context, userID strin
 				result.KBsKept = append(result.KBsKept, kb)
 				continue
 			}
-			if err := s.kbs.DeleteKnowledgeBase(actingAs(ctx, userID, t.ID, t.role), kb.ID); err != nil {
+			acting, ok := s.actingAs(ctx, userID, t.ID, t.role)
+			if !ok {
+				kb.Reason = KBKeptFailed
+				result.KBsKept = append(result.KBsKept, kb)
+				continue
+			}
+			if err := s.kbs.DeleteKnowledgeBase(acting, kb.ID); err != nil {
 				logger.Warnf(ctx, "[AccountDelete] knowledge base %s of organization %d not deleted: %v", kb.ID, t.ID, err)
 				kb.Reason = KBKeptFailed
 				result.KBsKept = append(result.KBsKept, kb)
@@ -409,6 +443,9 @@ func (s *AccountDeletionService) deleteSoloKBs(ctx context.Context, userID strin
 // re-check (a concurrent role change) leaves the side state already
 // released.
 func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID string) (*AccountDeletionResult, error) {
+	// a client that goes away (proxy timeout on a large account) must not
+	// leave a half-run deletion: the work runs to its end once started
+	ctx = context.WithoutCancel(ctx)
 	user, solo, err := s.deletableUser(ctx, s.db, userID, false)
 	if err != nil {
 		return nil, err
