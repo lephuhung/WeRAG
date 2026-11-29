@@ -49,6 +49,19 @@ type AuthState = {
 export type LoginResult = {
   error: string | null;
   twoFactorRequired: boolean;
+  /** Right password, but the address has not been confirmed yet (the
+   * activation mail); the page offers to resend it. */
+  emailVerificationRequired?: boolean;
+  /** Too many wrong attempts: sign-in of this address is locked for this
+   * many minutes (HTTP 429, code LOGIN_LOCKED). */
+  loginLockedMinutes?: number;
+  /** Too many sign-in requests from this network (HTTP 429). */
+  tooManyRequests?: boolean;
+  /** A double submit refused while the first attempt is still being
+   * checked (HTTP 429 LOGIN_BUSY): retry in a moment. */
+  loginBusy?: boolean;
+  /** The server could not judge the sign-in (HTTP 5xx). */
+  serverError?: boolean;
 };
 
 /* Exported for the Word add-in's browser preview (src/dev/preview-app.tsx
@@ -210,14 +223,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         token?: string;
         refresh_token?: string;
         two_factor_required?: boolean;
+        email_verification_required?: boolean;
+        login_locked?: boolean;
+        lock_minutes?: number;
+        retry_after_seconds?: number;
+        code?: string;
         active_tenant?: { id?: number | string };
         tenant?: { id?: number | string };
         user?: { tenant_id?: number | string };
       };
+      if (res.status === 429) {
+        if (data.login_locked) {
+          // the time left, not the lock length: a lock 10 minutes old says 5
+          const minutes = data.retry_after_seconds ? Math.ceil(data.retry_after_seconds / 60) : data.lock_minutes || 15;
+          return { error: data.message ?? "Sign-in temporarily locked", twoFactorRequired: false, loginLockedMinutes: Math.max(1, minutes) };
+        }
+        if (data.code === "LOGIN_BUSY") {
+          // a double submit while the first is still checked: nothing is locked
+          return { error: data.message ?? "Please retry", twoFactorRequired: false, loginBusy: true };
+        }
+        return { error: data.message ?? "Too many requests", twoFactorRequired: false, tooManyRequests: true };
+      }
+      if (res.status >= 500) {
+        return { error: "Sign in failed", twoFactorRequired: false, serverError: true };
+      }
       /* The credentials are right but the account needs the 6-digit code
        * from the authenticator app — no tokens are issued yet. */
       if (data.two_factor_required) {
         return { error: null, twoFactorRequired: true };
+      }
+      if (data.email_verification_required) {
+        return { error: data.message ?? "Email address not confirmed", twoFactorRequired: false, emailVerificationRequired: true };
       }
       if (!res.ok || !data.success || !data.token) {
         return { error: data.message ?? "Sign in failed", twoFactorRequired: false };

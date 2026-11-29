@@ -25,7 +25,13 @@ type registerByInviteRequest struct {
 	Email    string `json:"email"    binding:"required,email"`
 	Username string `json:"username" binding:"required"`
 	Password string `json:"password" binding:"required,min=6"`
+	// AcceptTerms is the consent checkbox of the sign-up form (required).
+	AcceptTerms bool `json:"accept_terms"`
 }
+
+// ErrTermsNotAccepted is the answer to a sign-up without the consent
+// checkbox; the web app maps it to its own string.
+const ErrTermsNotAccepted = "you must accept the terms of use and the privacy policy to create an account"
 
 // invitationLookupResponse is the public projection of a share-link
 // row returned by /auth/invitations/lookup. Kept narrow on purpose:
@@ -148,6 +154,11 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
+	if !req.AcceptTerms {
+		c.Error(apperrors.NewValidationError(ErrTermsNotAccepted))
+		return
+	}
+
 	inv, err := h.invitationSvc.LookupByToken(ctx, req.Token)
 	if err != nil {
 		c.Error(&apperrors.AppError{
@@ -176,10 +187,18 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
+	// A share link is bound to no address, so it proves the right to join
+	// the organization, not the mailbox: the address is confirmed by the
+	// activation mail like any self-serve sign-up (unless the deployment
+	// does not require or cannot send it). The account still signs in at
+	// once below; the next password sign-in needs the confirmation.
+	verify := h.accountEmail != nil && h.accountEmail.VerificationRequired(ctx)
 	user, err := h.userService.Register(ctx, &types.RegisterRequest{
-		Username: req.Username,
-		Email:    req.Email,
-		Password: req.Password,
+		Username:      req.Username,
+		Email:         req.Email,
+		Password:      req.Password,
+		AcceptTerms:   true,
+		EmailVerified: !verify,
 	})
 	if err != nil {
 		logger.Errorf(ctx, "register-by-invite: user create failed for %s: %v",
@@ -221,6 +240,15 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		logger.Errorf(ctx, "register-by-invite: token generation failed for user %s: %v", user.ID, err)
 		c.Error(apperrors.NewInternalServerError("token generation failed").WithDetails(err.Error()))
 		return
+	}
+
+	if verify {
+		if err := h.accountEmail.SendVerification(ctx, user); err != nil {
+			// The account works now; the mail can be asked for again from
+			// the sign-in page, so this is a note, not a failure.
+			logger.Errorf(ctx, "register-by-invite: activation mail to %s failed: %v",
+				secutils.SanitizeForLog(user.Email), err)
+		}
 	}
 
 	tenant, _ := h.tenantService.GetTenantByID(ctx, inv.TenantID)

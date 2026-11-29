@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/Tencent/WeKnora/internal/handler"
 	"github.com/Tencent/WeKnora/internal/middleware"
@@ -214,8 +215,10 @@ func RegisterMyEnvVarRoutes(r *gin.RouterGroup, h *handler.MeEnvVarHandler, g *r
 }
 
 // RegisterAuthRoutes registers authentication routes
-func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rbacGuards) {
-	r.POST("/auth/register", handler.Register)
+func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, emailHandler *handler.AccountEmailHandler, g *rbacGuards, redisClient *redis.Client) {
+	// Per-IP budgets of the sign-in surface (middleware/auth_route_ratelimit.go);
+	// the per-account login throttle lives in the user service.
+	r.POST("/auth/register", middleware.AuthRouteRateLimit(redisClient, middleware.AuthRegisterRateLimit), handler.Register)
 	// Share-link surfaces are unauthenticated and accept a plaintext
 	// token from the caller; rate-limit by IP to bound brute-force /
 	// enumeration / abuse traffic. Limiter is shared across both
@@ -224,7 +227,17 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	publicAuthRL := middleware.PublicAuthRateLimit()
 	r.POST("/auth/register-by-invite", publicAuthRL, handler.RegisterByInvite)
 	r.POST("/auth/invitations/lookup", publicAuthRL, handler.LookupInvitationByToken)
-	r.POST("/auth/login", handler.Login)
+	// Mailed one-time links: sign-up activation and forgotten password.
+	// Public by nature (the caller has no session), guarded by the token
+	// in the mail and the shared IP rate limit; the address-taking
+	// endpoints answer the same whether or not the address has an account.
+	if emailHandler != nil {
+		r.POST("/auth/email/verify", publicAuthRL, emailHandler.VerifyEmail)
+		r.POST("/auth/email/resend", publicAuthRL, emailHandler.ResendVerification)
+		r.POST("/auth/password/forgot", publicAuthRL, emailHandler.ForgotPassword)
+		r.POST("/auth/password/reset", publicAuthRL, emailHandler.ResetPassword)
+	}
+	r.POST("/auth/login", middleware.AuthRouteRateLimit(redisClient, middleware.AuthLoginRateLimit), handler.Login)
 	r.GET("/auth/config", handler.GetAuthConfig)
 	r.POST("/auth/switch-tenant", handler.SwitchTenant)
 	r.GET("/auth/oidc/config", handler.GetOIDCConfig)
@@ -232,12 +245,12 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	r.GET("/auth/oidc/callback", handler.OIDCRedirectCallback)
 	// /auth/oidc/start: chuyển hướng 302 thẳng tới nhà cung cấp OIDC, cho trường hợp frontend không thể lấy URL bằng JS
 	r.GET("/auth/oidc/start", handler.OIDCStart)
-	r.POST("/auth/refresh", handler.RefreshToken)
+	r.POST("/auth/refresh", middleware.AuthRouteRateLimit(redisClient, middleware.AuthRefreshRateLimit), handler.RefreshToken)
 	// Browser sign-in for the Word add-in (device-code shape): start and
 	// poll are public (poll is guarded by the secret device_code), lookup
 	// and approve need the web session of the user who approves.
 	r.POST("/auth/device/start", publicAuthRL, handler.DeviceLoginStart)
-	r.POST("/auth/device/poll", handler.DeviceLoginPoll)
+	r.POST("/auth/device/poll", middleware.AuthRouteRateLimit(redisClient, middleware.AuthDevicePollRateLimit), handler.DeviceLoginPoll)
 	r.GET("/auth/device/lookup", handler.DeviceLoginLookup)
 	r.POST("/auth/device/approve", handler.DeviceLoginApprove)
 	r.GET("/auth/validate", handler.ValidateToken)
@@ -256,6 +269,11 @@ func RegisterAuthRoutes(r *gin.RouterGroup, handler *handler.AuthHandler, g *rba
 	// readable by any authenticated user.
 	r.GET("/auth/provinces", handler.ListProvinces)
 	r.POST("/auth/change-password", handler.ChangePassword)
+	// Sign-in sessions (devices) of the caller; identity and the current
+	// session come from the bearer token only.
+	r.GET("/auth/sessions", handler.ListSessions)
+	r.POST("/auth/sessions/revoke-others", handler.RevokeOtherSessions)
+	r.DELETE("/auth/sessions/:id", handler.RevokeSession)
 	// Two-factor authentication (TOTP). Identity is derived from the token
 	// in every handler, so any authenticated user manages their own enrolment.
 	r.GET("/auth/2fa/status", handler.TwoFactorStatus)
@@ -344,6 +362,11 @@ func RegisterSystemAdminRoutes(
 		adminRoutes.GET("/stats/processing", statsHandler.ListProcessingDocuments)
 		adminRoutes.POST("/users/reset-password", handler.ResetUserPassword)
 		adminRoutes.POST("/users/create", handler.CreateSystemUser)
+		// Account state: lock/unlock (revokes sessions) and the email
+		// confirmation actions. Human-admin only (no API-key policy).
+		adminRoutes.PUT("/users/:user_id/active", handler.SetUserActive)
+		adminRoutes.POST("/users/:user_id/verify-email", handler.VerifySystemUserEmail)
+		adminRoutes.POST("/users/:user_id/resend-verification", handler.ResendSystemUserVerification)
 		// Workspace-role management for any tenant — the SystemAdmin
 		// group gate replaces the per-tenant Owner requirement of the
 		// /tenants/:id/members/:user_id route.

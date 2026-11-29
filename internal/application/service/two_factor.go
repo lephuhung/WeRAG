@@ -251,6 +251,7 @@ func (s *userService) EnableTwoFactor(ctx context.Context, userID, code string) 
 		return nil, err
 	}
 	logger.Infof(ctx, "Two-factor authentication enabled for user %s", user.Email)
+	s.security.Audit(ctx, types.AuditActionAuth2FAEnabled, user, types.AuditOutcomeSuccess, nil)
 	return codes, nil
 }
 
@@ -276,6 +277,8 @@ func (s *userService) DisableTwoFactor(ctx context.Context, userID, code string)
 		return err
 	}
 	logger.Infof(ctx, "Two-factor authentication disabled for user %s", user.Email)
+	s.security.Audit(ctx, types.AuditActionAuth2FADisabled, user, types.AuditOutcomeSuccess, nil)
+	s.security.Notify(ctx, user, types.UserNotificationTwoFactorDisabled, 0)
 	return nil
 }
 

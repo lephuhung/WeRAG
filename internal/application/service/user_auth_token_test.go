@@ -79,8 +79,37 @@ func (s *stubUserRepoForAuth) UpdateUser(context.Context, *types.User) error {
 	return nil
 }
 func (s *stubUserRepoForAuth) DeleteUser(context.Context, string) error { return nil }
-func (s *stubUserRepoForAuth) ListUsers(context.Context, int, int, string) ([]*types.User, int64, error) {
+func (s *stubUserRepoForAuth) ListUsers(context.Context, int, int, string, types.UserStatusFilter) ([]*types.User, int64, error) {
 	return nil, 0, nil
+}
+func (s *stubUserRepoForAuth) SetUserActive(_ context.Context, userID, _ string, active bool) (*types.User, bool, error) {
+	user, ok := s.users[userID]
+	if !ok {
+		return nil, false, errors.New("user not found")
+	}
+	changed := user.IsActive != active
+	user.IsActive = active
+	return user, changed, nil
+}
+func (s *stubUserRepoForAuth) MarkEmailVerified(_ context.Context, userID string, at time.Time) (*types.User, bool, error) {
+	user, ok := s.users[userID]
+	if !ok {
+		return nil, false, errors.New("user not found")
+	}
+	if user.EmailVerifiedAt != nil {
+		return user, false, nil
+	}
+	user.EmailVerifiedAt = &at
+	return user, true, nil
+}
+func (s *stubUserRepoForAuth) PromoteSystemAdmin(context.Context, string, string) (*types.User, bool, error) {
+	return nil, false, nil
+}
+func (s *stubUserRepoForAuth) TakeOverUnverifiedUser(context.Context, *types.User, time.Time) (bool, error) {
+	return false, nil
+}
+func (s *stubUserRepoForAuth) GrantFirstSystemAdmin(context.Context, string) (bool, error) {
+	return false, nil
 }
 func (s *stubUserRepoForAuth) ListSystemAdmins(context.Context, int, int) ([]*types.User, int64, error) {
 	return nil, 0, nil
@@ -442,3 +471,29 @@ func TestRefreshTokenRejectsDisabledUser(t *testing.T) {
 		t.Fatalf("revoked users = %v, want the disabled user's tokens revoked", tokenRepo.revokedUserIDs)
 	}
 }
+
+func (*stubAuthTokenRepo) ListLiveTokens(context.Context, string, time.Time) ([]*types.AuthToken, error) {
+	return nil, nil
+}
+func (*stubAuthTokenRepo) RevokeSession(context.Context, string, string) (int64, error) {
+	return 0, nil
+}
+
+// RevokeOtherSessions counts as a revocation of the user (ChangePassword
+// keeps only the caller's own session).
+func (s *stubAuthTokenRepo) RevokeOtherSessions(_ context.Context, userID string, _ ...string) (int64, error) {
+	s.revokedUserIDs = append(s.revokedUserIDs, userID)
+	return 0, nil
+}
+func (*stubAuthTokenRepo) TouchToken(context.Context, string, time.Time, time.Time) error { return nil }
+
+func (*stubAuthTokenRepo) RevokeLegacyTokens(context.Context, string) (int64, error) { return 0, nil }
+
+func (*stubAuthTokenRepo) RotateRefreshToken(context.Context, string, ...*types.AuthToken) (bool, error) {
+	return true, nil
+}
+
+func (s *stubUserRepoForAuth) IsAbandonedSignup(context.Context, string) (bool, error) {
+	return false, nil
+}
+func (s *stubUserRepoForAuth) ReleaseUser(context.Context, string) error { return nil }

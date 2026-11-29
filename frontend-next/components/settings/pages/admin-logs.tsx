@@ -41,12 +41,22 @@ const OUTCOME_LEVEL: Record<AuditOutcome, Level> = {
 const DANGER_ACTIONS = new Set([
   "rbac.access_denied",
   "system.user_password_reset",
+  "system.user_disabled",
   "system.queue_task_deleted",
   "system.queue_task_cancelled",
   "system.queue_archived_purged",
+  "auth.login_locked",
+  "auth.2fa_disabled",
 ]);
 const WARN_ACTIONS = new Set([
+  "auth.login_failed",
+  "auth.password_changed",
+  "auth.password_reset",
+  "auth.sessions_revoked",
   "system.admin_revoked",
+  "system.user_enabled",
+  "system.user_email_verified",
+  "system.user_lock_refused",
   "system.setting_changed",
   "system.queue_task_retried",
   "system.queue_task_run_now",

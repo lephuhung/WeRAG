@@ -3,11 +3,12 @@ package repository
 import (
 	"context"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 var (
@@ -74,10 +75,12 @@ func (r *userRepository) GetUsersByIDs(ctx context.Context, ids []string) (map[s
 	return out, nil
 }
 
-// GetUserByEmail gets a user by email
+// GetUserByEmail gets a user by email, case-insensitively: sign-up stores
+// the address lower-cased and phones capitalise the first letter at login
+// (index idx_users_email_lower, migration 000206).
 func (r *userRepository) GetUserByEmail(ctx context.Context, email string) (*types.User, error) {
 	var user types.User
-	if err := r.db.WithContext(ctx).Where("email = ?", email).First(&user).Error; err != nil {
+	if err := r.db.WithContext(ctx).Where("LOWER(email) = LOWER(?)", strings.TrimSpace(email)).First(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrUserNotFound
 		}
@@ -129,14 +132,26 @@ func (r *userRepository) GetUserByTenantID(ctx context.Context, tenantID uint64)
 	return &user, nil
 }
 
-// UpdateUser updates a user
+// guardedUserColumns are never written by UpdateUser. Its callers load a
+// row, change a field and save the whole row back; a lock (SetUserActive)
+// or an address confirmation (MarkEmailVerified) committed in between would
+// otherwise be silently undone by the stale copy. Those two methods are the
+// only writers of these columns (CreateUser sets them on insert).
+//
+// is_system_admin and can_access_all_tenants are guarded the same way: a
+// stale save by the target (profile, preferences) must not undo a revoke or
+// a promote. PromoteSystemAdmin / RevokeSystemAdmin are their writers.
+var guardedUserColumns = []string{"is_active", "email_verified_at", "is_system_admin", "can_access_all_tenants"}
+
+// UpdateUser saves every column of user except the guarded ones (account
+// state and platform role, see guardedUserColumns).
 func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error {
 	if user != nil && user.TenantID == 0 {
 		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			// Preserve Save's all-fields behaviour while keeping the nullable
 			// tenant column out of the struct write, then explicitly store NULL.
 			// Writing uint64(0) would violate the PostgreSQL tenant FK.
-			if err := tx.Omit("tenant_id").Save(user).Error; err != nil {
+			if err := tx.Omit(append([]string{"tenant_id"}, guardedUserColumns...)...).Save(user).Error; err != nil {
 				return err
 			}
 			return tx.Model(&types.User{}).
@@ -144,7 +159,7 @@ func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error
 				UpdateColumn("tenant_id", nil).Error
 		})
 	}
-	return r.db.WithContext(ctx).Save(user).Error
+	return r.db.WithContext(ctx).Omit(guardedUserColumns...).Save(user).Error
 }
 
 // DeleteUser deletes a user
@@ -153,11 +168,12 @@ func (r *userRepository) DeleteUser(ctx context.Context, id string) error {
 }
 
 // ListUsers lists every user (any role, any active state) with pagination
-// and an optional username/email ILIKE filter. Returns the total count
+// and an optional username/email ILIKE filter plus an account-state filter
+// (types.UserStatusFilter; empty = all). Returns the total count
 // alongside the page so the system-admin UI can paginate without a second
 // roundtrip. Ordered created_at DESC, id ASC — same stable ordering as
 // ListSystemAdmins.
-func (r *userRepository) ListUsers(ctx context.Context, offset, limit int, query string) ([]*types.User, int64, error) {
+func (r *userRepository) ListUsers(ctx context.Context, offset, limit int, query string, status types.UserStatusFilter) ([]*types.User, int64, error) {
 	var users []*types.User
 	var total int64
 
@@ -165,6 +181,14 @@ func (r *userRepository) ListUsers(ctx context.Context, offset, limit int, query
 	if query != "" {
 		pattern := "%" + query + "%"
 		base = base.Where("username ILIKE ? OR email ILIKE ?", pattern, pattern)
+	}
+	switch status {
+	case types.UserStatusActive:
+		base = base.Where("is_active = ? AND email_verified_at IS NOT NULL", true)
+	case types.UserStatusUnverified:
+		base = base.Where("is_active = ? AND email_verified_at IS NULL", true)
+	case types.UserStatusDisabled:
+		base = base.Where("is_active = ?", false)
 	}
 	if err := base.Count(&total).Error; err != nil {
 		return nil, 0, err
@@ -217,8 +241,10 @@ func (r *userRepository) ListSystemAdmins(ctx context.Context, offset, limit int
 }
 
 // RevokeSystemAdmin revokes system-admin privileges inside a transaction.
-// It locks the current admin rows before counting so concurrent revokes
-// cannot both observe "two admins" and leave the platform with zero.
+// It locks the SuperAdmin rows (id order, lockSystemAdmins) before the
+// target and counts only active ones, so concurrent revokes and locks
+// cannot leave the platform without an active administrator. The actor
+// must still be an active SuperAdmin (ErrActorNotActiveSystemAdmin).
 //
 // Return contract:
 //   - (user, nil): revoke actually happened; user.IsSystemAdmin == false
@@ -235,16 +261,14 @@ func (r *userRepository) RevokeSystemAdmin(ctx context.Context, userID, actorID 
 
 	var revoked *types.User
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		locking := func(db *gorm.DB) *gorm.DB {
-			switch tx.Dialector.Name() {
-			case "postgres", "mysql":
-				return db.Clauses(clause.Locking{Strength: "UPDATE"})
-			default:
-				return db
-			}
+		// SuperAdmin rows first, in id order (same order as SetUserActive),
+		// then the target; the actor must still be an active SuperAdmin.
+		admins, err := lockSystemAdmins(tx, actorID)
+		if err != nil {
+			return err
 		}
 		var user types.User
-		if err := locking(tx).
+		if err := lockForUpdate(tx).
 			Where("id = ?", userID).
 			First(&user).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -256,14 +280,10 @@ func (r *userRepository) RevokeSystemAdmin(ctx context.Context, userID, actorID 
 			revoked = &user
 			return ErrUserNotSystemAdmin
 		}
-
-		var admins []types.User
-		if err := locking(tx).
-			Where("is_system_admin = ?", true).
-			Find(&admins).Error; err != nil {
-			return err
-		}
-		if len(admins) <= 1 {
+		// Only admins who can still sign in count: revoking the last active
+		// one would leave the platform without an administrator. A locked
+		// admin may always be revoked.
+		if user.IsActive && countActive(admins) <= 1 {
 			return ErrLastSystemAdmin
 		}
 
@@ -271,7 +291,8 @@ func (r *userRepository) RevokeSystemAdmin(ctx context.Context, userID, actorID 
 		// Only SuperAdmins may carry can_access_all_tenants; drop it with
 		// the role so the row stays valid for later writes.
 		user.CanAccessAllTenants = false
-		if err := tx.Save(&user).Error; err != nil {
+		if err := tx.Model(&types.User{}).Where("id = ?", user.ID).
+			UpdateColumns(map[string]any{"is_system_admin": false, "can_access_all_tenants": false}).Error; err != nil {
 			return err
 		}
 		revoked = &user
@@ -396,4 +417,84 @@ func (r *authTokenRepository) DeleteExpiredTokens(ctx context.Context) error {
 // RevokeTokensByUserID revokes all tokens for a user
 func (r *authTokenRepository) RevokeTokensByUserID(ctx context.Context, userID string) error {
 	return r.db.WithContext(ctx).Model(&types.AuthToken{}).Where("user_id = ?", userID).Update("is_revoked", true).Error
+}
+
+// ListLiveTokens returns the user's unrevoked, unexpired tokens, newest first.
+func (r *authTokenRepository) ListLiveTokens(ctx context.Context, userID string, now time.Time) ([]*types.AuthToken, error) {
+	var tokens []*types.AuthToken
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND is_revoked = ? AND expires_at > ?", userID, false, now).
+		Order("created_at DESC").
+		Find(&tokens).Error
+	return tokens, err
+}
+
+// sessionMatch selects the rows of one session: its session_id, or the row
+// itself for rows from before sessions were recorded.
+const sessionMatch = "(session_id = ? OR (session_id = '' AND id = ?))"
+
+// RevokeSession revokes the user's live tokens of one session.
+func (r *authTokenRepository) RevokeSession(ctx context.Context, userID, sessionKey string) (int64, error) {
+	if sessionKey == "" {
+		return 0, nil
+	}
+	res := r.db.WithContext(ctx).Model(&types.AuthToken{}).
+		Where("user_id = ? AND is_revoked = ? AND "+sessionMatch, userID, false, sessionKey, sessionKey).
+		Updates(map[string]any{"is_revoked": true, "updated_at": time.Now()})
+	return res.RowsAffected, res.Error
+}
+
+// RevokeOtherSessions revokes the user's live tokens of every other session.
+func (r *authTokenRepository) RevokeOtherSessions(ctx context.Context, userID string, keepSessionKeys ...string) (int64, error) {
+	q := r.db.WithContext(ctx).Model(&types.AuthToken{}).Where("user_id = ? AND is_revoked = ?", userID, false)
+	for _, keep := range keepSessionKeys {
+		if keep != "" {
+			q = q.Where("NOT "+sessionMatch, keep, keep)
+		}
+	}
+	res := q.Updates(map[string]any{"is_revoked": true, "updated_at": time.Now()})
+	return res.RowsAffected, res.Error
+}
+
+// RotateRefreshToken claims oldID and stores its successors atomically.
+func (r *authTokenRepository) RotateRefreshToken(ctx context.Context, oldID string, successors ...*types.AuthToken) (bool, error) {
+	claimed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		res := tx.Model(&types.AuthToken{}).
+			Where("id = ? AND is_revoked = ?", oldID, false).
+			Updates(map[string]any{"is_revoked": true, "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		for _, t := range successors {
+			if err := tx.Create(t).Error; err != nil {
+				return err
+			}
+		}
+		claimed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return claimed, nil
+}
+
+// RevokeLegacyTokens revokes the user's live tokens from before sessions.
+func (r *authTokenRepository) RevokeLegacyTokens(ctx context.Context, userID string) (int64, error) {
+	res := r.db.WithContext(ctx).Model(&types.AuthToken{}).
+		Where("user_id = ? AND is_revoked = ? AND session_id = ''", userID, false).
+		Updates(map[string]any{"is_revoked": true, "updated_at": time.Now()})
+	return res.RowsAffected, res.Error
+}
+
+// TouchToken records a use of the token, at most once per staleness window.
+func (r *authTokenRepository) TouchToken(ctx context.Context, id string, at, staleBefore time.Time) error {
+	return r.db.WithContext(ctx).Model(&types.AuthToken{}).
+		Where("id = ? AND (last_used_at IS NULL OR last_used_at < ?)", id, staleBefore).
+		UpdateColumn("last_used_at", at).Error
 }

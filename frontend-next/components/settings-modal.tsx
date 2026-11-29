@@ -39,6 +39,7 @@ import { ConfirmProvider } from "@/components/confirm-dialog";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { Loading } from "@/components/settings/loading";
 import { ProfileSettings } from "@/components/settings/profile-settings";
+import { AccountSelfService } from "@/components/settings/account-self-service";
 import { SecuritySettings } from "@/components/settings/security-settings";
 import { MemoryHub } from "@/components/settings/memory-hub";
 import { TenantInfo } from "@/components/settings/tenant-info";
@@ -130,7 +131,7 @@ const GROUPS: SettingsGroup[] = [
     labelKey: "settingsNav.groups.account",
     items: [
       { key: "general", labelKey: "settingsNav.general", fallback: "General", icon: IconSettings, minRole: "guest", render: () => <GeneralSettings />, route: W },
-      { key: "profile", labelKey: "userSettings.profile", fallback: "Profile", icon: IconUser, minRole: "guest", render: () => <ProfileSettings /> },
+      { key: "profile", labelKey: "userSettings.profile", fallback: "Profile", icon: IconUser, minRole: "guest", render: () => (<div className="flex flex-col gap-5"><ProfileSettings /><AccountSelfService /></div>) },
       { key: "security", labelKey: "userSettings.security", fallback: "Security", icon: IconLock, minRole: "guest", render: () => <SecuritySettings /> },
     ],
   },

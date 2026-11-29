@@ -121,13 +121,23 @@ func bootstrapSystemAdmin(ctx context.Context, userSvc interfaces.UserService, e
 			bootstrapEnvVar, email, total, user.ID)
 		return nil
 	}
-	user.IsSystemAdmin = true
-	if err := userSvc.UpdateUser(ctx, user); err != nil {
+	// Targeted, conditional write: UpdateUser does not touch the role, and
+	// the condition (still no SuperAdmin) holds even if two instances start
+	// together.
+	granted, err := userSvc.GrantFirstSystemAdmin(ctx, user.ID)
+	if err != nil {
 		logger.Warnf(ctx,
 			"[bootstrap] %s=%s: failed to promote user %s: %v",
 			bootstrapEnvVar, email, user.ID, err)
 		return nil
 	}
+	if !granted {
+		logger.Infof(ctx,
+			"[bootstrap] %s=%s: user %s not promoted (a system admin exists now, or the account is locked)",
+			bootstrapEnvVar, email, user.ID)
+		return nil
+	}
+	user.IsSystemAdmin = true
 	logger.Infof(ctx,
 		"[bootstrap] promoted user %s (%s) to system admin via %s",
 		user.ID, email, bootstrapEnvVar)

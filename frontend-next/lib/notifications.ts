@@ -76,6 +76,22 @@ export const SEARCH_INDEX_PATH = "/platform/admin?section=queues";
  * ends_at; link: the renew page). */
 export const KIND_PACKAGE_EXPIRING = "package_expiring";
 export const KIND_PACKAGE_EXPIRED = "package_expired";
+
+/** Security notices of the account owner (payload: at, ip, user_agent,
+ * lock_minutes): password changed / reset by mail / reset by a SuperAdmin,
+ * two-step verification turned off, sign-in locked after wrong attempts. */
+export const SECURITY_KINDS = [
+  "security_password_changed",
+  "security_password_reset",
+  "security_password_reset_admin",
+  "security_2fa_disabled",
+  "security_login_locked",
+] as const;
+export type SecurityKind = (typeof SECURITY_KINDS)[number];
+
+export function isSecurityKind(kind: string): kind is SecurityKind {
+  return (SECURITY_KINDS as readonly string[]).includes(kind);
+}
 export type PackageNoticeState = "expiring" | "lastDay" | "expired";
 export const BACKUP_PROBLEMS = ["failed", "stale", "missing", "unreadable"] as const;
 export type BackupProblem = (typeof BACKUP_PROBLEMS)[number];
@@ -90,6 +106,11 @@ const BACKUP_NOTE_MAX = 120;
  * source_revision: of image_stale, the importer revision the vbpl-sync image
  * runs (absent: none recorded) and the source's. */
 export const KIND_LEGAL_SYNC_ALERT = "legal_sync_alert";
+
+/** The sign-in email of the account was changed, or moved back (payload:
+ * email, reverted). Optional texts: a reader without them keeps the
+ * stored (Vietnamese) text. */
+export const KIND_EMAIL_CHANGED = "email_changed";
 /** The SuperAdmin page of the legal data workers. */
 export const LEGAL_SYNC_STATUS_PATH = "/platform/admin?section=legal-documents&view=sync";
 export const LEGAL_SYNC_WORKERS = [
@@ -301,6 +322,12 @@ export interface NotificationTexts {
   lastDay: (endsAt: string) => string;
   /** the word a plan name may start with ("gói" / "package") */
   planWord: string;
+  /** a security notice in the reader's language; at = its time formatted,
+   * ip "" when unknown, minutes = the lock length (security_login_locked).
+   * Optional: without it the stored (Vietnamese) text is shown. */
+  security?: (kind: SecurityKind, at: string, ip: string, minutes: number) => { title: string; body: string };
+  /** an email_changed notice in the reader's language (optional) */
+  emailChanged?: (email: string, reverted: boolean) => { title: string; body: string };
 }
 
 /** Usable days of a package ending at endsAt (the Vietnam midnight after
@@ -547,6 +574,10 @@ export function notificationText(
       return { title: texts.packageTitle(state, plan, payloadString(n, "org_name").trim(), days), body: texts.packageBody(state, last) };
     }
   }
+  if (isSecurityKind(n.kind) && texts.security) {
+    const at = texts.dateTime(payloadString(n, "at"));
+    if (at) return texts.security(n.kind, at, payloadString(n, "ip"), payloadNumber(n, "lock_minutes"));
+  }
   if (n.kind === KIND_LEGAL_REQUEST_ADDED) {
     const number = payloadString(n, "document_number").trim();
     const docTitle = payloadString(n, "title").trim();
@@ -562,6 +593,10 @@ export function notificationText(
       }[hintKind];
       return { title: texts.legalAddedTitle(doc), body: docTitle && docTitle !== doc ? `${docTitle}. ${hint}` : hint };
     }
+  }
+  if (n.kind === KIND_EMAIL_CHANGED && texts.emailChanged) {
+    const email = payloadString(n, "email").trim();
+    if (email) return texts.emailChanged(email, n.payload?.reverted === true);
   }
   return { title: n.title, body: n.body };
 }

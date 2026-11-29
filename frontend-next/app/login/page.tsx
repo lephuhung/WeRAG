@@ -11,6 +11,8 @@ import { resolveOptionalNextPath, resolveSafeNextPath } from "@/lib/safe-next";
 import { withNext } from "@/lib/plan-checkout";
 import { takeSignedOutDisabled } from "@/lib/account-disabled";
 import { IconEye } from "@/components/icons";
+import { resendVerificationEmail } from "@/lib/api/auth";
+import { registerErrorKey, userErrorMessage } from "@/lib/user-error";
 
 function LoginForm() {
   const router = useRouter();
@@ -26,7 +28,10 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [totpRequired, setTotpRequired] = useState(false);
   const [totpDigits, setTotpDigits] = useState<string[]>(Array(6).fill(""));
-  const [resetHelp, setResetHelp] = useState(false);
+  /* right password, unconfirmed address: offer to resend the activation mail */
+  const [unverified, setUnverified] = useState(false);
+  const [resendState, setResendState] = useState<"idle" | "busy" | "done">("idle");
+  const [resendNote, setResendNote] = useState<string | null>(null);
   const totpRefs = useRef<(HTMLInputElement | null)[]>([]);
   const totpCode = totpDigits.join("");
 
@@ -85,6 +90,7 @@ function LoginForm() {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setUnverified(false);
     try {
       const result = await login(email, password, totpCode);
       if (!result) {
@@ -95,6 +101,29 @@ function LoginForm() {
         // Correct password but a 6-digit authenticator code is required.
         setTotpRequired(true);
         setError(t("auth.totpRequired"));
+        return;
+      }
+      if (result.emailVerificationRequired) {
+        setUnverified(true);
+        setResendState("idle");
+        setResendNote(null);
+        setError(t("auth.emailNotVerified"));
+        return;
+      }
+      if (result.loginLockedMinutes) {
+        setError(t("auth.loginLocked", { minutes: result.loginLockedMinutes }));
+        return;
+      }
+      if (result.loginBusy) {
+        setError(t("auth.loginBusyRetry"));
+        return;
+      }
+      if (result.tooManyRequests) {
+        setError(t("err.tooMany"));
+        return;
+      }
+      if (result.serverError) {
+        setError(t("err.server"));
         return;
       }
       setError(
@@ -108,6 +137,20 @@ function LoginForm() {
       setError(t("auth.loginNetwork"));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const resend = async () => {
+    setResendState("busy");
+    setResendNote(null);
+    try {
+      await resendVerificationEmail(email);
+      setResendState("done");
+      setResendNote(t("auth.resendDone"));
+    } catch (err) {
+      setResendState("idle");
+      const key = registerErrorKey(err);
+      setResendNote(key ? t(key) : userErrorMessage(err, t, "auth.forgotFailed"));
     }
   };
 
@@ -165,19 +208,12 @@ function LoginForm() {
             </div>
           </div>
           <div className="mb-6 text-right">
-            <button
-              type="button"
+            <Link
+              href={email ? `/forgot-password?email=${encodeURIComponent(email)}` : "/forgot-password"}
               className="caption text-muted underline underline-offset-2 transition-colors hover:text-ink"
-              aria-expanded={resetHelp}
-              onClick={() => setResetHelp((shown) => !shown)}
             >
               {t("auth.forgotPassword")}
-            </button>
-            {resetHelp && (
-              <p role="status" className="caption mt-2 text-muted">
-                {t("auth.forgotPasswordSoon")}
-              </p>
-            )}
+            </Link>
           </div>
           {totpRequired && (
             <div className={styles.totp}>
@@ -209,6 +245,23 @@ function LoginForm() {
             <p role="alert" className={styles.error}>
               {error}
             </p>
+          )}
+          {unverified && (
+            <div className="mb-4">
+              <button
+                type="button"
+                className="btn btn-outline h-11 w-full"
+                disabled={resendState !== "idle"}
+                onClick={() => void resend()}
+              >
+                {resendState === "busy" ? t("auth.resendBusy") : t("auth.resendVerification")}
+              </button>
+              {resendNote && (
+                <p role="status" className="caption mt-2 text-muted">
+                  {resendNote}
+                </p>
+              )}
+            </div>
           )}
           <button type="submit" className="btn btn-primary h-11 w-full" disabled={busy}>
             {busy ? t("auth.loginBusy") : t("auth.loginSubmit")}

@@ -54,6 +54,8 @@ type RouterParams struct {
 	UserNotificationHandler *handler.UserNotificationHandler `optional:"true"`
 	// BackupStatusHandler serves the SuperAdmin backup status page.
 	BackupStatusHandler *handler.BackupStatusHandler `optional:"true"`
+	// AccountSelfHandler: own-data export, account deletion, email change.
+	AccountSelfHandler *handler.AccountSelfHandler `optional:"true"`
 	// AnswerQualityHandler serves the admins' answer-quality inbox.
 	AnswerQualityHandler *handler.AnswerQualityHandler `optional:"true"`
 
@@ -80,6 +82,7 @@ type RouterParams struct {
 	TelegramAlertHandler        *handler.TelegramAlertHandler `optional:"true"`
 	EvaluationHandler           *handler.EvaluationHandler
 	AuthHandler                 *handler.AuthHandler
+	AccountEmailHandler         *handler.AccountEmailHandler `optional:"true"`
 	InitializationHandler       *handler.InitializationHandler
 	SystemHandler               *handler.SystemHandler
 	StatsHandler                *handler.StatsHandler
@@ -165,6 +168,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 	// Middleware cơ bản (không cần xác thực)
 	r.Use(middleware.RequestID())
+	r.Use(middleware.ClientInfo())
 	r.Use(middleware.Language())
 	r.Use(middleware.MemoryOptOut())
 	r.Use(middleware.Logger())
@@ -290,7 +294,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		// so that sub-groups inherit it.
 		v1.Use(rbacGuards.apiKeyAuthorizer.Middleware())
 
-		RegisterAuthRoutes(v1, params.AuthHandler, rbacGuards)
+		RegisterAuthRoutes(v1, params.AuthHandler, params.AccountEmailHandler, rbacGuards, params.RedisClient)
+		RegisterAccountSelfRoutes(v1, params.AccountSelfHandler, rbacGuards)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, rbacGuards)
 		RegisterTenantUsageRoutes(v1, params.TenantUsageHandler, rbacGuards)
 		RegisterDocumentLabelRoutes(v1, params.DocumentLabelHandler, rbacGuards)

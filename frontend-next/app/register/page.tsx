@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useState } from "react";
 import { apiGet, apiPost, getTokens, setTokens } from "@/lib/api-client";
-import { getAuthConfig, getInvitationByToken } from "@/lib/api/auth";
+import { getAuthConfig, getInvitationByToken, resendVerificationEmail } from "@/lib/api/auth";
 import { acceptInvitationByToken } from "@/lib/api/tenants";
 import Link from "next/link";
 import { AuthShell, authStyles as styles } from "@/components/auth/auth-shell";
@@ -27,11 +27,20 @@ function RegisterForm() {
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  /* Consent to the terms and the privacy policy (required; the backend
+   * refuses a sign-up without accept_terms). */
+  const [acceptTerms, setAcceptTerms] = useState(false);
   const [tenantName, setTenantName] = useState<string | null>(null);
   const [inviteOnly, setInviteOnly] = useState(false);
   const [complexPassword, setComplexPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /* Self-serve sign-up with the activation mail: the account exists but
+   * cannot sign in before the link in the mail is opened. mailError is the
+   * backend's note when the mail itself could not be sent. */
+  const [awaitingEmail, setAwaitingEmail] = useState<{ email: string; mailError: string | null } | null>(null);
+  const [resendState, setResendState] = useState<"idle" | "busy" | "done">("idle");
+  const [resendNote, setResendNote] = useState<string | null>(null);
   /* Signed-in visitors landing on an invite link can join with their
    * current account (auth/me/invitations/accept-by-token) instead of
    * registering a second one — they can still opt into the form below. */
@@ -77,8 +86,21 @@ function RegisterForm() {
         message?: string;
         token?: string;
         refresh_token?: string;
-      }>(path, token ? { token, username, email, password } : { username, email, password });
+        email_verification_required?: boolean;
+      }>(
+        path,
+        token
+          ? { token, username, email, password, accept_terms: acceptTerms }
+          : { username, email, password, accept_terms: acceptTerms },
+      );
       if (!res.success) throw new Error(res.message ?? t("auth.registerFailed"));
+      if (res.email_verification_required) {
+        // The activation mail is out (or failed: the message says so);
+        // signing in now would be refused until the link is opened.
+        const mailFailed = !!res.message && /could not be sent/i.test(res.message);
+        setAwaitingEmail({ email, mailError: mailFailed ? res.message ?? null : null });
+        return;
+      }
       // Self-serve registration answers with the account only (the invite
       // path also signs in): sign in with what was just typed.
       const session = res.token
@@ -132,7 +154,56 @@ function RegisterForm() {
     }
   };
 
+  const resend = async () => {
+    if (!awaitingEmail) return;
+    setResendState("busy");
+    setResendNote(null);
+    try {
+      await resendVerificationEmail(awaitingEmail.email);
+      setResendState("done");
+      setResendNote(t("auth.resendDone"));
+    } catch (err) {
+      setResendState("idle");
+      const key = registerErrorKey(err);
+      setResendNote(key ? t(key) : userErrorMessage(err, t, "auth.forgotFailed"));
+    }
+  };
+
   const tenant = tenantName ?? t("auth.orgFallback");
+
+  if (awaitingEmail) {
+    return (
+      <AuthShell mode="register" next={next}>
+        <AuthCard
+          kicker={t("auth.registerKicker")}
+          title={t("auth.checkInboxTitle")}
+          subtitle={t("auth.checkInboxSubtitle", { email: awaitingEmail.email })}
+        >
+          {awaitingEmail.mailError && (
+            <p role="alert" className={styles.error}>
+              {t("auth.checkInboxMailFailed")}
+            </p>
+          )}
+          <button
+            type="button"
+            className="btn btn-outline h-11 w-full"
+            disabled={resendState !== "idle"}
+            onClick={() => void resend()}
+          >
+            {resendState === "busy" ? t("auth.resendBusy") : t("auth.resendVerification")}
+          </button>
+          {resendNote && (
+            <p role="status" className="caption mt-2 text-muted">
+              {resendNote}
+            </p>
+          )}
+          <div className={styles.links}>
+            <Link href={withNext("/login", next)}>{t("auth.goToLogin")}</Link>
+          </div>
+        </AuthCard>
+      </AuthShell>
+    );
+  }
 
   return (
     <AuthShell mode="register" next={next}>
@@ -240,12 +311,32 @@ function RegisterForm() {
                 {t(complexPassword ? "auth.passwordRuleComplex" : "auth.passwordRule")}
               </p>
             </div>
+            <label className="mb-5 flex items-start gap-2.5">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0"
+                required
+                checked={acceptTerms}
+                onChange={(e) => setAcceptTerms(e.target.checked)}
+              />
+              <span className="caption text-muted">
+                {t("auth.acceptTermsPrefix")}
+                <Link href="/dieu-khoan" target="_blank" rel="noopener" className="underline hover:text-ink">
+                  {t("auth.acceptTermsTerms")}
+                </Link>
+                {t("auth.acceptTermsAnd")}
+                <Link href="/chinh-sach-bao-mat" target="_blank" rel="noopener" className="underline hover:text-ink">
+                  {t("auth.acceptTermsPrivacy")}
+                </Link>
+                {t("auth.acceptTermsSuffix")}
+              </span>
+            </label>
             {error && (
               <p role="alert" className={styles.error}>
                 {error}
               </p>
             )}
-            <button type="submit" className="btn btn-primary h-11 w-full" disabled={busy}>
+            <button type="submit" className="btn btn-primary h-11 w-full" disabled={busy || !acceptTerms}>
               {busy
                 ? t("auth.registerBusy")
                 : token

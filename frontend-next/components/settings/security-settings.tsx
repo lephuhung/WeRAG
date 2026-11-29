@@ -1,12 +1,12 @@
 /* Account security section of the settings modal: the password-change form
- * that used to live in user-settings-modal. Profile info lives in
- * profile-settings.tsx. */
+ * that used to live in user-settings-modal, two-step verification and the
+ * signed-in devices. Profile info lives in profile-settings.tsx. */
 "use client";
 
 import { useState } from "react";
-import { clearTokens, signInPath } from "@/lib/api-client";
 import { changePassword } from "@/lib/api/auth";
 import { TwoFactorSettings } from "@/components/settings/two-factor-settings";
+import { SessionsSettings } from "@/components/settings/sessions-settings";
 import { useT } from "@/lib/i18n";
 import { useAuth } from "@/lib/auth";
 import { ConsolePage } from "@/components/settings/console-page";
@@ -22,6 +22,8 @@ export function SecuritySettings() {
   const [pw, setPw] = useState({ current: "", next: "", confirm: "" });
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwBusy, setPwBusy] = useState(false);
+  // remounts the devices list after a password change signed the others out
+  const [sessionsKey, setSessionsKey] = useState(0);
   const changePw = async () => {
     if (!pw.current || !pw.next || pw.next !== pw.confirm) return;
     setPwBusy(true);
@@ -34,13 +36,10 @@ export function SecuritySettings() {
       setPwError(res.message || t("userSettings.updateFailed"));
       return;
     }
-    toast.success(t("userSettings.pwUpdated"));
+    // The backend keeps this session and signs every other device out.
+    toast.success(t("userSettings.pwUpdatedOthers"));
     setPw({ current: "", next: "", confirm: "" });
-    // Backend revokes all sessions on password change — force re-login.
-    setTimeout(() => {
-      clearTokens();
-      window.location.href = signInPath();
-    }, 1200);
+    setSessionsKey((k) => k + 1);
   };
 
   return (
@@ -124,6 +123,10 @@ export function SecuritySettings() {
 
         <div className="border-t border-hairline pt-7">
           <TwoFactorSettings />
+        </div>
+
+        <div className="border-t border-hairline pt-7">
+          <SessionsSettings key={sessionsKey} />
         </div>
       </div>
     </ConsolePage>

@@ -117,6 +117,22 @@ const (
 	// marks a no-op hit on an already-existing identity.
 	// TenantID=0 (system-scope).
 	AuditActionSystemUserCreated AuditAction = "system.user_created"
+	// AuditActionSystemUserDisabled / Enabled fire when a SuperAdmin locks
+	// or unlocks an account via PUT /api/v1/system/admin/users/:id/active.
+	// Details carry {target_email, target_username, reason, changed};
+	// a lock also records sessions_revoked=true. TenantID=0.
+	AuditActionSystemUserDisabled AuditAction = "system.user_disabled"
+	AuditActionSystemUserEnabled  AuditAction = "system.user_enabled"
+	// AuditActionSystemUserLockRefused (outcome denied) records a refused
+	// lock/unlock: self-lock, last active SuperAdmin, or an actor no longer
+	// an active SuperAdmin. Details carry {requested_active, refused_code}.
+	AuditActionSystemUserLockRefused AuditAction = "system.user_lock_refused"
+	// AuditActionSystemUserEmailVerified fires when a SuperAdmin marks an
+	// account's address as confirmed without the activation link.
+	AuditActionSystemUserEmailVerified AuditAction = "system.user_email_verified"
+	// AuditActionSystemUserVerificationSent fires when a SuperAdmin mails
+	// a fresh activation link to an unconfirmed account.
+	AuditActionSystemUserVerificationSent AuditAction = "system.user_verification_sent"
 	// AuditActionSystemTenantProvisioned fires when a SystemAdmin creates a
 	// organization together with its first Tenant Admin. Details carry
 	// tenant_id, tenant_name and whether the admin account was created.
