@@ -461,6 +461,8 @@ func TestRefundAccess(t *testing.T) {
 	// the thread: the Tổ chức's admins and the SuperAdmins only
 	_, err = e.svc.PostMessage(ctx, refundAdmin2, r.ID, types.UsageRefundMessageInput{Body: "bổ sung"})
 	require.NoError(t, err)
+	later := e.now.Add(time.Minute)
+	e.svc.now = func() time.Time { return later }
 	v, err := e.svc.PostMessage(ctx, refundSuper, r.ID, types.UsageRefundMessageInput{Body: "đã nhận", AccountNo: "999999"})
 	require.NoError(t, err)
 	require.Empty(t, v.PayoutAccountNo, "a SuperAdmin's message carries no payout details")
