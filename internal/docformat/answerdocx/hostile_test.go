@@ -122,7 +122,8 @@ func TestThinkAndEnvelopeStripping(t *testing.T) {
 	cases := []struct{ name, md, want string }{
 		{"leading closed", "<think>nháp</think>\nTrả lời", "Trả lời"},
 		{"closed in the middle", "Mở đầu <think>nháp</think>kết", "Mở đầu kết"},
-		{"unclosed keeps the text", "<think>Trả lời thật", "Trả lời thật"},
+		{"unclosed runs to the end", "Trả lời <think>nháp chưa xong\n\ncòn nữa", "Trả lời"},
+		{"closed then unclosed", "<think>a</think>Trả lời<think>b", "Trả lời"},
 		{"inside a code span", "Dùng `<think>x</think>` để", "Dùng `<think>x</think>` để"},
 		{"people envelope", "A<people_lookup>{}</people_lookup>B", "AB"},
 	}

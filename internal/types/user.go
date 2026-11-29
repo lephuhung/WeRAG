@@ -142,6 +142,12 @@ type User struct {
 	// administrator, through OIDC, or before migration 000209.
 	TermsAcceptedAt *time.Time `json:"terms_accepted_at"`
 	TermsVersion    string     `json:"terms_version"    gorm:"type:varchar(32);not null;default:''"`
+	// LastLoginAt is the last successful sign-in (password incl. the
+	// two-factor step, OIDC, device login, register-by-invite); a token
+	// refresh does not move it. nil = never (migration 000210). Written only
+	// by UserRepository.RecordLogin, never by UpdateUser; shown to
+	// SuperAdmin only, so it stays out of the JSON of the user object.
+	LastLoginAt *time.Time `json:"-"`
 	// Creation time of the user
 	CreatedAt time.Time `json:"created_at"`
 	// Last updated time of the user

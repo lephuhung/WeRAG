@@ -18,6 +18,7 @@ import { sessionUsageFromComplete, type SessionUsage } from "@/lib/session-limit
 import { ContextCompactedDivider, SessionLimitCard, SessionUsageBanner } from "@/components/chat/session-limit";
 import { ContextRing, useContextUsage } from "@/components/chat/context-ring";
 import { SubChatBanner, SubChatSwitcher, shouldOfferSubChat, useSubChats } from "@/components/chat/sub-chats";
+import { ConversationExportMenu } from "@/components/chat/conversation-export";
 import {
   clearDocumentScope,
   documentSelectionForDisplay,
@@ -2840,9 +2841,12 @@ function ChatBody({ id }: { id: string }) {
   const headerTitle = headerSlot && createPortal(
     <>
       <h1 className="min-w-0 truncate text-[15px] font-medium text-ink" title={title}>{title}</h1>
-      {isDocumentAssistant && id !== "new" && (
-        <div className="ml-auto shrink-0">
-          <SubChatSwitcher sessionId={id} chats={subChats} disabled={busy || ctx.documentReadOnly} />
+      {id !== "new" && (
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {messages.length > 0 && <ConversationExportMenu sessionId={id} title={title} disabled={busy} />}
+          {isDocumentAssistant && (
+            <SubChatSwitcher sessionId={id} chats={subChats} disabled={busy || ctx.documentReadOnly} />
+          )}
         </div>
       )}
     </>,

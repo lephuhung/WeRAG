@@ -76,6 +76,8 @@ var guestChatCases = []struct{ method, path string }{
 	{http.MethodDelete, "/api/v1/messages/s1/m1"},
 	{http.MethodPut, "/api/v1/messages/s1/m1/feedback"},
 	{http.MethodGet, "/api/v1/sessions/s1/messages/m1/export.docx"},
+	{http.MethodGet, "/api/v1/sessions/s1/export.docx"},
+	{http.MethodGet, "/api/v1/sessions/s1/export.md"},
 	{http.MethodGet, "/api/v1/agents"},
 	// the Guest's own material (2026-11-25: basic agents for Guests)
 	{http.MethodPost, "/api/v1/sessions/s1/attachments"},

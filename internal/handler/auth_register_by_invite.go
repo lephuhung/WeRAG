@@ -241,6 +241,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		c.Error(apperrors.NewInternalServerError("token generation failed").WithDetails(err.Error()))
 		return
 	}
+	h.userService.RecordSignIn(ctx, user)
 
 	if verify {
 		if err := h.accountEmail.SendVerification(ctx, user); err != nil {
