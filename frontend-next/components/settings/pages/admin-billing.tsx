@@ -50,6 +50,10 @@ import { invoiceNumberLabel, invoiceState, normalizeTaxCode, validTaxCode } from
 import { ApiError } from "@/lib/api-client";
 import { billingErrorRetryable, pendingPlanOrderCode } from "@/lib/billing-order";
 import { WebhookGuide } from "./admin-billing-webhook-guide";
+import { AdminRefunds } from "./admin-billing-refunds";
+import { adminOpenRefund, adminQuoteRefund } from "@/lib/api/billing-refund";
+import { refundableOrder } from "@/components/settings/billing-refunds";
+import { refundErrorText } from "@/components/billing/refund-parts";
 
 function errDetails(e: unknown): { reason?: string; order_code?: string; received_vnd?: number } | undefined {
   if (!(e instanceof ApiError)) return undefined;
@@ -156,7 +160,11 @@ export default function AdminBilling() {
   const [plans, setPlans] = useState<UsagePlan[]>([]);
   const [promos, setPromos] = useState<UsagePromoCode[]>([]);
   const [orders, setOrders] = useState<UsageOrder[]>([]);
-  const statusParam = useSearchParams().get("status");
+  const search = useSearchParams();
+  const statusParam = search.get("status");
+  // a refund link (Telegram alert) opens the refunds tab on that refund
+  const tabParam = search.get("tab");
+  const refundParam = search.get("refund");
   const [filter, setFilter] = useState<OrderFilter>(() => orderFilterOf(statusParam));
   // a link naming a status (a notification) picks it, also on an open page
   useEffect(() => {
@@ -172,7 +180,10 @@ export default function AdminBilling() {
     window.addEventListener(NOTIFICATION_OPENED_EVENT, onOpen);
     return () => window.removeEventListener(NOTIFICATION_OPENED_EVENT, onOpen);
   }, []);
-  const [activeTab, setActiveTab] = useState<"orders" | "promos">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "promos" | "refunds">(() => (tabParam === "refunds" ? "refunds" : "orders"));
+  useEffect(() => {
+    if (tabParam === "refunds") setActiveTab("refunds");
+  }, [tabParam, refundParam]);
   const [promoOpen, setPromoOpen] = useState(false);
   const [promoEditing, setPromoEditing] = useState<UsagePromoCode | null>(null);
   const [promoForm, setPromoForm] = useState<PromoForm>(emptyPromo);
@@ -292,6 +303,30 @@ export default function AdminBilling() {
     setBankBase({ ...bank, orderTTLMinutes: String(orderTTLOf(bank.orderTTLMinutes)), sellerTaxCode: normalizeTaxCode(bank.sellerTaxCode) });
     toast.success(t("common.saved"));
     return true;
+  };
+
+  // a SuperAdmin opens a refund for the buyer: the server computes it
+  const openRefund = async (o: UsageOrder) => {
+    setError("");
+    try {
+      const q = await adminQuoteRefund(o.id);
+      if (!q.breakdown || !q.eligible) {
+        setErrorRetry(false);
+        setError(`${t("refund.notEligible")}: ${q.message ?? ""}`);
+        return;
+      }
+      const yes = await confirm({
+        title: t("refund.adm.openForOrder"),
+        message: `${t("refund.orderLabel", { code: o.order_code })} · ${t("refund.estimate")}: ${formatPriceVND(q.breakdown.amount_vnd)}`,
+      });
+      if (!yes) return;
+      const r = await adminOpenRefund(o.id, "");
+      toast.success(t("refund.sent", { code: r.refund_code }));
+      setActiveTab("refunds");
+    } catch (e) {
+      setErrorRetry(false);
+      setError(refundErrorText(e, t, t("common.error")));
+    }
   };
 
   // ---- payment webhook secret
@@ -503,9 +538,10 @@ export default function AdminBilling() {
       )}
 
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <TabStrip<"orders" | "promos">
+        <TabStrip<"orders" | "promos" | "refunds">
           tabs={[
             { id: "orders", label: t("badm.orders") },
+            { id: "refunds", label: t("refund.adm.tab") },
             { id: "promos", label: t("badm.promos") },
           ]}
           value={activeTab}
@@ -628,6 +664,11 @@ export default function AdminBilling() {
                     <a className="btn btn-row btn-soft w-full px-2" href={receiptHref(o.order_code)} target="_blank" rel="noopener">
                       {t("bill.receipt")}
                     </a>
+                    {refundableOrder(o) && (
+                      <button type="button" className="btn btn-row btn-soft w-full px-2" disabled={busy} onClick={() => void openRefund(o)}>
+                        {t("refund.adm.openForOrder")}
+                      </button>
+                    )}
                   </div>
                 )}
               </td>
@@ -636,6 +677,8 @@ export default function AdminBilling() {
         />
       </section>
       )}
+
+      {activeTab === "refunds" && <AdminRefunds focusId={refundParam} />}
 
       {/* Promo codes */}
       {activeTab === "promos" && (

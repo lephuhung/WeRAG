@@ -71,6 +71,7 @@ import { Loading } from "@/components/settings/loading";
 import { Notice } from "@/components/settings/notice";
 import { SectionHeader } from "@/components/settings/section-header";
 import { useToast } from "@/components/toast";
+import { MyRefunds, RefundRequestDialog, refundableOrder } from "@/components/settings/billing-refunds";
 import { classifyUserError, looksTechnical } from "@/lib/user-error";
 
 const MONTH_CHOICES = [1, 3, 6, 12];
@@ -243,6 +244,9 @@ export function BillingPage() {
   const [quoteError, setQuoteError] = useState("");
   const [orders, setOrders] = useState<UsageOrder[]>([]);
   const [order, setOrder] = useState<UsageOrder | null>(null);
+  // the paid order a refund is being asked for; refundsVersion reloads the list
+  const [refundOrder, setRefundOrder] = useState<UsageOrder | null>(null);
+  const [refundsVersion, setRefundsVersion] = useState(0);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -1394,11 +1398,26 @@ export function BillingPage() {
                     {t("bill.receipt")}
                   </a>
                 )}
+                {refundableOrder(o) && (
+                  <button type="button" className="caption shrink-0 text-ink underline-offset-2 hover:underline" onClick={() => setRefundOrder(o)}>
+                    {t("refund.request")}
+                  </button>
+                )}
               </div>
             ))}
           </div>
         )}
       </section>
+
+      <MyRefunds version={refundsVersion} tenantAdmin={isAdmin} />
+      <RefundRequestDialog
+        order={refundOrder}
+        onClose={() => setRefundOrder(null)}
+        onDone={() => {
+          setRefundOrder(null);
+          setRefundsVersion((v) => v + 1);
+        }}
+      />
     </ConsolePage>
   );
 }

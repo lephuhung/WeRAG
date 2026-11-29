@@ -12,6 +12,7 @@ import { Select } from "@/components/select";
 import { ADMIN_GROUPS, ADMIN_SECTION_ALIASES, type AdminSection } from "@/components/admin/admin-sections";
 import { adminSectionHref } from "@/components/admin/admin-routes";
 import { AWAITING_ORDERS_EVENT, getBillingAdminCounts, type BillingAdminCounts } from "@/lib/api/usage";
+import { REFUND_SUMMARY_EVENT, getRefundSummary, type RefundSummary } from "@/lib/api/billing-refund";
 
 const ALL_SECTIONS = ADMIN_GROUPS.flatMap((g) => g.items);
 
@@ -54,11 +55,26 @@ function AdminConsole() {
       window.removeEventListener(AWAITING_ORDERS_EVENT, onCount);
     };
   }, [active.key]);
-  const pendingOrders = billingCounts.awaiting_admin + billingCounts.invoices_to_issue;
+  // refunds to review, or held with the payout account given
+  const [refundsToHandle, setRefundsToHandle] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    getRefundSummary()
+      .then((s) => alive && setRefundsToHandle(s.awaiting_admin))
+      .catch(() => undefined);
+    const onSummary = (e: Event) => setRefundsToHandle(Number((e as CustomEvent<RefundSummary>).detail?.awaiting_admin) || 0);
+    window.addEventListener(REFUND_SUMMARY_EVENT, onSummary);
+    return () => {
+      alive = false;
+      window.removeEventListener(REFUND_SUMMARY_EVENT, onSummary);
+    };
+  }, [active.key]);
+  const pendingOrders = billingCounts.awaiting_admin + billingCounts.invoices_to_issue + refundsToHandle;
   const badge = (s: AdminSection) => (s.key === "billing" && pendingOrders > 0 ? pendingOrders : 0);
   const billingBadgeTitle = [
     billingCounts.awaiting_admin > 0 ? t("badm.awaitingAdmin", { n: billingCounts.awaiting_admin }) : "",
     billingCounts.invoices_to_issue > 0 ? t("badm.invoicesToIssue", { n: billingCounts.invoices_to_issue }) : "",
+    refundsToHandle > 0 ? t("refund.adm.toHandle", { n: refundsToHandle }) : "",
   ].filter(Boolean).join(" · ");
 
   return (
