@@ -1218,6 +1218,26 @@ func (s *userService) generateTokensForTenant(
 	user *types.User,
 	activeTenantID uint64,
 ) (accessToken, refreshToken string, err error) {
+	accessToken, refreshToken, rows, err := s.mintTokenPair(ctx, user, activeTenantID)
+	if err != nil {
+		return "", "", err
+	}
+	// a token without its row would be refused on first use: fail instead
+	for _, row := range rows {
+		if err := s.tokenRepo.CreateToken(ctx, row); err != nil {
+			return "", "", fmt.Errorf("store %s: %w", row.TokenType, err)
+		}
+	}
+	return accessToken, refreshToken, nil
+}
+
+// mintTokenPair signs an access + refresh token pair and builds their rows
+// (access first) without storing them.
+func (s *userService) mintTokenPair(
+	ctx context.Context,
+	user *types.User,
+	activeTenantID uint64,
+) (accessToken, refreshToken string, rows []*types.AuthToken, err error) {
 	// Each token carries its row id (jti): two sign-ins of one account in
 	// the same second would otherwise mint byte-identical JWTs, and the
 	// row lookup by value (revocation, sessions) could not tell them apart.
@@ -1236,7 +1256,7 @@ func (s *userService) generateTokensForTenant(
 	accessTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, accessClaims)
 	accessToken, err = accessTokenObj.SignedString([]byte(getJwtSecret()))
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	// Generate refresh token (expires in 7 days)
@@ -1251,7 +1271,7 @@ func (s *userService) generateTokensForTenant(
 	refreshTokenObj := jwt.NewWithClaims(jwt.SigningMethodHS256, refreshClaims)
 	refreshToken, err = refreshTokenObj.SignedString([]byte(getJwtSecret()))
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 
 	// Store tokens in database. The pair belongs to the session ctx
@@ -1291,15 +1311,7 @@ func (s *userService) generateTokensForTenant(
 		UpdatedAt:  now,
 	}
 
-	// a token without its row would be refused on first use: fail instead
-	if err := s.tokenRepo.CreateToken(ctx, accessTokenRecord); err != nil {
-		return "", "", fmt.Errorf("store access token: %w", err)
-	}
-	if err := s.tokenRepo.CreateToken(ctx, refreshTokenRecord); err != nil {
-		return "", "", fmt.Errorf("store refresh token: %w", err)
-	}
-
-	return accessToken, refreshToken, nil
+	return accessToken, refreshToken, []*types.AuthToken{accessTokenRecord, refreshTokenRecord}, nil
 }
 
 // SwitchTenant verifies that user has an active membership in
@@ -1635,11 +1647,19 @@ func (s *userService) RefreshToken(
 
 	// Check if token is revoked
 	tokenRecord, err := s.tokenRepo.GetTokenByValue(ctx, refreshTokenString)
-	if err != nil || tokenRecord == nil || tokenRecord.IsRevoked {
-		return "", "", errors.New("refresh token is revoked")
+	if err != nil || tokenRecord == nil || tokenRecord.UserID != userID {
+		return "", "", ErrRefreshTokenRevoked
 	}
 	if tokenRecord.TokenType != "refresh_token" {
 		return "", "", errors.New("not a refresh token")
+	}
+	if tokenRecord.IsRevoked {
+		// a second tab refreshing with the same token a moment after the
+		// first gets the pair the first one minted
+		if access, refresh, ok := s.refreshSuccessor(ctx, tokenRecord); ok {
+			return access, refresh, nil
+		}
+		return "", "", ErrRefreshTokenRevoked
 	}
 
 	// Get user
@@ -1651,20 +1671,68 @@ func (s *userService) RefreshToken(
 		return "", "", err
 	}
 
-	// Mint the new pair first, in the same sign-in session (its
-	// last_used_at is the refresh), and only then revoke the old refresh
-	// token: a failed mint (the token store down) leaves the old one
-	// usable instead of signing the device out.
-	accessToken, newRefreshToken, err = s.GenerateTokens(withContinuedSession(ctx, tokenRecord.SessionKey()), user)
+	// Claim the old refresh token and store the new pair (same sign-in
+	// session, its last_used_at is the refresh) in one transaction: of two
+	// parallel refreshes with one token exactly one mints a pair, and a
+	// failed store leaves the old token usable instead of signing the
+	// device out.
+	mintCtx := withContinuedSession(ctx, tokenRecord.SessionKey())
+	accessToken, newRefreshToken, rows, err := s.mintTokenPair(mintCtx, user, s.resolveLoginTenantID(mintCtx, user))
 	if err != nil {
 		return "", "", err
 	}
-	tokenRecord.IsRevoked = true
-	tokenRecord.UpdatedAt = time.Now()
-	if err := s.tokenRepo.UpdateToken(ctx, tokenRecord); err != nil {
-		logger.Warnf(ctx, "[auth] revoke refreshed token %s: %v", tokenRecord.ID, err)
+	claimed, err := s.tokenRepo.RotateRefreshToken(ctx, tokenRecord.ID, rows...)
+	if err != nil {
+		return "", "", fmt.Errorf("rotate refresh token: %w", err)
+	}
+	if !claimed {
+		// the other refresh won the race: hand out its pair
+		if access, refresh, ok := s.refreshSuccessor(ctx, tokenRecord); ok {
+			return access, refresh, nil
+		}
+		return "", "", ErrRefreshTokenRevoked
 	}
 	return accessToken, newRefreshToken, nil
+}
+
+// ErrRefreshTokenRevoked: the refresh token was revoked or already used.
+var ErrRefreshTokenRevoked = errors.New("refresh token is revoked")
+
+// refreshReuseGrace is how long a refresh token already rotated still
+// yields the pair its rotation minted: two tabs share the stored token and
+// may refresh with it at the same moment (each tab has its own
+// single-flight); the later one must not sign the person out.
+const refreshReuseGrace = 10 * time.Second
+
+// refreshSuccessor returns the live pair a rotation of old minted, when old
+// was rotated (not revoked by a sign-out: that revokes the whole session)
+// at most refreshReuseGrace ago.
+func (s *userService) refreshSuccessor(ctx context.Context, old *types.AuthToken) (access, refresh string, ok bool) {
+	rotated, err := s.tokenRepo.GetTokenByID(ctx, old.ID)
+	if err != nil || rotated == nil || !rotated.IsRevoked || time.Since(rotated.UpdatedAt) > refreshReuseGrace {
+		return "", "", false
+	}
+	rows, err := s.tokenRepo.ListLiveTokens(ctx, old.UserID, time.Now())
+	if err != nil {
+		return "", "", false
+	}
+	session := old.SessionKey()
+	var nextRefresh *types.AuthToken
+	for _, r := range rows { // newest first
+		if r.SessionID == session && r.TokenType == "refresh_token" && !r.CreatedAt.Before(rotated.UpdatedAt.Add(-time.Second)) {
+			nextRefresh = r
+			break
+		}
+	}
+	if nextRefresh == nil {
+		return "", "", false
+	}
+	for _, r := range rows {
+		if r.SessionID == session && r.TokenType == "access_token" && r.CreatedAt.Equal(nextRefresh.CreatedAt) {
+			return r.Token, nextRefresh.Token, true
+		}
+	}
+	return "", "", false
 }
 
 // Logout ends the sign-in session of the presented JWT (LogoutSession):

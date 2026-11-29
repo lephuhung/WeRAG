@@ -439,6 +439,34 @@ func (r *authTokenRepository) RevokeOtherSessions(ctx context.Context, userID st
 	return res.RowsAffected, res.Error
 }
 
+// RotateRefreshToken claims oldID and stores its successors atomically.
+func (r *authTokenRepository) RotateRefreshToken(ctx context.Context, oldID string, successors ...*types.AuthToken) (bool, error) {
+	claimed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		now := time.Now()
+		res := tx.Model(&types.AuthToken{}).
+			Where("id = ? AND is_revoked = ?", oldID, false).
+			Updates(map[string]any{"is_revoked": true, "updated_at": now})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return nil
+		}
+		for _, t := range successors {
+			if err := tx.Create(t).Error; err != nil {
+				return err
+			}
+		}
+		claimed = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return claimed, nil
+}
+
 // RevokeLegacyTokens revokes the user's live tokens from before sessions.
 func (r *authTokenRepository) RevokeLegacyTokens(ctx context.Context, userID string) (int64, error) {
 	res := r.db.WithContext(ctx).Model(&types.AuthToken{}).

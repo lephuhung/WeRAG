@@ -202,6 +202,10 @@ type AuthTokenRepository interface {
 	// RevokeOtherSessions revokes the user's live tokens of every session
 	// but the keep ones (none = all); returns how many.
 	RevokeOtherSessions(ctx context.Context, userID string, keepSessionKeys ...string) (int64, error)
+	// RotateRefreshToken claims refresh token oldID (is_revoked false →
+	// true) and stores the rows of its successor pair in one transaction;
+	// false (nothing stored) when oldID was already revoked or used.
+	RotateRefreshToken(ctx context.Context, oldID string, successors ...*types.AuthToken) (bool, error)
 	// RevokeLegacyTokens revokes the user's live tokens minted before
 	// sessions were recorded (session_id ''); returns how many.
 	RevokeLegacyTokens(ctx context.Context, userID string) (int64, error)

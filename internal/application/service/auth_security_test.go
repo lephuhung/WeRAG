@@ -416,17 +416,17 @@ func TestLoginDoubleSubmitIsBusyNotLocked(t *testing.T) {
 	require.True(t, resp.Success)
 }
 
-// flakyCreateRepo fails CreateToken while fail is set.
-type flakyCreateRepo struct {
+// flakyRotateRepo fails the rotation's transaction while fail is set.
+type flakyRotateRepo struct {
 	interfaces.AuthTokenRepository
 	fail bool
 }
 
-func (r *flakyCreateRepo) CreateToken(ctx context.Context, tok *types.AuthToken) error {
+func (r *flakyRotateRepo) RotateRefreshToken(ctx context.Context, oldID string, rows ...*types.AuthToken) (bool, error) {
 	if r.fail {
-		return errors.New("db blip")
+		return false, errors.New("db blip")
 	}
-	return r.AuthTokenRepository.CreateToken(ctx, tok)
+	return r.AuthTokenRepository.RotateRefreshToken(ctx, oldID, rows...)
 }
 
 // A refresh whose new pair cannot be stored leaves the old refresh token
@@ -434,16 +434,17 @@ func (r *flakyCreateRepo) CreateToken(ctx context.Context, tok *types.AuthToken)
 func TestRefreshKeepsOldTokenWhenMintFails(t *testing.T) {
 	f := newSecurityFixture(t, "refresh_mint_fails")
 	_, refresh := mint(t, f, "u1", "Firefox", "10.0.0.1")
-	flaky := &flakyCreateRepo{AuthTokenRepository: f.svc.tokenRepo, fail: true}
+	flaky := &flakyRotateRepo{AuthTokenRepository: f.svc.tokenRepo, fail: true}
 	f.svc.tokenRepo = flaky
 	ctx := context.Background()
 	_, _, err := f.svc.RefreshToken(ctx, refresh)
 	require.Error(t, err)
+	var old types.AuthToken
+	require.NoError(t, f.db.Where("token = ?", refresh).First(&old).Error)
+	require.False(t, old.IsRevoked, "the failed rotation left the old token live")
 	flaky.fail = false
 	_, newRefresh, err := f.svc.RefreshToken(ctx, refresh)
 	require.NoError(t, err, "the old refresh token still works")
-	_, _, err = f.svc.RefreshToken(ctx, refresh)
-	require.Error(t, err, "after a successful refresh the old token is spent")
 	_, _, err = f.svc.RefreshToken(ctx, newRefresh)
 	require.NoError(t, err)
 }
@@ -791,4 +792,61 @@ func TestChangePasswordSucceedsWhenRevokeFails(t *testing.T) {
 	require.NoError(t, f.svc.ChangePassword(context.Background(), "u1", "Passw0rd!", "NewPassw0rd9"))
 	u, _ := f.svc.userRepo.GetUserByID(context.Background(), "u1")
 	require.NoError(t, bcrypt.CompareHashAndPassword([]byte(u.PasswordHash), []byte("NewPassw0rd9")))
+}
+
+// A refresh token is claimed once: a second rotation of it stores nothing.
+func TestRotateRefreshTokenClaimsOnce(t *testing.T) {
+	f := newSecurityFixture(t, "rotate_claims_once")
+	ctx := context.Background()
+	_, refresh := mint(t, f, "u1", "Firefox", "10.0.0.1")
+	var old types.AuthToken
+	require.NoError(t, f.db.Where("token = ?", refresh).First(&old).Error)
+	u1, _ := f.svc.userRepo.GetUserByID(ctx, "u1")
+	_, _, rowsA, err := f.svc.mintTokenPair(ctx, u1, 0)
+	require.NoError(t, err)
+	_, _, rowsB, err := f.svc.mintTokenPair(ctx, u1, 0)
+	require.NoError(t, err)
+	ok, err := f.svc.tokenRepo.RotateRefreshToken(ctx, old.ID, rowsA...)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = f.svc.tokenRepo.RotateRefreshToken(ctx, old.ID, rowsB...)
+	require.NoError(t, err)
+	require.False(t, ok, "the token was already used")
+	var n int64
+	require.NoError(t, f.db.Model(&types.AuthToken{}).Where("id IN ?", []string{rowsB[0].ID, rowsB[1].ID}).Count(&n).Error)
+	require.Zero(t, n, "the losing pair is not stored")
+}
+
+// Two tabs refreshing with the same token: the later one gets the pair the
+// first minted (one chain, nobody signed out); after the grace, or once
+// the session was signed out, the used token is refused.
+func TestRefreshReuseWithinGraceReturnsSuccessor(t *testing.T) {
+	f := newSecurityFixture(t, "refresh_reuse_grace")
+	ctx := context.Background()
+	_, refresh := mint(t, f, "u1", "Firefox", "10.0.0.1")
+	accessA, refreshA, err := f.svc.RefreshToken(ctx, refresh)
+	require.NoError(t, err)
+	accessB, refreshB, err := f.svc.RefreshToken(ctx, refresh)
+	require.NoError(t, err)
+	require.Equal(t, accessA, accessB)
+	require.Equal(t, refreshA, refreshB)
+	var live int64
+	require.NoError(t, f.db.Model(&types.AuthToken{}).Where("user_id = ? AND token_type = ? AND is_revoked = ?", "u1", "refresh_token", false).Count(&live).Error)
+	require.Equal(t, int64(1), live, "one chain")
+
+	// past the grace the used token is refused
+	require.NoError(t, f.db.Model(&types.AuthToken{}).Where("token = ?", refresh).Update("updated_at", time.Now().Add(-time.Minute)).Error)
+	_, _, err = f.svc.RefreshToken(ctx, refresh)
+	require.ErrorIs(t, err, ErrRefreshTokenRevoked)
+
+	// a signed-out session yields no successor, even within the grace
+	_, refresh2 := mint(t, f, "u2", "Chrome", "10.0.0.2")
+	_, _, err = f.svc.RefreshToken(ctx, refresh2)
+	require.NoError(t, err)
+	u2, _ := f.svc.userRepo.GetUserByID(ctx, "u2")
+	sessions, _ := f.svc.ListSessions(ctx, "u2", "")
+	require.Len(t, sessions, 1)
+	require.NoError(t, f.svc.RevokeSession(ctx, u2, sessions[0].ID))
+	_, _, err = f.svc.RefreshToken(ctx, refresh2)
+	require.ErrorIs(t, err, ErrRefreshTokenRevoked)
 }

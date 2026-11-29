@@ -753,3 +753,7 @@ func (*cleanupTokenRepo) RevokeOtherSessions(context.Context, string, ...string)
 func (*cleanupTokenRepo) TouchToken(context.Context, string, time.Time, time.Time) error { return nil }
 
 func (*cleanupTokenRepo) RevokeLegacyTokens(context.Context, string) (int64, error) { return 0, nil }
+
+func (*cleanupTokenRepo) RotateRefreshToken(context.Context, string, ...*types.AuthToken) (bool, error) {
+	return true, nil
+}

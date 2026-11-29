@@ -459,3 +459,7 @@ func (s *stubAuthTokenRepo) RevokeOtherSessions(_ context.Context, userID string
 func (*stubAuthTokenRepo) TouchToken(context.Context, string, time.Time, time.Time) error { return nil }
 
 func (*stubAuthTokenRepo) RevokeLegacyTokens(context.Context, string) (int64, error) { return 0, nil }
+
+func (*stubAuthTokenRepo) RotateRefreshToken(context.Context, string, ...*types.AuthToken) (bool, error) {
+	return true, nil
+}
