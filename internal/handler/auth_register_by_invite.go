@@ -187,14 +187,18 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		return
 	}
 
+	// A share link is bound to no address, so it proves the right to join
+	// the organization, not the mailbox: the address is confirmed by the
+	// activation mail like any self-serve sign-up (unless the deployment
+	// does not require or cannot send it). The account still signs in at
+	// once below; the next password sign-in needs the confirmation.
+	verify := h.accountEmail != nil && h.accountEmail.VerificationRequired(ctx)
 	user, err := h.userService.Register(ctx, &types.RegisterRequest{
-		Username:    req.Username,
-		Email:       req.Email,
-		Password:    req.Password,
-		AcceptTerms: true,
-		// The invite link is the authorisation and the account signs in at
-		// once below, so the address is taken as given here.
-		EmailVerified: true,
+		Username:      req.Username,
+		Email:         req.Email,
+		Password:      req.Password,
+		AcceptTerms:   true,
+		EmailVerified: !verify,
 	})
 	if err != nil {
 		logger.Errorf(ctx, "register-by-invite: user create failed for %s: %v",
@@ -236,6 +240,15 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		logger.Errorf(ctx, "register-by-invite: token generation failed for user %s: %v", user.ID, err)
 		c.Error(apperrors.NewInternalServerError("token generation failed").WithDetails(err.Error()))
 		return
+	}
+
+	if verify {
+		if err := h.accountEmail.SendVerification(ctx, user); err != nil {
+			// The account works now; the mail can be asked for again from
+			// the sign-in page, so this is a note, not a failure.
+			logger.Errorf(ctx, "register-by-invite: activation mail to %s failed: %v",
+				secutils.SanitizeForLog(user.Email), err)
+		}
 	}
 
 	tenant, _ := h.tenantService.GetTenantByID(ctx, inv.TenantID)
