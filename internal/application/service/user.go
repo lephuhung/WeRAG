@@ -1043,6 +1043,9 @@ func (s *userService) ValidatePassword(ctx context.Context, userID string, passw
 	return bcrypt.CompareHashAndPassword([]byte(user.PasswordHash), []byte(password))
 }
 
+// recordSignInTimeout bounds the sign-in stamp (RecordSignIn).
+const recordSignInTimeout = 3 * time.Second
+
 // RecordSignIn stamps users.last_login_at with a targeted update (see
 // UserRepository.RecordLogin) and mirrors it on user. Every successful
 // sign-in calls it: Login (after the two-factor step too), LoginWithOIDC,
@@ -1053,7 +1056,11 @@ func (s *userService) RecordSignIn(ctx context.Context, user *types.User) {
 		return
 	}
 	now := time.Now()
-	if err := s.userRepo.RecordLogin(ctx, user.ID, now); err != nil {
+	// the tokens are already issued: a client that disconnects right after
+	// must not lose the stamp, and a slow database must not hold the reply
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordSignInTimeout)
+	defer cancel()
+	if err := s.userRepo.RecordLogin(wctx, user.ID, now); err != nil {
 		logger.Warnf(ctx, "Failed to record the sign-in time of user %s: %v", user.ID, err)
 		return
 	}

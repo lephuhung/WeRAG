@@ -9,11 +9,15 @@
 -- Written only by a targeted UPDATE (userRepository.RecordLogin);
 -- UpdateUser never saves it, so a stale whole-row save cannot move it back.
 --
--- Backfill, best effort: the latest of
---   * the audit row of a successful sign-in (auth.login_succeeded, tenant 0);
---   * the start of each sign-in session of auth_tokens (refreshes carry the
---     session_id on, so MIN(created_at) of a session is its sign-in); rows
---     older than sessions (session_id = '') count as their own start.
+-- Backfill, best effort: a sign-in time is not stored before this
+-- migration, so the value is the latest of
+--   * the audit row of a successful sign-in (auth.login_succeeded, tenant 0;
+--     only as old as audit retention);
+--   * the first token minted in each sign-in session of auth_tokens
+--     (refreshes carry session_id on); a row older than sessions
+--     (session_id = '') counts by itself, so for those the value may be the
+--     last token minted (a refresh), not the sign-in. Expired tokens that
+--     were cleaned up leave nothing; such accounts stay NULL.
 DO $$ BEGIN RAISE NOTICE '[Migration 000210] users.last_login_at'; END $$;
 
 ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at TIMESTAMP WITH TIME ZONE NULL;

@@ -133,3 +133,15 @@ func TestListUsersIdleFilter(t *testing.T) {
 	f.svc.RecordSignIn(ctx, &types.User{ID: "u1"})
 	require.ElementsMatch(t, []string{"u2"}, ids(), "a fresh sign-in leaves the idle list")
 }
+
+// The stamp is written even when the request's context ends right after
+// the tokens were issued (the client disconnected).
+func TestRecordSignInSurvivesCanceledRequest(t *testing.T) {
+	f := newSecurityFixture(t, "last_login_canceled")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	user := &types.User{ID: "u1"}
+	f.svc.RecordSignIn(ctx, user)
+	require.NotNil(t, lastLoginOf(t, f, "u1"))
+	require.NotNil(t, user.LastLoginAt)
+}
