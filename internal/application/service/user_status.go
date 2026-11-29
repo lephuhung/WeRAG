@@ -33,3 +33,15 @@ func (s *userService) SetUserActive(ctx context.Context, userID, actorID string,
 func (s *userService) MarkEmailVerified(ctx context.Context, userID string) (*types.User, bool, error) {
 	return s.userRepo.MarkEmailVerified(ctx, userID, time.Now())
 }
+
+// PromoteSystemAdmin grants the SuperAdmin role through the repository's
+// targeted, transactional write.
+func (s *userService) PromoteSystemAdmin(ctx context.Context, userID, actorID string) (*types.User, bool, error) {
+	return s.userRepo.PromoteSystemAdmin(ctx, userID, actorID)
+}
+
+// GrantFirstSystemAdmin promotes the bootstrap account while no SuperAdmin
+// exists (UpdateUser no longer writes is_system_admin).
+func (s *userService) GrantFirstSystemAdmin(ctx context.Context, userID string) (bool, error) {
+	return s.userRepo.GrantFirstSystemAdmin(ctx, userID)
+}

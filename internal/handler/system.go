@@ -269,6 +269,18 @@ func (h *SystemHandler) emitAdminAudit(
 	target *types.User,
 	details map[string]any,
 ) {
+	h.emitAdminAuditOutcome(ctx, action, types.AuditOutcomeSuccess, target, details)
+}
+
+// emitAdminAuditOutcome is emitAdminAudit with an explicit outcome (denied
+// for refused attempts).
+func (h *SystemHandler) emitAdminAuditOutcome(
+	ctx context.Context,
+	action types.AuditAction,
+	outcome types.AuditOutcome,
+	target *types.User,
+	details map[string]any,
+) {
 	if h.auditSvc == nil {
 		return
 	}
@@ -288,7 +300,7 @@ func (h *SystemHandler) emitAdminAudit(
 		ActorRole:   systemAuditActorRole(ctx),
 		Action:      action,
 		TargetType:  "user",
-		Outcome:     types.AuditOutcomeSuccess,
+		Outcome:     outcome,
 		Details:     detailsJSON,
 	}
 	if target != nil {
@@ -982,38 +994,38 @@ func (h *SystemHandler) PromoteUserToSystemAdmin(c *gin.Context) {
 		return
 	}
 
-	if user.IsSystemAdmin {
-		// Idempotent: re-promoting an existing system admin is a no-op
-		// success. We still emit an audit row so probing the endpoint
-		// leaves a forensic trail (idempotent=true marks it as noop).
-		h.emitAdminAudit(ctx, types.AuditActionSystemAdminPromoted, user, map[string]any{
-			"target_email":    user.Email,
-			"target_username": user.Username,
-			"idempotent":      true,
-		})
-		c.JSON(http.StatusOK, user.ToUserInfo())
-		return
-	}
-	if !user.IsActive {
+	callerID, _ := types.UserIDFromContext(ctx)
+	promoted, changed, err := h.userSvc.PromoteSystemAdmin(ctx, user.ID, callerID)
+	switch {
+	case err == nil:
+	case errors.Is(err, repository.ErrUserLocked):
 		// A locked account must be unlocked first: promoting it would
 		// grant a role nobody can use and hide the lock behind a badge.
 		userStatusError(c, http.StatusBadRequest, codeAccountLocked, "The account is locked; unlock it first")
 		return
-	}
-	user.IsSystemAdmin = true
-	if err := h.userSvc.UpdateUser(ctx, user); err != nil {
-		logger.Errorf(ctx, "Error promoting user %s to system admin: %v", req.UserID, err)
+	case errors.Is(err, repository.ErrActorNotActiveSystemAdmin):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: system administrator required"})
+		return
+	case errors.Is(err, repository.ErrUserNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	default:
+		logger.Errorf(ctx, "Error promoting user %s to system admin: %v", user.ID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to promote user"})
 		return
 	}
 
-	logger.Infof(ctx, "User %s (ID: %s) promoted to system admin", user.Username, user.ID)
-	h.emitAdminAudit(ctx, types.AuditActionSystemAdminPromoted, user, map[string]any{
-		"target_email":    user.Email,
-		"target_username": user.Username,
-		"idempotent":      false,
+	// Re-promoting an existing system admin is a no-op success; the audit
+	// row still leaves a trail (idempotent=true marks it as noop).
+	if changed {
+		logger.Infof(ctx, "User %s (ID: %s) promoted to system admin", promoted.Username, promoted.ID)
+	}
+	h.emitAdminAudit(ctx, types.AuditActionSystemAdminPromoted, promoted, map[string]any{
+		"target_email":    promoted.Email,
+		"target_username": promoted.Username,
+		"idempotent":      !changed,
 	})
-	c.JSON(http.StatusOK, user.ToUserInfo())
+	c.JSON(http.StatusOK, promoted.ToUserInfo())
 }
 
 // RevokeSystemAdminRequest defines the request for revoking system admin privileges

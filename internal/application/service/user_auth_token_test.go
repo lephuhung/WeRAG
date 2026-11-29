@@ -102,6 +102,15 @@ func (s *stubUserRepoForAuth) MarkEmailVerified(_ context.Context, userID string
 	user.EmailVerifiedAt = &at
 	return user, true, nil
 }
+func (s *stubUserRepoForAuth) PromoteSystemAdmin(context.Context, string, string) (*types.User, bool, error) {
+	return nil, false, nil
+}
+func (s *stubUserRepoForAuth) TakeOverUnverifiedUser(context.Context, *types.User, time.Time) (bool, error) {
+	return false, nil
+}
+func (s *stubUserRepoForAuth) GrantFirstSystemAdmin(context.Context, string) (bool, error) {
+	return false, nil
+}
 func (s *stubUserRepoForAuth) ListSystemAdmins(context.Context, int, int) ([]*types.User, int64, error) {
 	return nil, 0, nil
 }

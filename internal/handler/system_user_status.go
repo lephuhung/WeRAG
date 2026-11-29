@@ -76,15 +76,22 @@ func (h *SystemHandler) SetUserActive(c *gin.Context) {
 
 	callerID, _ := types.UserIDFromContext(ctx)
 	user, changed, err := h.userSvc.SetUserActive(ctx, userID, callerID, active)
+	refused := func(code string) {
+		h.emitAdminAuditOutcome(ctx, types.AuditActionSystemUserLockRefused, types.AuditOutcomeDenied,
+			&types.User{ID: userID}, map[string]any{"requested_active": active, "refused_code": code})
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, repository.ErrCannotDisableSelf):
+		refused(codeCannotLockSelf)
 		userStatusError(c, http.StatusBadRequest, codeCannotLockSelf, "Cannot lock your own account")
 		return
 	case errors.Is(err, repository.ErrLastActiveSystemAdmin):
+		refused(codeLastActiveSuperAdmin)
 		userStatusError(c, http.StatusBadRequest, codeLastActiveSuperAdmin, "Cannot lock the last active system administrator")
 		return
 	case errors.Is(err, repository.ErrActorNotActiveSystemAdmin):
+		refused("ACTOR_NOT_ACTIVE_SUPERADMIN")
 		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: system administrator required"})
 		return
 	case errors.Is(err, repository.ErrUserNotFound):

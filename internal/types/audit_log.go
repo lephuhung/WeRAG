@@ -123,6 +123,10 @@ const (
 	// a lock also records sessions_revoked=true. TenantID=0.
 	AuditActionSystemUserDisabled AuditAction = "system.user_disabled"
 	AuditActionSystemUserEnabled  AuditAction = "system.user_enabled"
+	// AuditActionSystemUserLockRefused (outcome denied) records a refused
+	// lock/unlock: self-lock, last active SuperAdmin, or an actor no longer
+	// an active SuperAdmin. Details carry {requested_active, refused_code}.
+	AuditActionSystemUserLockRefused AuditAction = "system.user_lock_refused"
 	// AuditActionSystemUserEmailVerified fires when a SuperAdmin marks an
 	// account's address as confirmed without the activation link.
 	AuditActionSystemUserEmailVerified AuditAction = "system.user_email_verified"

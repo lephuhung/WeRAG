@@ -136,10 +136,14 @@ func (r *userRepository) GetUserByTenantID(ctx context.Context, tenantID uint64)
 // or an address confirmation (MarkEmailVerified) committed in between would
 // otherwise be silently undone by the stale copy. Those two methods are the
 // only writers of these columns (CreateUser sets them on insert).
-var guardedUserColumns = []string{"is_active", "email_verified_at"}
+//
+// is_system_admin and can_access_all_tenants are guarded the same way: a
+// stale save by the target (profile, preferences) must not undo a revoke or
+// a promote. PromoteSystemAdmin / RevokeSystemAdmin are their writers.
+var guardedUserColumns = []string{"is_active", "email_verified_at", "is_system_admin", "can_access_all_tenants"}
 
-// UpdateUser saves every column of user except is_active and
-// email_verified_at (see guardedUserColumns).
+// UpdateUser saves every column of user except the guarded ones (account
+// state and platform role, see guardedUserColumns).
 func (r *userRepository) UpdateUser(ctx context.Context, user *types.User) error {
 	if user != nil && user.TenantID == 0 {
 		return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

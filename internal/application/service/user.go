@@ -198,17 +198,22 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 
 	if stale != nil {
 		now := time.Now()
+		readCreatedAt := stale.CreatedAt
 		stale.Username = req.Username
 		stale.Email = req.Email
 		stale.PasswordHash = string(hashedPassword)
 		stale.CreatedAt = now
 		stale.UpdatedAt = now
-		// A stale row is unconfirmed by definition and only a self-serve
-		// sign-up (!req.EmailVerified) takes it over, so email_verified_at
-		// stays NULL; UpdateUser does not write that column anyway.
-		if err := s.userRepo.UpdateUser(ctx, stale); err != nil {
+		// One conditional UPDATE: if the row was confirmed, locked or taken
+		// over by another sign-up since it was read, nothing is written and
+		// the address counts as taken.
+		ok, err := s.userRepo.TakeOverUnverifiedUser(ctx, stale, readCreatedAt)
+		if err != nil {
 			logger.Errorf(ctx, "Failed to take over stale unverified account %s: %v", stale.ID, err)
 			return nil, errors.New("failed to create user")
+		}
+		if !ok {
+			return nil, ErrUserEmailExists
 		}
 		logger.Infof(ctx, "Stale unverified account %s re-registered", stale.ID)
 		return stale, nil

@@ -173,3 +173,79 @@ func TestRevokeSystemAdminCountsOnlyActiveAdmins(t *testing.T) {
 	_, err = repo.RevokeSystemAdmin(ctx, "a2", "a1")
 	require.ErrorIs(t, err, ErrActorNotActiveSystemAdmin)
 }
+
+// A stale save by the target (profile, preferences) must not undo a
+// revoke or a promote.
+func TestUpdateUserNeverWritesSystemAdminRole(t *testing.T) {
+	db := openUserStatusDB(t)
+	seedAdmin(t, db, "a1", true)
+	seedAdmin(t, db, "a2", true)
+	seedUser(t, db, "u1", 0, actingBase, true)
+	repo := &userRepository{db: db}
+	ctx := context.Background()
+
+	staleAdmin, err := repo.GetUserByID(ctx, "a2")
+	require.NoError(t, err)
+	_, err = repo.RevokeSystemAdmin(ctx, "a2", "a1")
+	require.NoError(t, err)
+	staleAdmin.Avatar = "a.png"
+	staleAdmin.CanAccessAllTenants = true
+	require.NoError(t, repo.UpdateUser(ctx, staleAdmin))
+	got, err := repo.GetUserByID(ctx, "a2")
+	require.NoError(t, err)
+	require.False(t, got.IsSystemAdmin, "revoke undone by a stale save")
+	require.False(t, got.CanAccessAllTenants)
+	require.Equal(t, "a.png", got.Avatar)
+
+	staleUser, err := repo.GetUserByID(ctx, "u1")
+	require.NoError(t, err)
+	_, changed, err := repo.PromoteSystemAdmin(ctx, "u1", "a1")
+	require.NoError(t, err)
+	require.True(t, changed)
+	require.NoError(t, repo.UpdateUser(ctx, staleUser))
+	got, err = repo.GetUserByID(ctx, "u1")
+	require.NoError(t, err)
+	require.True(t, got.IsSystemAdmin, "promote undone by a stale save")
+}
+
+func TestPromoteSystemAdminGuards(t *testing.T) {
+	db := openUserStatusDB(t)
+	seedAdmin(t, db, "a1", true)
+	seedAdmin(t, db, "a2", false)
+	seedUser(t, db, "u1", 0, actingBase, true)
+	seedUser(t, db, "locked", 0, actingBase, false)
+	repo := &userRepository{db: db}
+	ctx := context.Background()
+
+	_, _, err := repo.PromoteSystemAdmin(ctx, "u1", "a2")
+	require.ErrorIs(t, err, ErrActorNotActiveSystemAdmin, "a locked admin cannot promote")
+	_, _, err = repo.PromoteSystemAdmin(ctx, "locked", "a1")
+	require.ErrorIs(t, err, ErrUserLocked)
+	_, _, err = repo.PromoteSystemAdmin(ctx, "missing", "a1")
+	require.ErrorIs(t, err, ErrUserNotFound)
+	_, changed, err := repo.PromoteSystemAdmin(ctx, "a1", "a1")
+	require.NoError(t, err)
+	require.False(t, changed, "already admin: no-op")
+}
+
+func TestGrantFirstSystemAdminOnlyWithoutAdmins(t *testing.T) {
+	db := openUserStatusDB(t)
+	seedUser(t, db, "u1", 0, actingBase, true)
+	seedUser(t, db, "u2", 0, actingBase, true)
+	seedUser(t, db, "locked", 0, actingBase, false)
+	repo := &userRepository{db: db}
+	ctx := context.Background()
+
+	ok, err := repo.GrantFirstSystemAdmin(ctx, "locked")
+	require.NoError(t, err)
+	require.False(t, ok, "a locked account is not bootstrapped")
+	ok, err = repo.GrantFirstSystemAdmin(ctx, "u1")
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = repo.GrantFirstSystemAdmin(ctx, "u2")
+	require.NoError(t, err)
+	require.False(t, ok, "a SuperAdmin exists now")
+	got, err := repo.GetUserByID(ctx, "u1")
+	require.NoError(t, err)
+	require.True(t, got.IsSystemAdmin)
+}

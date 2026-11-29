@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/application/repository"
 	"github.com/Tencent/WeKnora/internal/types"
+	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
 
 // Login refuses a right password while the address is unconfirmed and says
@@ -79,4 +81,58 @@ func TestRegisterTakesOverStaleUnverifiedAccount(t *testing.T) {
 	require.NoError(t, db.Model(&types.User{}).Where("id = ?", first.ID).Updates(map[string]any{"created_at": time.Now().Add(-48 * time.Hour), "email_verified_at": time.Now()}).Error)
 	_, err = svc.Register(ctx, &types.RegisterRequest{Username: "third", Email: "an@example.com", Password: "Passw0rd!"})
 	require.ErrorIs(t, err, ErrUserEmailExists)
+}
+
+// raceUserRepo runs `before` right before the takeover UPDATE: the row
+// changes between Register's check and its write.
+type raceUserRepo struct {
+	interfaces.UserRepository
+	before func()
+}
+
+func (r *raceUserRepo) TakeOverUnverifiedUser(ctx context.Context, u *types.User, readCreatedAt time.Time) (bool, error) {
+	r.before()
+	return r.UserRepository.TakeOverUnverifiedUser(ctx, u, readCreatedAt)
+}
+
+// The stale row is confirmed (or taken over by a parallel sign-up, or
+// locked) after Register read it: the takeover writes nothing and the
+// address counts as taken.
+func TestRegisterTakeoverLosesRace(t *testing.T) {
+	cases := map[string]func(db *gorm.DB, id string){
+		"confirmed meanwhile": func(db *gorm.DB, id string) {
+			require.NoError(t, db.Model(&types.User{}).Where("id = ?", id).Update("email_verified_at", time.Now()).Error)
+		},
+		"taken over meanwhile": func(db *gorm.DB, id string) {
+			require.NoError(t, db.Model(&types.User{}).Where("id = ?", id).Update("created_at", time.Now()).Error)
+		},
+		"locked meanwhile": func(db *gorm.DB, id string) {
+			require.NoError(t, db.Model(&types.User{}).Where("id = ?", id).Update("is_active", false).Error)
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			db, err := gorm.Open(sqlite.Open("file:register_race_"+strings.ReplaceAll(name, " ", "_")+"?mode=memory&cache=shared"), &gorm.Config{})
+			require.NoError(t, err)
+			require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}))
+			repo := repository.NewUserRepository(db)
+			ctx := context.Background()
+			plain := &userService{userRepo: repo, systemSettingSvc: &mailSettings{values: map[string]any{}}}
+			first, err := plain.Register(ctx, &types.RegisterRequest{Username: "first", Email: "an@example.com", Password: "Passw0rd!"})
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&types.User{}).Where("id = ?", first.ID).Update("created_at", time.Now().Add(-48*time.Hour)).Error)
+
+			racy := &userService{
+				userRepo:         &raceUserRepo{UserRepository: repo, before: func() { change(db, first.ID) }},
+				systemSettingSvc: &mailSettings{values: map[string]any{}},
+			}
+			_, err = racy.Register(ctx, &types.RegisterRequest{Username: "second", Email: "an@example.com", Password: "NewPassw0rd!"})
+			require.ErrorIs(t, err, ErrUserEmailExists)
+
+			var row types.User
+			require.NoError(t, db.Where("id = ?", first.ID).Take(&row).Error)
+			require.Equal(t, "first", row.Username, "nothing written")
+			require.NoError(t, bcrypt.CompareHashAndPassword([]byte(row.PasswordHash), []byte("Passw0rd!")))
+		})
+	}
 }

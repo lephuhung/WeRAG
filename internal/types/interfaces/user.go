@@ -115,6 +115,13 @@ type UserService interface {
 	// MarkEmailVerified confirms an account's address on a SuperAdmin's
 	// word. changed=false when it was already confirmed.
 	MarkEmailVerified(ctx context.Context, userID string) (user *types.User, changed bool, err error)
+	// PromoteSystemAdmin grants the SuperAdmin role to an active account
+	// (actor re-checked in the transaction). changed=false when it already
+	// was a SuperAdmin.
+	PromoteSystemAdmin(ctx context.Context, userID, actorID string) (user *types.User, changed bool, err error)
+	// GrantFirstSystemAdmin promotes userID only while the platform has no
+	// SuperAdmin (startup bootstrap, no actor). false = nothing written.
+	GrantFirstSystemAdmin(ctx context.Context, userID string) (bool, error)
 	// AdminCreateUser provisions a new local user on behalf of a
 	// SystemAdmin. When req.Password is nil, a random password is generated
 	// and returned exactly once as the second result. The new account has no
@@ -161,6 +168,16 @@ type UserRepository interface {
 	SetUserActive(ctx context.Context, userID, actorID string, active bool) (*types.User, bool, error)
 	// MarkEmailVerified stamps email_verified_at when it is still empty.
 	MarkEmailVerified(ctx context.Context, userID string, at time.Time) (*types.User, bool, error)
+	// PromoteSystemAdmin grants the SuperAdmin role (targeted write, actor
+	// re-checked, locked target refused). changed=false when already admin.
+	PromoteSystemAdmin(ctx context.Context, userID, actorID string) (*types.User, bool, error)
+	// TakeOverUnverifiedUser replaces name, email, password and created_at
+	// of a stale unconfirmed row in one conditional UPDATE (still
+	// unconfirmed, active, created_at == readCreatedAt). false = lost race.
+	TakeOverUnverifiedUser(ctx context.Context, user *types.User, readCreatedAt time.Time) (bool, error)
+	// GrantFirstSystemAdmin promotes userID only while no SuperAdmin exists
+	// (startup bootstrap); false = nothing written.
+	GrantFirstSystemAdmin(ctx context.Context, userID string) (bool, error)
 	// ListSystemAdmins lists users where is_system_admin = true.
 	// Walks the partial-friendly idx_users_is_system_admin index. Returns
 	// the slice plus the total count for pagination metadata. Used by

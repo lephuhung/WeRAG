@@ -140,3 +140,87 @@ func (r *userRepository) MarkEmailVerified(ctx context.Context, userID string, a
 	}
 	return user, res.RowsAffected > 0, nil
 }
+
+// ErrUserLocked rejects promoting a locked account.
+var ErrUserLocked = errors.New("the account is locked")
+
+// PromoteSystemAdmin grants the SuperAdmin role with a targeted write, in
+// the same lock order as SetUserActive / RevokeSystemAdmin (SuperAdmin rows
+// first, then the target) and with the same actor re-check. changed=false
+// when the target already is a SuperAdmin. A locked target is refused
+// (ErrUserLocked).
+func (r *userRepository) PromoteSystemAdmin(ctx context.Context, userID, actorID string) (*types.User, bool, error) {
+	var out *types.User
+	changed := false
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := lockSystemAdmins(tx, actorID); err != nil {
+			return err
+		}
+		var user types.User
+		if err := lockForUpdate(tx).Where("id = ?", userID).First(&user).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrUserNotFound
+			}
+			return err
+		}
+		out = &user
+		if user.IsSystemAdmin {
+			return nil
+		}
+		if !user.IsActive {
+			return ErrUserLocked
+		}
+		now := time.Now()
+		if err := tx.Model(&types.User{}).Where("id = ?", userID).
+			UpdateColumns(map[string]any{"is_system_admin": true, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		user.IsSystemAdmin = true
+		user.UpdatedAt = now
+		changed = true
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return out, changed, nil
+}
+
+// TakeOverUnverifiedUser hands a stale, never-confirmed sign-up row to a new
+// self-serve sign-up of the same address: name, address, password and
+// creation time are replaced in one conditional UPDATE that only matches
+// while the row is still unconfirmed, not locked, not deleted and has the
+// created_at the caller read. false = the row changed meanwhile (confirmed,
+// locked, taken over by someone else) and nothing was written.
+func (r *userRepository) TakeOverUnverifiedUser(ctx context.Context, user *types.User, readCreatedAt time.Time) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&types.User{}).
+		Where("id = ? AND email_verified_at IS NULL AND is_active = ? AND created_at = ? AND deleted_at IS NULL",
+			user.ID, true, readCreatedAt).
+		UpdateColumns(map[string]any{
+			"username":      user.Username,
+			"email":         user.Email,
+			"password_hash": user.PasswordHash,
+			"created_at":    user.CreatedAt,
+			"updated_at":    user.UpdatedAt,
+		})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}
+
+// GrantFirstSystemAdmin makes userID a SuperAdmin only while the platform
+// has none (startup bootstrap, no actor): one conditional UPDATE, so two
+// instances starting together cannot both promote. Locked accounts are not
+// promoted. false = nothing written (an admin exists, or the user is
+// missing or locked).
+func (r *userRepository) GrantFirstSystemAdmin(ctx context.Context, userID string) (bool, error) {
+	res := r.db.WithContext(ctx).Model(&types.User{}).
+		Where("id = ? AND is_active = ? AND is_system_admin = ?", userID, true, false).
+		Where("NOT EXISTS (SELECT 1 FROM users a WHERE a.is_system_admin = ? AND a.deleted_at IS NULL)", true).
+		UpdateColumns(map[string]any{"is_system_admin": true, "updated_at": time.Now()})
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
+}

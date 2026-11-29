@@ -68,9 +68,20 @@ func (s *userStatusService) GetUserByID(_ context.Context, id string) (*types.Us
 	return u, nil
 }
 
-func (s *userStatusService) UpdateUser(context.Context, *types.User) error {
+func (s *userStatusService) PromoteSystemAdmin(_ context.Context, userID, _ string) (*types.User, bool, error) {
+	u, ok := s.users[userID]
+	if !ok {
+		return nil, false, repository.ErrUserNotFound
+	}
+	if u.IsSystemAdmin {
+		return u, false, nil
+	}
+	if !u.IsActive {
+		return nil, false, repository.ErrUserLocked
+	}
 	s.updated++
-	return nil
+	u.IsSystemAdmin = true
+	return u, true, nil
 }
 
 func (s *userStatusService) BuildLoginMemberships(context.Context, *types.User, *types.Tenant) []types.Membership {
@@ -208,8 +219,14 @@ func TestSetUserActiveMapsGuards(t *testing.T) {
 		if w.Code != tc.status || (tc.code != "" && body["code"] != tc.code) {
 			t.Fatalf("%v: status=%d body=%v", tc.err, w.Code, body)
 		}
-		if len(audits.entries) != 0 {
-			t.Fatalf("%v: refused lock wrote audit %+v", tc.err, audits.entries)
+		refusal := !errors.Is(tc.err, repository.ErrUserNotFound)
+		if refusal {
+			if len(audits.entries) != 1 || audits.entries[0].Action != types.AuditActionSystemUserLockRefused ||
+				audits.entries[0].Outcome != types.AuditOutcomeDenied || audits.entries[0].TargetUserID != "admin" {
+				t.Fatalf("%v: refusal audit = %+v", tc.err, audits.entries)
+			}
+		} else if len(audits.entries) != 0 {
+			t.Fatalf("%v: unknown user wrote audit %+v", tc.err, audits.entries)
 		}
 	}
 }
@@ -298,5 +315,28 @@ func TestPromoteRefusesLockedAccount(t *testing.T) {
 	}
 	if svc.updated != 0 || users["u-1"].IsSystemAdmin || len(audits.entries) != 0 {
 		t.Fatalf("locked account promoted: updated=%d audits=%d", svc.updated, len(audits.entries))
+	}
+}
+
+func TestPromoteUsesTargetedWriteAndAudits(t *testing.T) {
+	svc := &userStatusService{users: newStatusUsers()}
+	audits := &capturingAuditService{}
+	h := &SystemHandler{userSvc: svc, auditSvc: audits}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	r.POST("/system/admin/promote", h.PromoteUserToSystemAdmin)
+	for i, wantIdempotent := range []bool{false, true} {
+		w, body := doStatusJSON(t, r, http.MethodPost, "/system/admin/promote", map[string]string{"user_id": "u-1"})
+		if w.Code != http.StatusOK || body["is_system_admin"] != true {
+			t.Fatalf("#%d status=%d body=%v", i, w.Code, body)
+		}
+		var d map[string]any
+		_ = json.Unmarshal(audits.entries[i].Details, &d)
+		if audits.entries[i].Action != types.AuditActionSystemAdminPromoted || d["idempotent"] != wantIdempotent {
+			t.Fatalf("#%d audit=%+v %v", i, audits.entries[i], d)
+		}
+	}
+	if svc.updated != 1 {
+		t.Fatalf("promote writes = %d, want 1", svc.updated)
 	}
 }

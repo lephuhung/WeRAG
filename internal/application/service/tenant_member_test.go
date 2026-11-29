@@ -359,6 +359,15 @@ func (r *cleanupUserRepo) SetUserActive(context.Context, string, string, bool) (
 func (r *cleanupUserRepo) MarkEmailVerified(context.Context, string, time.Time) (*types.User, bool, error) {
 	return nil, false, nil
 }
+func (r *cleanupUserRepo) PromoteSystemAdmin(context.Context, string, string) (*types.User, bool, error) {
+	return nil, false, nil
+}
+func (r *cleanupUserRepo) TakeOverUnverifiedUser(context.Context, *types.User, time.Time) (bool, error) {
+	return false, nil
+}
+func (r *cleanupUserRepo) GrantFirstSystemAdmin(context.Context, string) (bool, error) {
+	return false, nil
+}
 func (r *cleanupUserRepo) ListSystemAdmins(context.Context, int, int) ([]*types.User, int64, error) {
 	return nil, 0, nil
 }
