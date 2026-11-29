@@ -45,13 +45,13 @@ const vi: Record<LegalPageKey, LegalDocument> = {
           "Cung cấp dịch vụ: tìm kiếm, trả lời câu hỏi kèm trích dẫn, kiểm tra và soạn thảo văn bản.",
           "Tính hạn mức, gói cước và xác nhận thanh toán.",
           "Bảo mật, phát hiện lạm dụng và khắc phục lỗi.",
-          "Cải thiện chất lượng: chúng tôi có thể dùng phản hồi bạn chủ động gửi (ví dụ bấm \"Không phải lỗi\" hoặc đánh giá câu trả lời) để cải thiện mô hình của chính weRAG.",
+          "Cải thiện và huấn luyện mô hình: nội dung trò chuyện (câu hỏi, câu trả lời và các đoạn tài liệu được dùng để trả lời) cùng phản hồi bạn chủ động gửi (ví dụ bấm \"Không phải lỗi\" hoặc đánh giá câu trả lời) được dùng để cải thiện và huấn luyện các mô hình của chính weRAG.",
         ],
       },
       {
         heading: "3. Xử lý bằng trí tuệ nhân tạo",
         paragraphs: [
-          "Trên dịch vụ weRAG do chúng tôi cung cấp, các mô hình ngôn ngữ, nhận dạng chữ (OCR) và kiểm tra chính tả chạy trên máy chủ do chúng tôi vận hành; chúng tôi không dùng nhà cung cấp AI bên ngoài. Nội dung tài liệu của bạn không được bán hay chia sẻ để huấn luyện mô hình của bên khác. Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
+          "Trên dịch vụ weRAG do chúng tôi cung cấp, các mô hình ngôn ngữ, nhận dạng chữ (OCR) và kiểm tra chính tả chạy trên máy chủ do chúng tôi vận hành; chúng tôi không dùng nhà cung cấp AI bên ngoài. Nội dung trò chuyện dùng để huấn luyện (mục 2) chỉ phục vụ mô hình của chính weRAG; nội dung tài liệu của bạn không được bán hay chia sẻ để huấn luyện mô hình của bên khác. Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
           "Khi tính năng tìm kiếm web được bật, một câu truy vấn ngắn được tạo từ yêu cầu của bạn (không phải toàn bộ tài liệu) được gửi tới dịch vụ tìm kiếm đã cấu hình.",
         ],
       },
@@ -75,6 +75,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
         paragraphs: [
           `Dữ liệu được giữ trong thời gian tài khoản còn hoạt động. Khi bạn xóa cuộc trò chuyện hoặc tài liệu, dữ liệu đó không còn truy cập được qua dịch vụ.`,
           "Bạn tự xóa tài khoản trong mục Tài khoản. Khi đó các cuộc trò chuyện, tệp đính kèm, ghi nhớ, thông báo và phiên đăng nhập của bạn bị xóa hẳn, kể cả tệp gốc trong kho lưu trữ; kho tri thức của tổ chức chỉ có mình bạn cũng bị xóa (trừ kho đang chia sẻ cho tổ chức khác hoặc công khai — trang xóa tài khoản cho biết trước). Tài khoản được ẩn danh nên email có thể đăng ký lại.",
+          "Nội dung trò chuyện của bạn cũng được gỡ khỏi dữ liệu huấn luyện trong vòng vài ngày sau khi tài khoản bị xóa. Nhật ký kỹ thuật thô của hệ thống tự hết hạn sau 30 ngày.",
           "Sau khi xóa tài khoản, chúng tôi vẫn giữ đơn hàng, hóa đơn và nhật ký kiểm toán (có thể chứa email của bạn) theo nghĩa vụ kế toán và an ninh; tài liệu bạn đã đưa vào kho tri thức của một tổ chức thuộc về tổ chức đó. Các bản sao lưu cũ tự hết hạn theo chu kỳ sao lưu.",
         ],
       },
@@ -223,13 +224,13 @@ const en: Record<LegalPageKey, LegalDocument> = {
           "To provide the service: search, cited answers, document checks and drafting.",
           "To meter quotas, manage plans and confirm payments.",
           "For security, abuse detection and troubleshooting.",
-          "To improve quality: feedback you choose to give (for example \"Not an error\" or rating an answer) may be used to improve weRAG's own models.",
+          "To improve and train models: conversation content (your questions, the answers and the document passages used to answer them) and feedback you choose to give (for example \"Not an error\" or rating an answer) are used to improve and train weRAG's own models.",
         ],
       },
       {
         heading: "3. AI processing",
         paragraphs: [
-          "On the weRAG service we provide, the language, OCR and spelling models run on servers we operate; we do not use external AI providers. Your document content is never sold or shared to train other parties' models. Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
+          "On the weRAG service we provide, the language, OCR and spelling models run on servers we operate; we do not use external AI providers. Conversation content used for training (section 2) serves only weRAG's own models; your document content is never sold or shared to train other parties' models. Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
           "When web search is enabled, a short search query derived from your request (not your whole document) is sent to the configured search service.",
         ],
       },
@@ -253,6 +254,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
         paragraphs: [
           `Data is kept while your account is active. When you delete a conversation or document, it is no longer accessible through the service.`,
           "You can delete your account yourself under Account. Your conversations, attachments, memory, notifications and sign-in sessions are then removed for good, including the original files in storage; knowledge bases of an organisation that has only you are deleted too (except ones shared with another organisation or public — the deletion page tells you first). The account is anonymised, so the email can be registered again.",
+          "Your conversation content is also removed from the training data within a few days of the account being deleted. Raw technical logs of the system expire after 30 days.",
           "After an account is deleted we keep orders, invoices and audit logs (which may contain your email) for accounting and security obligations; documents you added to an organisation's knowledge base belong to that organisation. Older backups expire on the backup schedule.",
         ],
       },
