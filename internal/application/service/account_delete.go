@@ -138,7 +138,37 @@ type AccountDeletionService struct {
 	sessions interfaces.SessionService
 	kbs      interfaces.KnowledgeBaseService
 	now      func() time.Time
+
+	// security clears the sign-in throttle of the freed address (optional;
+	// UseAuthSecurity).
+	security *AuthSecurity
+	// traces erases the person's LLM traces after the deletion (optional;
+	// UseTraceEraser). Best effort, in the background.
+	traces     AccountTraceEraser
+	traceDelay time.Duration
+	background func(func())
 }
+
+// AccountTraceEraser deletes the observability traces (Langfuse) of a
+// deleted account: those labelled with its user id, the "tenant:<id>"
+// label of each organization deleted with it, and those of its deleted
+// chat sessions.
+type AccountTraceEraser interface {
+	EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (found, deleted int, err error)
+}
+
+// accountTraceEraseDelay lets spans still buffered by the exporter and
+// Langfuse's own ingestion queue land before the traces are listed.
+const accountTraceEraseDelay = 2 * time.Minute
+
+// accountTraceEraseTimeout bounds one background erase.
+const accountTraceEraseTimeout = 15 * time.Minute
+
+// UseAuthSecurity sets the sign-in throttle cleared for the freed address.
+func (s *AccountDeletionService) UseAuthSecurity(sec *AuthSecurity) { s.security = sec }
+
+// UseTraceEraser sets where the person's LLM traces are erased.
+func (s *AccountDeletionService) UseTraceEraser(e AccountTraceEraser) { s.traces = e }
 
 // NewAccountDeletionService wires the service. sessions and kbs may be nil
 // (unit tests): their side state is then left alone.
@@ -149,7 +179,11 @@ func NewAccountDeletionService(
 	sessions interfaces.SessionService,
 	kbs interfaces.KnowledgeBaseService,
 ) *AccountDeletionService {
-	return &AccountDeletionService{db: db, tenants: tenants, files: files, sessions: sessions, kbs: kbs, now: time.Now}
+	return &AccountDeletionService{
+		db: db, tenants: tenants, files: files, sessions: sessions, kbs: kbs, now: time.Now,
+		traceDelay: accountTraceEraseDelay,
+		background: func(fn func()) { go fn() },
+	}
 }
 
 // deletableUser loads the live account and applies the refusal rules on db
@@ -543,6 +577,7 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	}
 
 	var refs []fileRef
+	var sessionIDs []string
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// the rules again, with the member rows locked
 		if _, _, err := s.deletableUser(ctx, tx, userID, true); err != nil {
@@ -551,6 +586,13 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 		// the files, read in the transaction so an upload that landed
 		// since the start is not orphaned
 		refs = collectFileRefs(ctx, tx, userID)
+		// the chat ids, for the trace erase after the commit
+		if tx.Migrator().HasTable(&types.Session{}) {
+			if err := tx.Unscoped().Model(&types.Session{}).Where("user_id = ?", userID).
+				Pluck("id", &sessionIDs).Error; err != nil {
+				return fmt.Errorf("list sessions: %w", err)
+			}
+		}
 		for _, st := range steps {
 			n, err := runPurgeStep(tx, st)
 			if err != nil {
@@ -589,6 +631,9 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	if err != nil {
 		return nil, err
 	}
+	// the address is free again: a newcomer who registers it must not
+	// inherit a sign-in lock earned by the deleted account
+	s.security.ClearLoginFailures(ctx, user.Email)
 	if user.Avatar != "" && !strings.HasPrefix(user.Avatar, "http://") && !strings.HasPrefix(user.Avatar, "https://") {
 		tid := user.TenantID
 		if tid == 0 {
@@ -629,7 +674,44 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	logger.Infof(ctx, "[AccountDelete] user %s deleted: removed=%v kbs_deleted=%d kbs_kept=%d tenants_deleted=%v tenants_kept=%d files=%d/%d",
 		userID, result.Removed, len(result.KBsDeleted), len(result.KBsKept), result.TenantsDeleted, len(result.TenantsKept),
 		result.FilesDeleted, len(refs))
+	s.eraseTraces(ctx, userID, result.TenantsDeleted, sessionIDs)
 	return result, nil
+}
+
+// eraseTraces deletes, in the background after a delay, the LLM traces of
+// the deleted account: its user id, the "tenant:<id>" label of each
+// organization deleted with it (work done there without a user, e.g.
+// document parsing), and its deleted chat sessions. Best effort: counts and
+// errors are logged, the deletion has already succeeded.
+func (s *AccountDeletionService) eraseTraces(ctx context.Context, userID string, tenantsDeleted []uint64, sessionIDs []string) {
+	if s.traces == nil {
+		return
+	}
+	labels := []string{userID}
+	for _, id := range tenantsDeleted {
+		labels = append(labels, fmt.Sprintf("tenant:%d", id))
+	}
+	eraser, delay := s.traces, s.traceDelay
+	bctx := context.WithoutCancel(ctx)
+	run := s.background
+	if run == nil {
+		run = func(fn func()) { go fn() }
+	}
+	run(func() {
+		if delay > 0 {
+			time.Sleep(delay)
+		}
+		ectx, cancel := context.WithTimeout(bctx, accountTraceEraseTimeout)
+		defer cancel()
+		found, deleted, err := eraser.EraseAccountTraces(ectx, labels, sessionIDs)
+		if err != nil {
+			logger.Warnf(bctx, "[AccountDelete] traces of deleted user %s: found=%d deleted=%d, stopped: %v",
+				userID, found, deleted, err)
+			return
+		}
+		logger.Infof(bctx, "[AccountDelete] traces of deleted user %s: found=%d deleted=%d (labels=%d sessions=%d)",
+			userID, found, deleted, len(labels), len(sessionIDs))
+	})
 }
 
 // purgeTablesRe finds the tables a step's SQL reads (its subqueries).

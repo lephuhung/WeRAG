@@ -251,6 +251,9 @@ func (s *AccountEmailService) ConfirmEmailChange(ctx context.Context, token, pas
 	if err := s.tokens.DeleteUnused(ctx, user.ID); err != nil {
 		logger.Warnf(ctx, "[AccountEmail] withdraw pending links of %s: %v", user.ID, err)
 	}
+	// the old address may be registered by someone else now: it must not
+	// carry this account's sign-in lock to them
+	s.security.ClearLoginFailures(ctx, old)
 	s.mailRevertLink(ctx, user, old)
 	logger.Infof(ctx, "[AccountEmail] email of user %s changed (token %s)", user.ID, row.ID)
 	return &EmailChange{User: user, OldEmail: old}, nil
@@ -305,6 +308,8 @@ func (s *AccountEmailService) RevertEmailChange(ctx context.Context, token strin
 	if err := s.tokens.DeleteUnused(ctx, user.ID); err != nil {
 		logger.Warnf(ctx, "[AccountEmail] withdraw pending links of %s: %v", user.ID, err)
 	}
+	// the address the account left is free again (see ConfirmEmailChange)
+	s.security.ClearLoginFailures(ctx, current)
 	logger.Infof(ctx, "[AccountEmail] email change of user %s reverted (token %s)", user.ID, row.ID)
 	return &EmailChange{User: user, OldEmail: current}, nil
 }
