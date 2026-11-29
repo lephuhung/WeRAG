@@ -209,6 +209,8 @@ function refusalText(e: unknown, t: (k: LocaleKey, v?: Record<string, string | n
   if (refusal?.reason === "sole_owner") return t("acctSelf.err.soleOwner", { tenant: refusal.tenantName ?? "" });
   if (refusal?.reason === "sole_admin") return t("acctSelf.err.soleAdmin", { tenant: refusal.tenantName ?? "" });
   if (refusal?.reason === "system_admin") return t("acctSelf.err.systemAdmin");
+  if (refusal?.reason === "refund_open")
+    return refusal.tenantName ? t("acctSelf.err.refundOpenOrg", { tenant: refusal.tenantName }) : t("acctSelf.err.refundOpen");
   return null;
 }
 

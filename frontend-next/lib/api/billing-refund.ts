@@ -218,6 +218,7 @@ export function refundErrorKey(reason: string | undefined): string | null {
     case "refund_request_limit":
     case "refund_payout_missing":
     case "refund_self_approval":
+    case "refund_manual":
       return `refund.err.${reason}`;
   }
   return null;

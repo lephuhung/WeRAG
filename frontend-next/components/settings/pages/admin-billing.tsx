@@ -636,6 +636,9 @@ export default function AdminBilling() {
                 <span className={`badge-pill text-[11px] ${o.status === "paid" ? "text-success" : o.status === "pending" ? "text-warning" : "text-muted"}`}>{t(statusKey(o.status))}</span>
                 {o.status === "paid" && o.paid_at ? <span className="caption block text-muted-soft">{fmtDateTime(o.paid_at)}</span> : null}
                 {needsInvoice(o) && <span className="badge-pill badge-warning mt-1 inline-block text-[11px]">{t("badm.invoiceToIssue")}</span>}
+                {(o as UsageOrder & { refunded_at?: string | null }).refunded_at && (
+                  <span className="badge-pill mt-1 inline-block text-[11px]">{t("refund.orderRefunded")}</span>
+                )}
                 {o.status === "paid" && invoiceState(o) === "issued" && (
                   <span className="caption block text-success">
                     {t("badm.invoiceIssuedShort")}
