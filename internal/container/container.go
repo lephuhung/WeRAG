@@ -246,6 +246,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewUserEmailTokenRepository))
 	must(container.Provide(service.NewAccountEmailService))
 	must(container.Provide(handler.NewAccountEmailHandler))
+	must(container.Provide(service.NewAccountDeletionService))
+	must(container.Provide(service.NewAccountExportService))
+	must(container.Provide(handler.NewAccountSelfHandler))
 	// in-app notifications; people who asked for a legal document are
 	// notified once it is added
 	must(container.Provide(repository.NewUserNotificationRepository))

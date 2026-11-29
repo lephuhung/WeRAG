@@ -209,6 +209,14 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 		stale.PasswordHash = string(hashedPassword)
 		stale.CreatedAt = now
 		stale.UpdatedAt = now
+		stale.EmailVerifiedAt = nil
+		if req.EmailVerified {
+			stale.EmailVerifiedAt = &now
+		}
+		stale.TermsAcceptedAt, stale.TermsVersion = nil, ""
+		if req.AcceptTerms {
+			stale.TermsAcceptedAt, stale.TermsVersion = &now, types.TermsVersion
+		}
 		// One conditional UPDATE: if the row was confirmed, locked or taken
 		// over by another sign-up since it was read, nothing is written and
 		// the address counts as taken.
@@ -247,6 +255,14 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 	if req.EmailVerified {
 		at := user.CreatedAt
 		user.EmailVerifiedAt = &at
+	}
+	// Consent to the terms and the privacy policy, given at the public
+	// sign-up and register-by-invite (the handlers refuse without it).
+	// Administrator-made and OIDC accounts leave it empty.
+	if req.AcceptTerms {
+		at := user.CreatedAt
+		user.TermsAcceptedAt = &at
+		user.TermsVersion = types.TermsVersion
 	}
 
 	err = s.userRepo.CreateUser(ctx, user)

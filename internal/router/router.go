@@ -54,6 +54,8 @@ type RouterParams struct {
 	UserNotificationHandler *handler.UserNotificationHandler `optional:"true"`
 	// BackupStatusHandler serves the SuperAdmin backup status page.
 	BackupStatusHandler *handler.BackupStatusHandler `optional:"true"`
+	// AccountSelfHandler: own-data export, account deletion, email change.
+	AccountSelfHandler *handler.AccountSelfHandler `optional:"true"`
 	// AnswerQualityHandler serves the admins' answer-quality inbox.
 	AnswerQualityHandler *handler.AnswerQualityHandler `optional:"true"`
 
@@ -293,6 +295,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		v1.Use(rbacGuards.apiKeyAuthorizer.Middleware())
 
 		RegisterAuthRoutes(v1, params.AuthHandler, params.AccountEmailHandler, rbacGuards, params.RedisClient)
+		RegisterAccountSelfRoutes(v1, params.AccountSelfHandler, rbacGuards)
 		RegisterTenantRoutes(v1, params.TenantHandler, params.TenantMemberHandler, params.TenantInvitationHandler, params.AuditLogHandler, rbacGuards)
 		RegisterTenantUsageRoutes(v1, params.TenantUsageHandler, rbacGuards)
 		RegisterDocumentLabelRoutes(v1, params.DocumentLabelHandler, rbacGuards)

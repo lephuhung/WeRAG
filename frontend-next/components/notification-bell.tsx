@@ -98,6 +98,10 @@ export function NotificationBell() {
         title: t(`notif.${kind}.title` as LocaleKey),
         body: t(`notif.${kind}.body` as LocaleKey, { at, minutes, from: ip ? t("notif.security.fromIp", { ip }) : "" }),
       }),
+      emailChanged: (email, reverted) =>
+        reverted
+          ? { title: t("notif.emailRevertedTitle"), body: t("notif.emailRevertedBody", { email }) }
+          : { title: t("notif.emailChangedTitle"), body: t("notif.emailChangedBody", { email }) },
     }),
     [t, locale],
   );

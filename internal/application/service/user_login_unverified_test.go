@@ -136,3 +136,27 @@ func TestRegisterTakeoverLosesRace(t *testing.T) {
 		})
 	}
 }
+
+// The takeover is the new sign-up: its own terms consent is written by the
+// conditional UPDATE and the address stays unconfirmed (only self-serve
+// sign-ups take over; invites get the duplicate answer).
+func TestRegisterTakeoverWritesConsentAndVerification(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:register_takeover_terms?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&types.Tenant{}, &types.User{}))
+	svc := &userService{userRepo: repository.NewUserRepository(db), systemSettingSvc: &mailSettings{values: map[string]any{}}}
+	ctx := context.Background()
+
+	first, err := svc.Register(ctx, &types.RegisterRequest{Username: "first", Email: "an@example.com", Password: "Passw0rd!"})
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&types.User{}).Where("id = ?", first.ID).Update("created_at", time.Now().Add(-48*time.Hour)).Error)
+
+	_, err = svc.Register(ctx, &types.RegisterRequest{Username: "second", Email: "an@example.com", Password: "Passw0rd!", AcceptTerms: true})
+	require.NoError(t, err)
+	var got types.User
+	require.NoError(t, db.First(&got, "id = ?", first.ID).Error)
+	require.NotNil(t, got.TermsAcceptedAt)
+	require.Equal(t, types.TermsVersion, got.TermsVersion)
+	require.Nil(t, got.EmailVerifiedAt)
+	require.Equal(t, "second", got.Username)
+}

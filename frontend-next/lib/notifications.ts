@@ -106,6 +106,11 @@ const BACKUP_NOTE_MAX = 120;
  * source_revision: of image_stale, the importer revision the vbpl-sync image
  * runs (absent: none recorded) and the source's. */
 export const KIND_LEGAL_SYNC_ALERT = "legal_sync_alert";
+
+/** The sign-in email of the account was changed, or moved back (payload:
+ * email, reverted). Optional texts: a reader without them keeps the
+ * stored (Vietnamese) text. */
+export const KIND_EMAIL_CHANGED = "email_changed";
 /** The SuperAdmin page of the legal data workers. */
 export const LEGAL_SYNC_STATUS_PATH = "/platform/admin?section=legal-documents&view=sync";
 export const LEGAL_SYNC_WORKERS = [
@@ -321,6 +326,8 @@ export interface NotificationTexts {
    * ip "" when unknown, minutes = the lock length (security_login_locked).
    * Optional: without it the stored (Vietnamese) text is shown. */
   security?: (kind: SecurityKind, at: string, ip: string, minutes: number) => { title: string; body: string };
+  /** an email_changed notice in the reader's language (optional) */
+  emailChanged?: (email: string, reverted: boolean) => { title: string; body: string };
 }
 
 /** Usable days of a package ending at endsAt (the Vietnam midnight after
@@ -586,6 +593,10 @@ export function notificationText(
       }[hintKind];
       return { title: texts.legalAddedTitle(doc), body: docTitle && docTitle !== doc ? `${docTitle}. ${hint}` : hint };
     }
+  }
+  if (n.kind === KIND_EMAIL_CHANGED && texts.emailChanged) {
+    const email = payloadString(n, "email").trim();
+    if (email) return texts.emailChanged(email, n.payload?.reverted === true);
   }
   return { title: n.title, body: n.body };
 }

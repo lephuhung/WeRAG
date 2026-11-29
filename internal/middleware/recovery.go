@@ -1,7 +1,9 @@
 package middleware
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"runtime/debug"
 
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -14,6 +16,14 @@ func Recovery() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		defer func() {
 			if err := recover(); err != nil {
+				// http.ErrAbortHandler is a deliberate abort of a response
+				// already under way (a streamed download that failed): hand
+				// it back to net/http, which drops the connection so the
+				// client sees a failed transfer. Writing a JSON 500 here would
+				// append it to the bytes already sent.
+				if e, ok := err.(error); ok && errors.Is(e, http.ErrAbortHandler) {
+					panic(err)
+				}
 				// Get request ID from context
 				ctx := c.Request.Context()
 				requestID, _ := c.Get("RequestID")

@@ -180,6 +180,13 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	// Consent to the terms of use and the privacy policy is required
+	// (Decree 13/2023/NĐ-CP); the account records when and which version.
+	if !req.AcceptTerms {
+		c.Error(errors.NewValidationError(ErrTermsNotAccepted))
+		return
+	}
+
 	// Validate password against the runtime policy (DB system_settings
 	// first). Register itself does not enforce this because OIDC
 	// auto-provision uses an untyped random secret the user never types.

@@ -114,6 +114,11 @@ func (s *AccountEmailService) LoginBlockedUnverified(ctx context.Context, user *
 
 // newToken mints the random token of a link and stores its hash.
 func (s *AccountEmailService) newToken(ctx context.Context, user *types.User, purpose string, ttl time.Duration) (string, error) {
+	return s.mintToken(ctx, user, purpose, ttl, "")
+}
+
+// mintToken is newToken with the pending address of a change_email link.
+func (s *AccountEmailService) mintToken(ctx context.Context, user *types.User, purpose string, ttl time.Duration, pendingEmail string) (string, error) {
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return "", err
@@ -121,12 +126,13 @@ func (s *AccountEmailService) newToken(ctx context.Context, user *types.User, pu
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	now := s.now()
 	row := &types.UserEmailToken{
-		UserID:    user.ID,
-		Purpose:   purpose,
-		TokenHash: hashEmailToken(token),
-		Email:     user.Email,
-		ExpiresAt: now.Add(ttl),
-		CreatedAt: now,
+		UserID:       user.ID,
+		Purpose:      purpose,
+		TokenHash:    hashEmailToken(token),
+		Email:        user.Email,
+		PendingEmail: pendingEmail,
+		ExpiresAt:    now.Add(ttl),
+		CreatedAt:    now,
 	}
 	if err := s.tokens.Create(ctx, row); err != nil {
 		return "", err
@@ -321,6 +327,19 @@ func (s *AccountEmailService) ResetPassword(ctx context.Context, token, newPassw
 
 // consume looks the token up, checks it, spends it and loads its user.
 func (s *AccountEmailService) consume(ctx context.Context, purpose, token string) (*types.UserEmailToken, *types.User, error) {
+	row, user, err := s.lookupToken(ctx, purpose, token)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := s.spendToken(ctx, row); err != nil {
+		return nil, nil, err
+	}
+	return row, user, nil
+}
+
+// lookupToken finds a live (unused, unexpired) token of purpose and loads
+// its user, without spending it.
+func (s *AccountEmailService) lookupToken(ctx context.Context, purpose, token string) (*types.UserEmailToken, *types.User, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, nil, ErrEmailTokenInvalid
@@ -332,8 +351,7 @@ func (s *AccountEmailService) consume(ctx context.Context, purpose, token string
 	if row == nil || row.UsedAt != nil {
 		return nil, nil, ErrEmailTokenInvalid
 	}
-	now := s.now()
-	if now.After(row.ExpiresAt) {
+	if s.now().After(row.ExpiresAt) {
 		return nil, nil, ErrEmailTokenExpired
 	}
 	user, err := s.users.GetUserByID(ctx, row.UserID)
@@ -349,18 +367,24 @@ func (s *AccountEmailService) consume(ctx context.Context, purpose, token string
 	if row.Email != "" && !strings.EqualFold(row.Email, user.Email) {
 		return nil, nil, ErrEmailTokenInvalid
 	}
+	return row, user, nil
+}
+
+// spendToken marks a looked-up token used (once) and purges expired ones.
+func (s *AccountEmailService) spendToken(ctx context.Context, row *types.UserEmailToken) error {
+	now := s.now()
 	ok, err := s.tokens.MarkUsed(ctx, row.ID, now)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	if !ok {
-		return nil, nil, ErrEmailTokenInvalid
+		return ErrEmailTokenInvalid
 	}
 	// housekeeping: expired links of everyone
 	if _, err := s.tokens.DeleteExpired(ctx, now); err != nil {
 		logger.Warnf(ctx, "[AccountEmail] purge expired tokens: %v", err)
 	}
-	return row, user, nil
+	return nil
 }
 
 func normalizeEmail(email string) string {

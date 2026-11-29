@@ -202,6 +202,10 @@ func (r *userRepository) TakeOverUnverifiedUser(ctx context.Context, user *types
 			"password_hash": user.PasswordHash,
 			"created_at":    user.CreatedAt,
 			"updated_at":    user.UpdatedAt,
+			// The new sign-up's own consent and (invite) verification.
+			"email_verified_at": user.EmailVerifiedAt,
+			"terms_accepted_at": user.TermsAcceptedAt,
+			"terms_version":     user.TermsVersion,
 		})
 	if res.Error != nil {
 		return false, res.Error
