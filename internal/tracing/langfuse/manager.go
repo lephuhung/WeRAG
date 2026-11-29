@@ -36,6 +36,10 @@ type Manager struct {
 	tp     *sdktrace.TracerProvider
 	tracer trace.Tracer
 
+	// archive writes re-export markers before traces are erased (nil = no
+	// archive configured).
+	archive archiveMarkers
+
 	closed atomic.Bool
 }
 
@@ -52,6 +56,11 @@ func Init(cfg Config) (*Manager, error) {
 		return nil, err
 	}
 	m := &Manager{cfg: cfg}
+	if cfg.testArchive != nil {
+		m.archive = cfg.testArchive
+	} else {
+		m.archive = newArchiveMarkers(cfg.Archive)
+	}
 	if cfg.Enabled {
 		resAttrs := []attribute.KeyValue{
 			attribute.String("service.name", "weknora"),

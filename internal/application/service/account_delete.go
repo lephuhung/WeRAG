@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -138,7 +139,48 @@ type AccountDeletionService struct {
 	sessions interfaces.SessionService
 	kbs      interfaces.KnowledgeBaseService
 	now      func() time.Time
+
+	// security clears the sign-in throttle of the freed address (optional;
+	// UseAuthSecurity).
+	security *AuthSecurity
+	// traces erases the person's LLM traces after the deletion (optional;
+	// UseTraceEraser), from asynq tasks enqueued on tasks (UseTaskEnqueuer).
+	traces AccountTraceEraser
+	tasks  interfaces.TaskEnqueuer
+	// lockedCheckHook runs inside the deletion transaction right after the
+	// locked re-check (tests: a concurrent write must wait for it).
+	lockedCheckHook func()
 }
+
+// AccountTraceEraser deletes the observability traces (Langfuse) of a
+// deleted account: those labelled with its user id, the "tenant:<id>"
+// label of each organization deleted with it, and those of its deleted
+// chat sessions.
+type AccountTraceEraser interface {
+	// labels is how many of userIDs were swept (the eraser may drop the
+	// "tenant:<id>" ones, see langfuse.Manager.EraseAccountTraces).
+	EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (found, deleted, labels int, err error)
+}
+
+// The trace erase runs as two persisted asynq sweeps: the first once spans
+// still buffered by the exporter and Langfuse's ingestion queue have landed,
+// the second for traces of long work of a deleted organization (parsing,
+// wiki) that finished after it. Each retries with asynq's backoff.
+var accountTraceEraseSweeps = []time.Duration{2 * time.Minute, time.Hour}
+
+const (
+	accountTraceEraseTimeout  = 15 * time.Minute
+	accountTraceEraseMaxRetry = 12
+)
+
+// UseAuthSecurity sets the sign-in throttle cleared for the freed address.
+func (s *AccountDeletionService) UseAuthSecurity(sec *AuthSecurity) { s.security = sec }
+
+// UseTraceEraser sets where the person's LLM traces are erased.
+func (s *AccountDeletionService) UseTraceEraser(e AccountTraceEraser) { s.traces = e }
+
+// UseTaskEnqueuer sets the queue of the trace-erase sweeps.
+func (s *AccountDeletionService) UseTaskEnqueuer(q interfaces.TaskEnqueuer) { s.tasks = q }
 
 // NewAccountDeletionService wires the service. sessions and kbs may be nil
 // (unit tests): their side state is then left alone.
@@ -154,13 +196,24 @@ func NewAccountDeletionService(
 
 // deletableUser loads the live account and applies the refusal rules on db
 // (the service DB, or the deletion transaction with lock=true, which locks
-// the member rows of the person's organizations first so a concurrent role
-// change or leave cannot slip between the check and the delete). It
-// returns the organizations where the person is the only member.
+// the user row and then the member rows of the person's organizations so a
+// concurrent SuperAdmin promotion, role change or leave cannot slip
+// between the check and the delete). It returns the organizations where
+// the person is the only member.
+//
+// Lock order: PromoteSystemAdmin / RevokeSystemAdmin / SetUserActive lock
+// the SuperAdmin rows and then the target row; the deletion takes only the
+// target row (it never touches the SuperAdmin rows), so a promotion either
+// committed first (the deletion sees a SuperAdmin and refuses) or waits
+// and then finds the row deleted (ErrUserNotFound). No cycle is possible.
 func (s *AccountDeletionService) deletableUser(ctx context.Context, db *gorm.DB, userID string, lock bool) (*types.User, []AccountDeletionTenant, error) {
 	db = db.WithContext(ctx)
 	var user types.User
-	if err := db.Where("id = ?", userID).Take(&user).Error; err != nil {
+	q := db
+	if lock && db.Dialector.Name() == "postgres" {
+		q = db.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := q.Where("id = ?", userID).Take(&user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil, ErrAccountNotFound
 		}
@@ -437,11 +490,11 @@ func (s *AccountDeletionService) deleteSoloKBs(ctx context.Context, userID strin
 //
 // Order: the refusal rules; the side state of the chats (needs the session
 // rows) and the knowledge bases of organizations run alone; one
-// transaction that re-checks the rules with the member rows locked, lists
-// the stored files, deletes the rows and anonymizes the user; then the
-// organizations run alone and the files. A refusal found only by the
-// re-check (a concurrent role change) leaves the side state already
-// released.
+// transaction that re-checks the rules with the user and member rows
+// locked, lists the stored files, deletes the rows and anonymizes the user;
+// then the organizations run alone, the files, and the queued trace-erase
+// sweeps. A refusal found only by the re-check (a concurrent promotion or
+// role change) leaves the side state already released.
 func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID string) (*AccountDeletionResult, error) {
 	// a client that goes away (proxy timeout on a large account) must not
 	// leave a half-run deletion: the work runs to its end once started
@@ -543,14 +596,25 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	}
 
 	var refs []fileRef
+	var sessionIDs []string
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// the rules again, with the member rows locked
+		// the rules again, with the user row and the member rows locked
 		if _, _, err := s.deletableUser(ctx, tx, userID, true); err != nil {
 			return err
+		}
+		if s.lockedCheckHook != nil {
+			s.lockedCheckHook()
 		}
 		// the files, read in the transaction so an upload that landed
 		// since the start is not orphaned
 		refs = collectFileRefs(ctx, tx, userID)
+		// the chat ids, for the trace erase after the commit
+		if tx.Migrator().HasTable(&types.Session{}) {
+			if err := tx.Unscoped().Model(&types.Session{}).Where("user_id = ?", userID).
+				Pluck("id", &sessionIDs).Error; err != nil {
+				return fmt.Errorf("list sessions: %w", err)
+			}
+		}
 		for _, st := range steps {
 			n, err := runPurgeStep(tx, st)
 			if err != nil {
@@ -589,6 +653,9 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	if err != nil {
 		return nil, err
 	}
+	// the address is free again: a newcomer who registers it must not
+	// inherit a sign-in lock earned by the deleted account
+	s.security.ClearLoginFailures(ctx, user.Email)
 	if user.Avatar != "" && !strings.HasPrefix(user.Avatar, "http://") && !strings.HasPrefix(user.Avatar, "https://") {
 		tid := user.TenantID
 		if tid == 0 {
@@ -629,7 +696,77 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 	logger.Infof(ctx, "[AccountDelete] user %s deleted: removed=%v kbs_deleted=%d kbs_kept=%d tenants_deleted=%v tenants_kept=%d files=%d/%d",
 		userID, result.Removed, len(result.KBsDeleted), len(result.KBsKept), result.TenantsDeleted, len(result.TenantsKept),
 		result.FilesDeleted, len(refs))
+	s.eraseTraces(ctx, userID, result.TenantsDeleted, sessionIDs)
 	return result, nil
+}
+
+// eraseTraces enqueues the trace-erase sweeps of the deleted account (see
+// ProcessTraceErase). Skipped when Langfuse is off (no eraser) or there is
+// no queue. A failed enqueue is logged: the deletion has already succeeded.
+func (s *AccountDeletionService) eraseTraces(ctx context.Context, userID string, tenantsDeleted []uint64, sessionIDs []string) {
+	if s.traces == nil {
+		return
+	}
+	if s.tasks == nil {
+		logger.Warnf(ctx, "[AccountDelete] no task queue: traces of deleted user %s are not erased", userID)
+		return
+	}
+	for i, delay := range accountTraceEraseSweeps {
+		payload, err := json.Marshal(types.AccountTraceErasePayload{
+			UserID: userID, TenantIDs: tenantsDeleted, SessionIDs: sessionIDs, Sweep: i + 1,
+		})
+		if err != nil {
+			logger.Warnf(ctx, "[AccountDelete] trace erase payload of %s: %v", userID, err)
+			return
+		}
+		task := asynq.NewTask(types.TypeAccountTraceErase, payload)
+		opts := []asynq.Option{
+			asynq.Queue(types.QueueMaintenance),
+			// one sweep per account and round, however often this runs
+			asynq.TaskID(fmt.Sprintf("account-trace-erase:%s:%d", userID, i+1)),
+			asynq.ProcessIn(delay),
+			asynq.MaxRetry(accountTraceEraseMaxRetry),
+			asynq.Timeout(accountTraceEraseTimeout),
+			asynq.Retention(24 * time.Hour),
+		}
+		if _, err := s.tasks.Enqueue(task, opts...); err != nil && !errors.Is(err, asynq.ErrTaskIDConflict) {
+			logger.Warnf(ctx, "[AccountDelete] trace erase sweep %d of deleted user %s not queued: %v", i+1, userID, err)
+		}
+	}
+}
+
+// ProcessTraceErase runs one trace-erase sweep (asynq handler of
+// TypeAccountTraceErase): the traces labelled with the user id, the
+// "tenant:<id>" label of each organization deleted with the account (work
+// done there without a user, e.g. document parsing; the eraser drops these
+// labels when no Langfuse environment separates deployments), and those of
+// the deleted chat sessions. Idempotent: it lists and deletes what is left.
+// An error makes asynq retry with backoff.
+func (s *AccountDeletionService) ProcessTraceErase(ctx context.Context, t *asynq.Task) error {
+	var p types.AccountTraceErasePayload
+	if err := json.Unmarshal(t.Payload(), &p); err != nil {
+		return fmt.Errorf("%w: %v", asynq.SkipRetry, err)
+	}
+	if p.UserID == "" {
+		return nil
+	}
+	if s.traces == nil {
+		logger.Warnf(ctx, "[AccountDelete] Langfuse is off: trace erase sweep %d of deleted user %s skipped", p.Sweep, p.UserID)
+		return nil
+	}
+	labels := []string{p.UserID}
+	for _, id := range p.TenantIDs {
+		labels = append(labels, fmt.Sprintf("tenant:%d", id))
+	}
+	found, deleted, used, err := s.traces.EraseAccountTraces(ctx, labels, p.SessionIDs)
+	if err != nil {
+		logger.Warnf(ctx, "[AccountDelete] trace erase sweep %d of deleted user %s: found=%d deleted=%d, will retry: %v",
+			p.Sweep, p.UserID, found, deleted, err)
+		return err
+	}
+	logger.Infof(ctx, "[AccountDelete] trace erase sweep %d of deleted user %s: found=%d deleted=%d (labels=%d sessions=%d)",
+		p.Sweep, p.UserID, found, deleted, used, len(p.SessionIDs))
+	return nil
 }
 
 // purgeTablesRe finds the tables a step's SQL reads (its subqueries).

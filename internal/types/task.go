@@ -83,6 +83,7 @@ var queueDefinitions = []QueueDefinition{
 	{Name: QueueMaintenance, Pool: WorkerPoolMaintenance, Weight: 1, TaskTypes: []string{
 		TypeFAQImport, TypeKBClone, TypeIndexDelete, TypeKBDelete,
 		TypeKnowledgeListDelete, TypeKnowledgeListReparse, TypeKnowledgeMove,
+		TypeAccountTraceErase,
 	}},
 	{Name: QueueWiki, Pool: WorkerPoolWiki, Weight: 1, TaskTypes: []string{TypeWikiIngest, TypeWikiFinalize}},
 }
@@ -254,7 +255,24 @@ const (
 	TypeTemporaryDocumentProcess = "temporary_document:process" // Tác vụ phân tích tài liệu tạm của cuộc trò chuyện
 	// TypeMemoryExtract: tác vụ trích xuất bộ nhớ dài hạn (chạy bất đồng bộ sau debounce theo lượt trò chuyện)
 	TypeMemoryExtract = "memory:extract"
+	// TypeAccountTraceErase: xoá trace Langfuse của tài khoản đã xoá (chạy
+	// trễ, có thử lại; không tự tạo trace)
+	TypeAccountTraceErase = "account:trace_erase"
 )
+
+// AccountTraceErasePayload names what one sweep erases after an account
+// deletion: ids only (no address, no name). Idempotent: a sweep lists and
+// deletes whatever is still there.
+type AccountTraceErasePayload struct {
+	UserID string `json:"user_id"`
+	// TenantIDs are the organizations deleted with the account (their
+	// "tenant:<id>" trace label).
+	TenantIDs []uint64 `json:"tenant_ids,omitempty"`
+	// SessionIDs are the deleted chat sessions.
+	SessionIDs []string `json:"session_ids,omitempty"`
+	// Sweep is 1 for the first run, 2 for the late one.
+	Sweep int `json:"sweep"`
+}
 
 // MemoryExtractPayload carries everything the background distillation task
 // needs. Scope (tenant + subject) travels in the payload rather than being

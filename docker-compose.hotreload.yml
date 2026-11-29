@@ -24,6 +24,18 @@ services:
       - "${APP_PORT:-18080}:8080"
     env_file:
       - .env
+    environment:
+      # The Langfuse archiver's Parquet copy: erasing a deleted account's
+      # traces writes a re-export request there. On by default with the
+      # bundled Langfuse (LANGFUSE_HOST http://langfuse-web:...), switch with
+      # LANGFUSE_ARCHIVE_ENABLED; same fallbacks as the
+      # langfuse-archiver service in docker-compose.yml.
+      - LANGFUSE_ARCHIVE_ENABLED=${LANGFUSE_ARCHIVE_ENABLED:-}
+      - LANGFUSE_ARCHIVE_S3_ENDPOINT=${LANGFUSE_ARCHIVE_S3_ENDPOINT:-${LANGFUSE_S3_ENDPOINT:-http://langfuse-minio:9000}}
+      - LANGFUSE_ARCHIVE_S3_BUCKET=${LANGFUSE_ARCHIVE_S3_BUCKET:-${LANGFUSE_S3_BUCKET:-langfuse}}
+      - LANGFUSE_ARCHIVE_S3_PREFIX=${LANGFUSE_ARCHIVE_S3_PREFIX:-archive/}
+      - LANGFUSE_ARCHIVE_S3_ACCESS_KEY=${LANGFUSE_ARCHIVE_S3_ACCESS_KEY:-${LANGFUSE_S3_ACCESS_KEY:-${LANGFUSE_MINIO_USER:-langfuseminio}}}
+      - LANGFUSE_ARCHIVE_S3_SECRET_KEY=${LANGFUSE_ARCHIVE_S3_SECRET_KEY:-${LANGFUSE_S3_SECRET_KEY:-${LANGFUSE_MINIO_PASSWORD:-langfuseminiosecret}}}
     volumes:
       - .:/src
       - data-files:/data/files

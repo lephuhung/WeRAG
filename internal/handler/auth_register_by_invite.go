@@ -243,8 +243,11 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	}
 	h.userService.RecordSignIn(ctx, user)
 
+	mailSent := false
 	if verify {
-		if err := h.accountEmail.SendVerification(ctx, user); err != nil {
+		if err := h.accountEmail.SendVerification(ctx, user); err == nil {
+			mailSent = true
+		} else {
 			// The account works now; the mail can be asked for again from
 			// the sign-in page, so this is a note, not a failure.
 			logger.Errorf(ctx, "register-by-invite: activation mail to %s failed: %v",
@@ -253,7 +256,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 	}
 
 	tenant, _ := h.tenantService.GetTenantByID(ctx, inv.TenantID)
-	c.JSON(http.StatusCreated, dto.NewAuthLoginResponse(&types.LoginResponse{
+	resp := dto.NewAuthLoginResponse(&types.LoginResponse{
 		Success:      true,
 		Message:      "Registration successful",
 		User:         user,
@@ -265,5 +268,10 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		}},
 		Token:        accessToken,
 		RefreshToken: refreshToken,
-	}))
+	})
+	// Signed in now, but the next password sign-in needs the address
+	// confirmed: the page tells the person to open the mail. Not
+	// email_verification_required, which means "no session, confirm first".
+	resp.ActivationMailSent = mailSent
+	c.JSON(http.StatusCreated, resp)
 }

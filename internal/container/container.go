@@ -640,6 +640,15 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		a.UseAuthSecurity(sec)
 		h.UseAuthSecurity(sec)
 	}))
+	// account deletion: free the address's sign-in throttle, erase the
+	// person's Langfuse traces (only when Langfuse is on)
+	must(container.Invoke(func(d *service.AccountDeletionService, sec *service.AuthSecurity, lf *langfuse.Manager, q interfaces.TaskEnqueuer) {
+		d.UseAuthSecurity(sec)
+		d.UseTaskEnqueuer(q)
+		if lf.Enabled() {
+			d.UseTraceEraser(lf)
+		}
+	}))
 	must(container.Provide(handler.NewSystemHandler))
 	must(container.Provide(handler.NewMCPServiceHandler))
 	must(container.Provide(handler.NewMCPCredentialsHandler))

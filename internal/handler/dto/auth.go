@@ -8,12 +8,15 @@ type AuthLoginResponse struct {
 	Message           string `json:"message,omitempty"`
 	TwoFactorRequired bool   `json:"two_factor_required,omitempty"`
 	// EmailVerificationRequired: right password, unconfirmed address.
-	EmailVerificationRequired bool               `json:"email_verification_required,omitempty"`
-	User                      *types.User        `json:"user,omitempty"`
-	ActiveTenant              *TenantResponse    `json:"active_tenant,omitempty"`
-	Memberships               []types.Membership `json:"memberships"`
-	Token                     string             `json:"token,omitempty"`
-	RefreshToken              string             `json:"refresh_token,omitempty"`
+	EmailVerificationRequired bool `json:"email_verification_required,omitempty"`
+	// ActivationMailSent (register-by-invite): signed in, and an activation
+	// mail went to the address; the next password sign-in needs it opened.
+	ActivationMailSent bool               `json:"activation_mail_sent,omitempty"`
+	User               *types.User        `json:"user,omitempty"`
+	ActiveTenant       *TenantResponse    `json:"active_tenant,omitempty"`
+	Memberships        []types.Membership `json:"memberships"`
+	Token              string             `json:"token,omitempty"`
+	RefreshToken       string             `json:"refresh_token,omitempty"`
 }
 
 // AuthOIDCCallbackResponse is the HTTP-safe OIDC callback payload shape.
