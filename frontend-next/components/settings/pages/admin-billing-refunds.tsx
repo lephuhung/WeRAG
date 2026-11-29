@@ -23,6 +23,7 @@ import {
   cancelRefund,
   getRefund,
   getRefundSummary,
+  payoutComplete,
   listAllRefunds,
   markRefundPaid,
   rejectRefund,
@@ -31,13 +32,17 @@ import {
   type RefundStatus,
   type RefundSummary,
 } from "@/lib/api/billing-refund";
-import { RefundBreakdownView, RefundOutcome, RefundStatusPill, RefundThread, refundErrorText } from "@/components/billing/refund-parts";
+import { RefundBreakdownView, RefundOutcome, RefundStatusPill, RefundThread, refundErrorText, refusalText } from "@/components/billing/refund-parts";
 
 type Filter = RefundStatus | "open" | "";
 const FILTERS: Filter[] = ["open", "requested", "awaiting_payout_info", "paid", "rejected", "cancelled", ""];
 
+function vnDate(v: string | number): string {
+  return new Date(new Date(v).getTime() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+}
+
 function todayVN(): string {
-  return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
+  return vnDate(Date.now());
 }
 
 export function AdminRefunds({ focusId }: { focusId?: string | null }) {
@@ -169,7 +174,7 @@ function RefundDetail({ id, onClose, onChanged }: { id: string; onClose: () => v
             .then((q) => {
               if (!alive) return;
               setLive(q.breakdown ?? null);
-              setLiveNote(q.breakdown ? "" : q.message || t("refund.notEligible"));
+              setLiveNote(q.breakdown ? "" : refusalText(q, t));
             })
             .catch(() => undefined);
         }
@@ -258,7 +263,7 @@ function RefundDetail({ id, onClose, onChanged }: { id: string; onClose: () => v
                 </div>
                 <div>
                   <FieldLabel htmlFor="refund-date">{t("refund.adm.transferDate")}</FieldLabel>
-                  <input id="refund-date" type="date" className="input w-full" value={pay.date} max={todayVN()} onChange={(e) => setPay({ ...pay, date: e.target.value })} />
+                  <input id="refund-date" type="date" className="input w-full" value={pay.date} max={todayVN()} min={r.decided_at ? vnDate(r.decided_at) : undefined} onChange={(e) => setPay({ ...pay, date: e.target.value })} />
                 </div>
                 <div>
                   <FieldLabel htmlFor="refund-note">{t("refund.adm.note")}</FieldLabel>
@@ -269,7 +274,7 @@ function RefundDetail({ id, onClose, onChanged }: { id: string; onClose: () => v
                 <button
                   type="button"
                   className="btn btn-primary btn-sm"
-                  disabled={busy || !pay.ref.trim()}
+                  disabled={busy || !pay.ref.trim() || !payoutComplete(r)}
                   onClick={() => void act(() => markRefundPaid(r.id, { transfer_ref: pay.ref, transferred_at: pay.date, note: pay.note }), t("common.saved"))}
                 >
                   {t("refund.adm.markPaid")}

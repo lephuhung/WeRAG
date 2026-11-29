@@ -14,10 +14,16 @@ export interface RefundBreakdown {
   order_id: string;
   order_code: string;
   plan_name: string;
-  /** total_vnd (transferred, after promo codes) + credit_vnd (plan-change credit). */
+  /** total_vnd (transferred, after promo codes) + credit_vnd (plan-change
+   * credit) + dependents_vnd − kept_vnd. */
   paid_vnd: number;
   total_vnd: number;
   credit_vnd: number;
+  /** A renewal paid ahead: what it paid for the current period (stays in use). */
+  kept_vnd?: number;
+  /** Add-on and seat orders refunded with the plan order. */
+  dependents?: { order_id: string; order_code: string; kind: "addon" | "seats"; paid_vnd: number; included_tokens: number }[];
+  dependents_vnd?: number;
   limit_tokens: number;
   limit_period: "month" | "day";
   periods: number;
@@ -25,6 +31,7 @@ export interface RefundBreakdown {
   included_tokens: number;
   used_tokens: number;
   counted_scope: UsageScopeKind;
+  counted_scopes?: string[];
   used_ratio: number;
   amount_vnd: number;
   period_starts_at: string;
@@ -75,6 +82,8 @@ export interface Refund {
   payout_account_no: string;
   payout_account_name: string;
   payout_info_at: string | null;
+  /** Who set the payout details last. */
+  payout_set_by_name?: string;
   paid_at: string | null;
   transfer_ref: string;
   transferred_at: string | null;
@@ -115,6 +124,11 @@ export interface RefundMessageInput {
 const BILLING = "/api/v1/billing";
 const ADMIN = "/api/v1/system/admin/usage";
 const enc = encodeURIComponent;
+
+/** Bank, account number and holder are all on file. */
+export function payoutComplete(r: Pick<Refund, "payout_bank_name" | "payout_account_no" | "payout_account_name">): boolean {
+  return !!(r.payout_bank_name && r.payout_account_no && r.payout_account_name);
+}
 
 export function refundOpen(status: RefundStatus): boolean {
   return status === "requested" || status === "awaiting_payout_info";
@@ -191,7 +205,6 @@ export function refundErrorKey(reason: string | undefined): string | null {
     case "refund_no_token_quota":
     case "refund_later_order":
     case "refund_period_over":
-    case "refund_seats_assigned":
     case "refund_open":
     case "refund_already_refunded":
     case "refund_wrong_state":
@@ -201,6 +214,10 @@ export function refundErrorKey(reason: string | undefined): string | null {
     case "refund_account_invalid":
     case "refund_account_incomplete":
     case "refund_message_empty":
+    case "refund_legacy_order":
+    case "refund_request_limit":
+    case "refund_payout_missing":
+    case "refund_self_approval":
       return `refund.err.${reason}`;
   }
   return null;

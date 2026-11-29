@@ -18,6 +18,7 @@ import {
   type Refund,
   type RefundBreakdown,
   type RefundMessageInput,
+  type RefundQuote,
   type RefundStatus,
 } from "@/lib/api/billing-refund";
 
@@ -31,8 +32,15 @@ export function refundErrorText(e: unknown, t: (k: LocaleKey, v?: Record<string,
   return fallback;
 }
 
-function tokens(n: number): string {
-  return Math.max(0, Math.round(n)).toLocaleString("vi-VN");
+function tokens(n: number, locale: string): string {
+  return Math.max(0, Math.round(n)).toLocaleString(locale === "vi" ? "vi-VN" : "en-US");
+}
+
+/** Why a quote cannot be computed, in the reader's language (the server's
+ * Vietnamese message only for an unknown reason). */
+export function refusalText(q: Pick<RefundQuote, "reason" | "message">, t: (k: LocaleKey) => string): string {
+  const key = refundErrorKey(q.reason);
+  return key ? t(key as LocaleKey) : q.message || t("refund.notEligible");
 }
 
 export function RefundStatusPill({ status }: { status: RefundStatus }) {
@@ -64,14 +72,27 @@ export function RefundBreakdownView({ b, live = false }: { b: RefundBreakdown; l
           formatPriceVND(b.paid_vnd),
           b.credit_vnd > 0 ? t("refund.bd.paidParts", { total: formatPriceVND(b.total_vnd), credit: formatPriceVND(b.credit_vnd) }) : undefined,
         )}
+        {!!b.kept_vnd && row(t("refund.bd.kept"), `−${formatPriceVND(b.kept_vnd)}`, t("refund.bd.keptDetail"))}
+        {!!b.dependents?.length &&
+          row(
+            t("refund.bd.dependents"),
+            formatPriceVND(b.dependents_vnd ?? 0),
+            b.dependents
+              .map((d) =>
+                d.kind === "seats"
+                  ? t("refund.bd.dependent.seats", { code: d.order_code, tokens: tokens(d.included_tokens, locale) })
+                  : t("refund.bd.dependent.addon", { code: d.order_code }),
+              )
+              .join(" · "),
+          )}
         {row(
           t("refund.bd.included"),
-          tokens(b.included_tokens),
-          `${t("refund.bd.includedDetail", { limit: tokens(b.limit_tokens), period, periods: b.periods, unit })}${b.units > 1 ? ` ${t("refund.bd.seats", { n: b.units })}` : ""}`,
+          tokens(b.included_tokens, locale),
+          `${t("refund.bd.includedDetail", { limit: tokens(b.limit_tokens, locale), period, periods: b.periods, unit })}${b.units > 1 ? ` ${t("refund.bd.seats", { n: b.units })}` : ""}`,
         )}
         {row(
           t("refund.bd.used"),
-          tokens(b.used_tokens),
+          tokens(b.used_tokens, locale),
           t("refund.bd.usedRange", { from: formatDate(b.period_starts_at), until: formatDateTime(b.used_until, locale) }),
         )}
         {row(t("refund.bd.ratio"), `${(Math.min(1, b.used_ratio) * 100).toLocaleString(locale === "vi" ? "vi-VN" : "en-US", { maximumFractionDigits: 2 })} %`)}
@@ -143,6 +164,7 @@ export function RefundThread({ refund, admin, onChange }: { refund: Refund; admi
       {refund.payout_account_no ? (
         <p className="caption mb-2 text-ink">
           {t("refund.payoutGiven", { bank: refund.payout_bank_name, no: refund.payout_account_no, name: refund.payout_account_name })}
+          {refund.payout_set_by_name ? ` (${t("refund.payoutSetBy", { name: refund.payout_set_by_name })})` : ""}
         </p>
       ) : refund.status === "awaiting_payout_info" ? (
         <p className="caption mb-2 text-warning">{admin ? t("refund.payoutMissing") : t("refund.awaitingHint")}</p>

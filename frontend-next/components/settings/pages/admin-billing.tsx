@@ -53,7 +53,7 @@ import { WebhookGuide } from "./admin-billing-webhook-guide";
 import { AdminRefunds } from "./admin-billing-refunds";
 import { adminOpenRefund, adminQuoteRefund } from "@/lib/api/billing-refund";
 import { refundableOrder } from "@/components/settings/billing-refunds";
-import { refundErrorText } from "@/components/billing/refund-parts";
+import { refundErrorText, refusalText } from "@/components/billing/refund-parts";
 
 function errDetails(e: unknown): { reason?: string; order_code?: string; received_vnd?: number } | undefined {
   if (!(e instanceof ApiError)) return undefined;
@@ -312,7 +312,7 @@ export default function AdminBilling() {
       const q = await adminQuoteRefund(o.id);
       if (!q.breakdown || !q.eligible) {
         setErrorRetry(false);
-        setError(`${t("refund.notEligible")}: ${q.message ?? ""}`);
+        setError(`${t("refund.notEligible")}: ${refusalText(q, t)}`);
         return;
       }
       const yes = await confirm({

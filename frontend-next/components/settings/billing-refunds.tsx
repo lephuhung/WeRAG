@@ -22,11 +22,12 @@ import {
   type Refund,
   type RefundQuote,
 } from "@/lib/api/billing-refund";
-import { RefundBreakdownView, RefundOutcome, RefundStatusPill, RefundThread, refundErrorText } from "@/components/billing/refund-parts";
+import { RefundBreakdownView, RefundOutcome, RefundStatusPill, RefundThread, refundErrorText, refusalText } from "@/components/billing/refund-parts";
 
 /** A paid plan order can be asked for a refund (the server decides). */
 export function refundableOrder(o: UsageOrder): boolean {
-  return o.status === "paid" && (o.kind ?? "plan") === "plan" && o.total_vnd + (o.credit_vnd ?? 0) > 0;
+  const refunded = !!(o as UsageOrder & { refunded_at?: string | null }).refunded_at;
+  return o.status === "paid" && !refunded && (o.kind ?? "plan") === "plan" && o.total_vnd + (o.credit_vnd ?? 0) > 0;
 }
 
 export function RefundRequestDialog({ order, onClose, onDone }: { order: UsageOrder | null; onClose: () => void; onDone: (r: Refund) => void }) {
@@ -63,7 +64,7 @@ export function RefundRequestDialog({ order, onClose, onDone }: { order: UsageOr
       setBusy(false);
     }
   };
-  const refusal = quote && !quote.eligible ? quote.message || t("refund.notEligible") : "";
+  const refusal = quote && !quote.eligible ? refusalText(quote, t) : "";
   return (
     <Modal open title={t("refund.requestTitle", { code: order.order_code })} onClose={onClose} width="560px">
       <div className="space-y-3">
