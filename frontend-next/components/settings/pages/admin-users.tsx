@@ -26,6 +26,7 @@ import type { TenantRole } from "@/lib/api/tenants";
 import { ApiError } from "@/lib/api-client";
 import { formatDate } from "@/lib/datetime";
 import { userErrorMessage } from "@/lib/user-error";
+import { AdminDeleteUserButton } from "@/components/settings/admin-delete-user-button";
 
 const initials = (name: string) =>
   name
@@ -470,6 +471,9 @@ export default function SystemUsers() {
                     >
                       {t("usrp.resetCta")}
                     </button>
+                  )}
+                  {u.id !== meId && (
+                    <AdminDeleteUserButton user={u} disabled={busy} onDeleted={() => void load(q, page)} />
                   )}
                 </div>
               </td>
