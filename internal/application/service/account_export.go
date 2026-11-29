@@ -169,7 +169,8 @@ func (s *AccountExportService) WriteExport(ctx context.Context, userID string, w
 	sessions := []exportSession{}
 	if has("sessions") {
 		if err := db.Table("sessions").
-			Select("id, tenant_id, title, description, parent_session_id, chat_root_id, created_at, updated_at").
+			Select("id, tenant_id, COALESCE(title, '') AS title, COALESCE(description, '') AS description, "+
+				"COALESCE(parent_session_id, '') AS parent_session_id, COALESCE(chat_root_id, '') AS chat_root_id, created_at, updated_at").
 			Where("user_id = ? AND deleted_at IS NULL", userID).
 			Order("created_at").Scan(&sessions).Error; err != nil {
 			return nil, err
@@ -271,7 +272,8 @@ func (s *AccountExportService) writeMessages(
 		for {
 			var rows []row
 			q := db.Table("messages AS m").
-				Select("m.id, m.session_id, m.role, m.content, m.attachments, m.feedback, m.feedback_comment, m.created_at").
+				Select("m.id, m.session_id, COALESCE(m.role, '') AS role, COALESCE(m.content, '') AS content, m.attachments, "+
+					"COALESCE(m.feedback, 0) AS feedback, COALESCE(m.feedback_comment, '') AS feedback_comment, m.created_at").
 				Joins("JOIN sessions s ON s.id = m.session_id").
 				Where("s.user_id = ? AND s.deleted_at IS NULL AND m.deleted_at IS NULL", userID)
 			if lastID != "" {

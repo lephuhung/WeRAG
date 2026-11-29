@@ -413,7 +413,7 @@ func (s *AccountDeletionService) collectFileRefs(ctx context.Context, userID str
 			}
 		})
 	scan("message_artifacts", []string{"url"},
-		"SELECT tenant_id, url FROM message_artifacts WHERE session_id IN ("+ownSessions+")", []any{userID},
+		"SELECT s.tenant_id, a.url FROM message_artifacts a JOIN sessions s ON s.id = a.session_id WHERE s.user_id = ?", []any{userID},
 		func(tid uint64, v []string) { add(tid, v[0]) })
 	scan("messages", []string{"images"},
 		"SELECT s.tenant_id, m.images FROM messages m JOIN sessions s ON s.id = m.session_id WHERE s.user_id = ? AND m.images IS NOT NULL", []any{userID},
