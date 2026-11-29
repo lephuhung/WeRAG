@@ -122,7 +122,7 @@ export function LinkConfirmPanel({
             {!pending && (
               <span className="caption text-muted">
                 {t(`llink.state.${state}` as LocaleKey)}
-                {c.reviewed_by ? ` · ${c.reviewed_by === "auto:matched" ? t("llink.autoReviewer") : c.reviewed_by}` : ""}
+                {c.reviewed_by ? ` · ${c.reviewed_by === "auto:matched" ? t("llink.autoReviewer") : c.reviewed_by_name || c.reviewed_by}` : ""}
               </span>
             )}
             {position && <span className="caption ml-auto tabular-nums text-muted">{position}</span>}

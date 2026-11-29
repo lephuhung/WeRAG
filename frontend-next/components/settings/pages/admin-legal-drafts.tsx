@@ -245,7 +245,9 @@ function DraftCells({
 }) {
   const { t } = useT();
   const label = draftLabel(d);
-  const reviewer = d.approved_by || d.reviewed_by;
+  const reviewer = d.approved_by
+    ? d.approved_by_name || d.approved_by
+    : d.reviewed_by_name || d.reviewed_by;
   return (
     <>
       <td className="px-5 py-3.5 align-middle">

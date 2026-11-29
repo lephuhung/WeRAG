@@ -504,7 +504,9 @@ function PdfPane({
 }) {
   const { t } = useT();
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // h-full: SplitPane puts the left pane in a block `absolute inset-0`
+    // box, where flex-1 alone collapses the iframe to its 150 px default
+    <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="hairline-b flex items-center gap-2 px-3 py-1.5">
         <span className="caption min-w-0 flex-1 truncate text-muted" title={fileName || undefined}>
           {t("ldraft.pdf.title")}

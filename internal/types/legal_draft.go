@@ -102,6 +102,10 @@ func (d *LegalDocumentDraft) Summary() *LegalDraftSummary {
 type LegalDraftItem struct {
 	*LegalDocumentDraft
 	Request *LegalDocumentRequest `json:"request"`
+	// ReviewedByName / ApprovedByName name ReviewedBy / ApprovedBy (the
+	// username, else the email); "" when the id is no user.
+	ReviewedByName string `json:"reviewed_by_name"`
+	ApprovedByName string `json:"approved_by_name"`
 }
 
 // LegalDraftViewer is who opens a draft's editor and from where.

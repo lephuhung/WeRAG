@@ -39,6 +39,9 @@ export interface LegalDraft {
   created_by: string;
   reviewed_by: string;
   approved_by: string;
+  /** Names of reviewed_by / approved_by (username, else email); "" when the id is no user. */
+  reviewed_by_name?: string;
+  approved_by_name?: string;
   approved_at: string | null;
   created_at: string;
   updated_at: string;

@@ -611,7 +611,7 @@ function LinkList({
                   ) : (
                     <span className="caption self-center text-muted">
                       {t(`llink.filter.${c.review_status}` as LocaleKey)}
-                      {c.reviewed_by ? ` · ${c.reviewed_by === "auto:matched" ? t("llink.autoReviewer") : c.reviewed_by}` : ""}
+                      {c.reviewed_by ? ` · ${c.reviewed_by === "auto:matched" ? t("llink.autoReviewer") : c.reviewed_by_name || c.reviewed_by}` : ""}
                     </span>
                   )}
                 </div>

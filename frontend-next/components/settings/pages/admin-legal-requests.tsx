@@ -387,7 +387,7 @@ function RequestCells({
               {t(`lreq.state.${item.status}` as LocaleKey)}
             </span>
             <span className="caption tabular-nums text-muted">
-              {[formatDateTime(item.decided_at, locale), item.decided_by].filter(Boolean).join(" · ")}
+              {[formatDateTime(item.decided_at, locale), item.decided_by_name || item.decided_by].filter(Boolean).join(" · ")}
             </span>
             {draft?.status === "approved" && (
               <span className="badge-pill badge-success inline-block w-fit text-[10px]">

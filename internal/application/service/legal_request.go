@@ -13,6 +13,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 	"github.com/Tencent/WeKnora/internal/vietnamese_legal"
+	"gorm.io/gorm"
 )
 
 // LegalKBNamePrefix starts the names of the public legal KBs: "VBPL –
@@ -163,10 +164,15 @@ func (s *legalRequestService) items(ctx context.Context, rows []*types.LegalDocu
 	if err != nil {
 		logger.Warnf(ctx, "[LegalRequests] requester counts: %v", err)
 	}
+	deciders := make([]string, 0, len(rows))
+	for _, r := range rows {
+		deciders = append(deciders, r.DecidedBy)
+	}
+	names := legalUserNames(ctx, s.feedDB(), deciders...)
 	items := make([]*types.LegalRequestItem, 0, len(rows))
 	for _, r := range rows {
 		item := &types.LegalRequestItem{LegalDocumentRequest: r, KnowledgeParseStatus: parse[r.KnowledgeID],
-			RequesterCount: requesters[r.ID]}
+			RequesterCount: requesters[r.ID], DecidedByName: names[r.DecidedBy]}
 		if r.LegalDocumentID != "" {
 			item.Draft = drafts[r.LegalDocumentID]
 		}
@@ -192,6 +198,14 @@ func (s *legalRequestService) items(ctx context.Context, rows []*types.LegalDocu
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+// feedDB is the legal feed's database handle, nil without a feed.
+func (s *legalRequestService) feedDB() *gorm.DB {
+	if s.feed == nil {
+		return nil
+	}
+	return s.feed.db
 }
 
 func (s *legalRequestService) item(ctx context.Context, row *types.LegalDocumentRequest) (*types.LegalRequestItem, error) {
