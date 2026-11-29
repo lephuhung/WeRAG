@@ -67,18 +67,49 @@ func UsageRefundIsOpen(status string) bool {
 
 // Reasons a refund cannot be computed (details.reason of the 409).
 const (
-	UsageRefundRefusedNotPaid       = "refund_order_not_paid"
-	UsageRefundRefusedKind          = "refund_order_kind"
-	UsageRefundRefusedNothingPaid   = "refund_nothing_paid"
-	UsageRefundRefusedNoSub         = "refund_package_not_active"
-	UsageRefundRefusedNoQuota       = "refund_no_token_quota"
-	UsageRefundRefusedLaterOrder    = "refund_later_order"
-	UsageRefundRefusedPeriodOver    = "refund_period_over"
-	UsageRefundRefusedSeatsAssigned = "refund_seats_assigned"
-	UsageRefundRefusedOpen          = "refund_open"
-	UsageRefundRefusedAlreadyPaid   = "refund_already_refunded"
-	UsageRefundRefusedState         = "refund_wrong_state"
+	UsageRefundRefusedNotPaid     = "refund_order_not_paid"
+	UsageRefundRefusedKind        = "refund_order_kind"
+	UsageRefundRefusedNothingPaid = "refund_nothing_paid"
+	UsageRefundRefusedNoSub       = "refund_package_not_active"
+	UsageRefundRefusedNoQuota     = "refund_no_token_quota"
+	UsageRefundRefusedLaterOrder  = "refund_later_order"
+	UsageRefundRefusedPeriodOver  = "refund_period_over"
+	UsageRefundRefusedOpen        = "refund_open"
+	UsageRefundRefusedAlreadyPaid = "refund_already_refunded"
+	UsageRefundRefusedState       = "refund_wrong_state"
+	// UsageRefundRefusedLegacy: an order paid before orders recorded the
+	// time they bought (period_starts_at): a SuperAdmin handles it by hand.
+	UsageRefundRefusedLegacy = "refund_legacy_order"
+	// UsageRefundRefusedLimit: UsageRefundMaxRequestsPerOrder reached.
+	UsageRefundRefusedLimit = "refund_request_limit"
+	// UsageRefundRefusedPayoutMissing: marking paid needs the bank, the
+	// account number and the holder on file.
+	UsageRefundRefusedPayoutMissing = "refund_payout_missing"
+	// UsageRefundRefusedSelf: a SuperAdmin cannot approve a refund of their
+	// own package (personal, or of a Tổ chức they administer).
+	UsageRefundRefusedSelf = "refund_self_approval"
 )
+
+// UsageRefundMaxRequestsPerOrder bounds the refund requests of one order
+// (rejected and withdrawn ones count).
+const UsageRefundMaxRequestsPerOrder = 3
+
+// UsageRefundPayoutRetentionDays: the payout details of a closed refund
+// (paid, rejected, cancelled) are cleared this long after it closed; the
+// amount and the transfer reference stay.
+const UsageRefundPayoutRetentionDays = 30
+
+// UsageRefundDependent is an add-on or seat order paid on the package after
+// the refunded plan order: it is refunded with it, at the same ratio, since
+// ending the package ends what it bought too. A seat order adds the tokens
+// of its seats for its own time to the quota.
+type UsageRefundDependent struct {
+	OrderID        string `json:"order_id"`
+	OrderCode      string `json:"order_code"`
+	Kind           string `json:"kind"`
+	PaidVND        int64  `json:"paid_vnd"`
+	IncludedTokens int64  `json:"included_tokens"`
+}
 
 // UsageRefundBreakdown is how the amount was computed; the pages show it
 // wherever the amount appears. Paid = TotalVND (transferred) + CreditVND
@@ -93,6 +124,14 @@ type UsageRefundBreakdown struct {
 	PaidVND   int64  `json:"paid_vnd"`
 	TotalVND  int64  `json:"total_vnd"`
 	CreditVND int64  `json:"credit_vnd"`
+	// KeptVND: a renewal paid ahead also paid for part of the current
+	// period (seats added now, add-on time up to the current end); that part
+	// stays in use and is not refunded (left out of PaidVND).
+	KeptVND int64 `json:"kept_vnd,omitempty"`
+	// Dependents: add-on and seat orders refunded with the plan order;
+	// DependentsVND their paid sum (in PaidVND).
+	Dependents    []UsageRefundDependent `json:"dependents,omitempty"`
+	DependentsVND int64                  `json:"dependents_vnd,omitempty"`
 	// The token quota: LimitTokens per LimitPeriod (month|day) × Periods
 	// (months, or calendar days) × Units (seats in seat mode, else 1).
 	LimitTokens    int64  `json:"limit_tokens"`
@@ -106,6 +145,10 @@ type UsageRefundBreakdown struct {
 	// guard counts them.
 	CountedScope   string `json:"counted_scope"`
 	CountedScopeID string `json:"-"`
+	// CountedScopes: every counter scope summed (a personal package is
+	// charged in the person's "user" counters and, in the public portal, in
+	// their "guest" counters).
+	CountedScopes []string `json:"counted_scopes,omitempty"`
 	// UsedRatio = min(used, included) / included.
 	UsedRatio      float64    `json:"used_ratio"`
 	AmountVND      int64      `json:"amount_vnd"`
@@ -180,6 +223,8 @@ type UsageRefund struct {
 	PayoutAccountNo   string     `json:"payout_account_no"   gorm:"type:varchar(64)"`
 	PayoutAccountName string     `json:"payout_account_name" gorm:"type:varchar(128)"`
 	PayoutInfoAt      *time.Time `json:"payout_info_at"`
+	// PayoutSetBy: who gave the payout details last.
+	PayoutSetBy string `json:"payout_set_by,omitempty" gorm:"type:varchar(36)"`
 	// The transfer made outside the system.
 	PaidBy        string     `json:"paid_by,omitempty"   gorm:"type:varchar(36)"`
 	PaidAt        *time.Time `json:"paid_at"`
@@ -235,8 +280,10 @@ type UsageRefundView struct {
 	*UsageRefund
 	ScopeName string `json:"scope_name"`
 	// HeldDays: whole days the amount has been held (approved, not paid).
-	HeldDays int                   `json:"held_days"`
-	Messages []*UsageRefundMessage `json:"messages,omitempty"`
+	HeldDays int `json:"held_days"`
+	// PayoutSetByName names PayoutSetBy.
+	PayoutSetByName string                `json:"payout_set_by_name,omitempty"`
+	Messages        []*UsageRefundMessage `json:"messages,omitempty"`
 }
 
 // UsageRefundSummary is the SuperAdmin dashboard of refunds.

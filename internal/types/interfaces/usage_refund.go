@@ -33,11 +33,19 @@ type UsageRefundRepository interface {
 	AddMessage(ctx context.Context, m *types.UsageRefundMessage) error
 	ListMessages(ctx context.Context, refundID string) ([]*types.UsageRefundMessage, error)
 
-	// SumDayTokens sums the "tokens" day counters of one scope for the
-	// Vietnam days fromDay..toDay (YYYY-MM-DD, both included).
-	SumDayTokens(ctx context.Context, scopeType, scopeID, fromDay, toDay string) (int64, error)
-	// PaidOrdersOfSubscription lists the paid orders applied to a
-	// subscription, oldest paid first.
+	// CountForOrder counts the refunds ever opened for an order.
+	CountForOrder(ctx context.Context, orderID string) (int64, error)
+	// PurgeClosedPayout clears the payout details (refund row and thread
+	// messages) of refunds closed (paid, rejected, cancelled) before
+	// `before`; returns the refunds cleared.
+	PurgeClosedPayout(ctx context.Context, before time.Time) (int64, error)
+
+	// SumDayTokens sums the "tokens" day counters of one scope id under
+	// each of scopeTypes for the Vietnam days fromDay..toDay (YYYY-MM-DD,
+	// both included).
+	SumDayTokens(ctx context.Context, scopeTypes []string, scopeID, fromDay, toDay string) (int64, error)
+	// PaidOrdersOfSubscription lists the paid, not refunded orders applied
+	// to a subscription, oldest paid first.
 	PaidOrdersOfSubscription(ctx context.Context, subscriptionID string) ([]*types.UsageOrder, error)
 	// CapAddonEnds shortens the add-on rights of a subscription that end
 	// after `end` to `end` (a renewal taken back).
@@ -73,4 +81,7 @@ type UsageRefundService interface {
 	Cancel(ctx context.Context, actor types.UsageRefundActor, id string, d types.UsageRefundDecision) (*types.UsageRefundView, error)
 	MarkPaid(ctx context.Context, actor types.UsageRefundActor, id string, p types.UsageRefundPayment) (*types.UsageRefundView, error)
 	PostMessage(ctx context.Context, actor types.UsageRefundActor, id string, in types.UsageRefundMessageInput) (*types.UsageRefundView, error)
+	// PurgeClosedPayoutDetails clears the payout details of refunds closed
+	// more than UsageRefundPayoutRetentionDays ago (background job).
+	PurgeClosedPayoutDetails(ctx context.Context) (int64, error)
 }

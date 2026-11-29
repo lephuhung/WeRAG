@@ -10,6 +10,11 @@
 -- breakdown is the computation (paid, tokens included/used, ratio, amount)
 -- as of the request, then as of the approval.
 --
+-- usage_orders.refund_id / refunded_at: set when a SuperAdmin approves a
+-- refund that takes back what the order bought (the plan order and the
+-- add-on / seat orders refunded with it). The order stays 'paid'; credit
+-- and the refund checks skip refunded orders.
+--
 -- usage_refund_messages: the thread between the requester's side and the
 -- SuperAdmins; a requester's message may carry payout details.
 DO $$ BEGIN RAISE NOTICE '[Migration 000211] Creating usage_refunds, usage_refund_messages'; END $$;
@@ -35,6 +40,7 @@ CREATE TABLE IF NOT EXISTS usage_refunds (
     payout_account_no    VARCHAR(64)  NOT NULL DEFAULT '',
     payout_account_name  VARCHAR(128) NOT NULL DEFAULT '',
     payout_info_at       TIMESTAMP WITH TIME ZONE NULL,
+    payout_set_by        VARCHAR(36)  NOT NULL DEFAULT '',
     paid_by              VARCHAR(36)  NOT NULL DEFAULT '',
     paid_at              TIMESTAMP WITH TIME ZONE NULL,
     transfer_ref         VARCHAR(128) NOT NULL DEFAULT '',
@@ -71,3 +77,6 @@ CREATE TABLE IF NOT EXISTS usage_refund_messages (
 
 CREATE INDEX IF NOT EXISTS idx_usage_refund_messages_refund
     ON usage_refund_messages (refund_id, created_at);
+
+ALTER TABLE usage_orders ADD COLUMN IF NOT EXISTS refund_id VARCHAR(36) NULL;
+ALTER TABLE usage_orders ADD COLUMN IF NOT EXISTS refunded_at TIMESTAMP WITH TIME ZONE NULL;

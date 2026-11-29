@@ -76,7 +76,7 @@ func newRefundEnv(t *testing.T) *refundEnv {
 	}}}
 	now := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC) // 10h00 VN
 	svc := NewUsageRefundService(repository.NewUsageRefundRepository(db), repository.NewUsageBillingRepository(db),
-		planRepo, &refundPlanSvc{repo: planRepo}, users, members, mailTenantRepo{}, notifs, audit, nil).(*usageRefundService)
+		planRepo, &refundPlanSvc{repo: planRepo}, users, members, mailTenantRepo{}, notifs, audit, nil, nil).(*usageRefundService)
 	svc.now = func() time.Time { return now }
 	return &refundEnv{db: db, svc: svc, audit: audit, now: now, notifs: notifs}
 }
@@ -237,17 +237,110 @@ func TestRefundRefusedOrders(t *testing.T) {
 		q, _ := e.svc.Quote(ctx, refundMe, "o1")
 		require.Equal(t, types.UsageRefundRefusedNoSub, q.Reason)
 	})
-	t.Run("a later paid order on the package", func(t *testing.T) {
+	t.Run("a later paid plan order on the package", func(t *testing.T) {
 		e := newRefundEnv(t)
 		e.personal(t, nil)
 		start := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
 		end := types.SubscriptionEndVN(start, 1)
-		e.order(t, "o2", types.UsageScopeUser, "u-me", "sub-me", 99000, start, end, start.Add(time.Hour),
-			func(o *types.UsageOrder) { o.Kind = types.UsageOrderKindAddon })
+		e.order(t, "o2", types.UsageScopeUser, "u-me", "sub-me", 49000, end, types.SubscriptionEndVN(end, 1), start.Add(time.Hour), nil)
 		q, _ := e.svc.Quote(ctx, refundMe, "o1")
 		require.Equal(t, types.UsageRefundRefusedLaterOrder, q.Reason)
 		require.Contains(t, q.Message, "WRO2")
 	})
+	t.Run("legacy order without its period", func(t *testing.T) {
+		e := newRefundEnv(t)
+		e.personal(t, func(o *types.UsageOrder) { o.PeriodStartsAt, o.ResultEndsAt = nil, nil })
+		q, _ := e.svc.Quote(ctx, refundMe, "o1")
+		require.Equal(t, types.UsageRefundRefusedLegacy, q.Reason)
+	})
+}
+
+// A personal package is charged in the person's "user" counters and, in
+// the public portal, in their "guest" counters: both are used tokens.
+func TestRefundCountsPortalTurnsOfAPersonalPackage(t *testing.T) {
+	ctx := context.Background()
+	e := newRefundEnv(t)
+	e.personal(t, nil)
+	e.use(t, types.UsageScopeGuest, "u-me", "2026-11-12", 96_362)
+	e.use(t, types.UsageScopeUser, "u-me", "2026-11-13", 903_638)
+	q, err := e.svc.Quote(ctx, refundMe, "o1")
+	require.NoError(t, err)
+	require.EqualValues(t, 1_000_000, q.Breakdown.UsedTokens)
+	require.EqualValues(t, 36750, q.Breakdown.AmountVND)
+	require.Equal(t, []string{types.UsageScopeUser, types.UsageScopeGuest}, q.Breakdown.CountedScopes)
+
+	// a buyer with no Tổ chức works in the public portal (its hidden tenant,
+	// no role): their own package is theirs to refund
+	guest := types.UsageRefundActor{UserID: "u-me", TenantID: 10012}
+	r, err := e.svc.Request(ctx, guest, "o1", types.UsageRefundRequest{})
+	require.NoError(t, err)
+	list, err := e.svc.ListForScope(ctx, guest, types.UsageScopeUser, "u-me")
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	_, err = e.svc.PostMessage(ctx, guest, r.ID, types.UsageRefundMessageInput{Body: "xin hoàn"})
+	require.NoError(t, err)
+}
+
+// Add-on and seat orders paid on the package after the plan order are
+// refunded with it at the same ratio (a seat order adds its seats' tokens
+// for its own time); approval marks every one refunded, so none counts as
+// paid time again (plan-change credit, the last paid plan order).
+func TestRefundTakesTheAddonAndSeatOrdersWithThePlanOrder(t *testing.T) {
+	ctx := context.Background()
+	e := newRefundEnv(t)
+	e.plan(t, "p", monthTokens4M, types.UsagePlanScopeTenant, types.UsageModeSeat)
+	start := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+	end := types.SubscriptionEndVN(start, 1)
+	e.sub(t, "sub-t", types.UsageScopeTenant, "10003", "p", start, end, 3)
+	e.order(t, "o1", types.UsageScopeTenant, "10003", "sub-t", 98000, start, end, start, func(o *types.UsageOrder) {
+		o.Mode, o.Seats = types.UsageModeSeat, 2
+	})
+	// one seat for the second half of the period (from 25/11 VN)
+	seatStart := types.EndOfDayVN(time.Date(2026, 11, 24, 3, 0, 0, 0, time.UTC))
+	e.order(t, "o2", types.UsageScopeTenant, "10003", "sub-t", 25000, seatStart, end, start.Add(time.Hour), func(o *types.UsageOrder) {
+		o.Kind, o.Seats = types.UsageOrderKindSeats, 1
+	})
+	e.order(t, "o3", types.UsageScopeTenant, "10003", "sub-t", 27000, start, end, start.Add(2*time.Hour), func(o *types.UsageOrder) {
+		o.Kind = types.UsageOrderKindAddon
+	})
+	q, err := e.svc.Quote(ctx, refundAdmin, "o2")
+	require.NoError(t, err)
+	require.Equal(t, types.UsageRefundRefusedKind, q.Reason, "a dependent order goes with its plan order")
+
+	days := int64(types.CalendarDaysVN(start, end))
+	seatTokens := 4_000_000 * int64(types.CalendarDaysVN(seatStart, end)) / days
+	e.use(t, types.UsageScopeTenant, "10003", "2026-11-15", 2_000_000)
+	q, err = e.svc.Quote(ctx, refundAdmin, "o1")
+	require.NoError(t, err)
+	require.True(t, q.Eligible, q.Message)
+	b := q.Breakdown
+	require.Len(t, b.Dependents, 2)
+	require.EqualValues(t, 98000+25000+27000, b.PaidVND)
+	require.EqualValues(t, 8_000_000+seatTokens, b.IncludedTokens)
+	want, _ := proRataRefund(150000, 8_000_000+seatTokens, 2_000_000)
+	require.Equal(t, want, b.AmountVND)
+
+	r, err := e.svc.Request(ctx, refundAdmin, "o1", types.UsageRefundRequest{})
+	require.NoError(t, err)
+	_, err = e.svc.Approve(ctx, refundSuper, r.ID)
+	require.NoError(t, err)
+	var orders []types.UsageOrder
+	require.NoError(t, e.db.Order("id").Find(&orders).Error)
+	for _, o := range orders {
+		require.NotNil(t, o.RefundedAt, o.OrderCode)
+		require.Equal(t, r.ID, *o.RefundID)
+	}
+	// no paid time left on the package for credit or seat pricing
+	billing := &usageBillingService{repo: repository.NewUsageBillingRepository(e.db), now: func() time.Time { return e.now }}
+	var sub types.UsageSubscription
+	require.NoError(t, e.db.Where("id = ?", "sub-t").First(&sub).Error)
+	last, err := billing.lastPaidPlanOrder(ctx, &sub)
+	require.NoError(t, err)
+	require.Nil(t, last)
+	sub.Status = types.UsageSubscriptionActive
+	line, err := billing.planCreditLine(ctx, &sub, "Gói", e.now)
+	require.NoError(t, err)
+	require.EqualValues(t, 0, line.AmountVND, "a refunded order is not credited again")
 }
 
 // The whole flow: request, one open refund per order, approval recomputes
@@ -356,9 +449,11 @@ func TestRefundRejectedOrWithdrawnCanBeAskedAgain(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A renewal paid ahead: its time has not started, nothing of it is used;
-// approval moves the package end back and keeps the earlier paid time,
-// the renewal's add-on time and added seats with it.
+// A renewal paid ahead: its own months have not started; approval moves
+// the package end back and keeps the earlier paid time. What the renewal
+// paid for the current period (seats added now) stays in use and is not
+// refunded; add-on time after the old end goes. The earlier order is
+// refundable afterwards.
 func TestRefundOfARenewalPaidAheadRewindsThePackage(t *testing.T) {
 	ctx := context.Background()
 	e := newRefundEnv(t)
@@ -371,8 +466,11 @@ func TestRefundOfARenewalPaidAheadRewindsThePackage(t *testing.T) {
 		o.Mode, o.Seats = types.UsageModeSeat, 2
 	})
 	priced := 2
-	e.order(t, "o2", types.UsageScopeTenant, "10003", "sub-t", 245000, mid, end, start.Add(48*time.Hour), func(o *types.UsageOrder) {
+	// 5 seats × 49.000 for the next month + 3 added seats for the rest of
+	// this one (proration 40.000), half off with a promo
+	e.order(t, "o2", types.UsageScopeTenant, "10003", "sub-t", 142500, mid, end, start.Add(48*time.Hour), func(o *types.UsageOrder) {
 		o.Mode, o.Seats, o.PricedSeats = types.UsageModeSeat, 5, &priced
+		o.SubtotalVND, o.ProrationVND, o.DiscountVND = 285000, 40000, 142500
 	})
 	addonEnd := end
 	require.NoError(t, e.db.Create(&types.UsageSubscriptionAddon{SubscriptionID: "sub-t", AgentID: "a1", EndsAt: &addonEnd}).Error)
@@ -388,29 +486,29 @@ func TestRefundOfARenewalPaidAheadRewindsThePackage(t *testing.T) {
 	require.Equal(t, types.UsageRefundEndRewind, q.Breakdown.EndMode)
 	require.EqualValues(t, 0, q.Breakdown.UsedTokens)
 	require.EqualValues(t, 5, q.Breakdown.Units)
-	require.EqualValues(t, 20_000_000, q.Breakdown.IncludedTokens)
-	require.EqualValues(t, 245000, q.Breakdown.AmountVND)
+	require.EqualValues(t, 20000, q.Breakdown.KeptVND, "the added seats' proration after the promo stays")
+	require.EqualValues(t, 122500, q.Breakdown.AmountVND)
 
 	r, err := e.svc.Request(ctx, refundAdmin, "o2", types.UsageRefundRequest{})
 	require.NoError(t, err)
-	// five seats assigned: the renewal's three added seats must go first
 	for i := 0; i < 5; i++ {
 		require.NoError(t, e.db.Create(&types.UsageSeat{SubscriptionID: "sub-t", UserID: uuid.NewString()}).Error)
 	}
-	_, err = e.svc.Approve(ctx, refundSuper, r.ID)
-	require.Equal(t, types.UsageRefundRefusedSeatsAssigned, refusalReason(t, err))
-	require.NoError(t, e.db.Exec("DELETE FROM usage_seats WHERE user_id IN (SELECT user_id FROM usage_seats LIMIT 3)").Error)
-
 	r, err = e.svc.Approve(ctx, refundSuper, r.ID)
 	require.NoError(t, err)
 	var sub types.UsageSubscription
 	require.NoError(t, e.db.Where("id = ?", "sub-t").First(&sub).Error)
 	require.Equal(t, types.UsageSubscriptionActive, sub.Status)
 	require.True(t, sub.EndsAt.Equal(mid), "the end goes back to the earlier paid end")
-	require.Equal(t, 2, sub.Seats)
+	require.Equal(t, 5, sub.Seats, "the seats paid for this period stay until then")
 	var addon types.UsageSubscriptionAddon
 	require.NoError(t, e.db.Where("subscription_id = ? AND agent_id = ?", "sub-t", "a1").First(&addon).Error)
-	require.True(t, addon.EndsAt.Equal(mid), "add-on time the renewal added goes too")
+	require.True(t, addon.EndsAt.Equal(mid), "add-on time after the old end goes")
+
+	// no dead end: the earlier order is refundable now
+	q, err = e.svc.Quote(ctx, refundAdmin, "o1")
+	require.NoError(t, err)
+	require.True(t, q.Eligible, q.Message)
 }
 
 func TestRefundAccess(t *testing.T) {
@@ -498,6 +596,15 @@ func TestRefundNotifiesAndAudits(t *testing.T) {
 	_, err = e.svc.PostMessage(ctx, refundSuper, r.ID, types.UsageRefundMessageInput{Body: "Gửi số tài khoản nhé"})
 	require.NoError(t, err)
 	_, err = e.svc.MarkPaid(ctx, refundSuper, r.ID, types.UsageRefundPayment{TransferRef: "FT1"})
+	require.Equal(t, types.UsageRefundRefusedPayoutMissing, refusalReason(t, err))
+	// another admin of the Tổ chức sets the account: the others hear of it
+	v, err := e.svc.PostMessage(ctx, refundAdmin2, r.ID, types.UsageRefundMessageInput{
+		BankName: "BIDV", AccountNo: "123456789", AccountName: "SO TU PHAP"})
+	require.NoError(t, err)
+	require.Equal(t, "admin2", v.PayoutSetByName)
+	_, err = e.svc.MarkPaid(ctx, refundSuper, r.ID, types.UsageRefundPayment{TransferRef: "FT1", TransferredAt: "2026-11-19"})
+	require.Equal(t, "refund_transfer_date_invalid", refusalReason(t, err), "a transfer before the approval")
+	_, err = e.svc.MarkPaid(ctx, refundSuper, r.ID, types.UsageRefundPayment{TransferRef: "FT1"})
 	require.NoError(t, err)
 
 	var actions []types.AuditAction
@@ -507,7 +614,7 @@ func TestRefundNotifiesAndAudits(t *testing.T) {
 		require.Equal(t, r.ID, row.TargetID)
 	}
 	require.Equal(t, []types.AuditAction{types.AuditActionRefundRequested, types.AuditActionRefundApproved,
-		types.AuditActionRefundMessage, types.AuditActionRefundPaid}, actions)
+		types.AuditActionRefundMessage, types.AuditActionRefundMessage, types.AuditActionRefundPaid}, actions)
 
 	// the Tổ chức's admins hear of every step; the one who asked not of
 	// their own request; plain members never
@@ -521,33 +628,116 @@ func TestRefundNotifiesAndAudits(t *testing.T) {
 		}
 		return out
 	}
-	require.Len(t, events("u-admin"), 3)
-	require.Len(t, events("u-admin2"), 4)
+	require.Len(t, events("u-admin"), 4)  // approved, SuperAdmin message, account changed, paid
+	require.Len(t, events("u-admin2"), 4) // requested, approved, SuperAdmin message, paid
+	require.Contains(t, strings.Join(events("u-admin"), "|"), "Tài khoản nhận tiền")
 	require.Empty(t, events("u-member"))
 }
 
-func TestRefundTelegramAlertsKeepAccountNumbersOut(t *testing.T) {
+// Telegram gets no free text and no account: codes, amount, link. A second
+// request of the order the same day is not alerted again.
+func TestRefundTelegramAlertsCarryNoFreeText(t *testing.T) {
 	ctx := context.Background()
 	e := newRefundEnv(t)
 	tg := newTelegramEnv(t)
 	tg.link(t, 501, "admin1")
 	e.svc.alerts = tg.alerts
 	e.personal(t, nil)
-	r, err := e.svc.Request(ctx, refundMe, "o1", types.UsageRefundRequest{Reason: "nhầm gói"})
+	first, err := e.svc.Request(ctx, refundMe, "o1", types.UsageRefundRequest{Reason: "nhầm-gói-bí-mật"})
+	require.NoError(t, err)
+	_, err = e.svc.Cancel(ctx, refundMe, first.ID, types.UsageRefundDecision{})
+	require.NoError(t, err)
+	r, err := e.svc.Request(ctx, refundMe, "o1", types.UsageRefundRequest{Reason: "lần-hai"})
 	require.NoError(t, err)
 	_, err = e.svc.Approve(ctx, refundSuper, r.ID)
 	require.NoError(t, err)
 	_, err = e.svc.PostMessage(ctx, refundMe, r.ID, types.UsageRefundMessageInput{
-		Body: "tài khoản của tôi", BankName: "BIDV", AccountNo: "5210192524", AccountName: "NGUYEN VAN A"})
+		Body: "nội-dung-riêng", BankName: "BIDV", AccountNo: "5210192524", AccountName: "NGUYEN VAN A"})
 	require.NoError(t, err)
 	require.Eventually(t, func() bool { return len(tg.messages(t)) == 2 }, 3*time.Second, 20*time.Millisecond)
-	kinds := map[string]string{}
-	for _, m := range tg.messages(t) {
-		kinds[m.Kind] = m.Text
+	time.Sleep(100 * time.Millisecond)
+	msgs := tg.messages(t)
+	require.Len(t, msgs, 2, "one request alert per order and day")
+	all := ""
+	for _, m := range msgs {
+		all += m.Text
 	}
-	require.Contains(t, kinds[types.TelegramAlertRefundRequested], r.RefundCode)
-	require.Contains(t, kinds[types.TelegramAlertRefundMessage], "thông tin tài khoản")
-	require.NotContains(t, kinds[types.TelegramAlertRefundMessage], "5210192524")
+	require.Contains(t, all, first.RefundCode)
+	require.Contains(t, all, "tài khoản nhận tiền")
+	for _, secret := range []string{"5210192524", "NGUYEN VAN A", "nội-dung-riêng", "nhầm-gói-bí-mật", "lần-hai"} {
+		require.NotContains(t, all, secret)
+	}
+	for _, row := range e.audit.rows {
+		require.NotContains(t, string(row.Details), "nhầm-gói-bí-mật")
+		require.NotContains(t, string(row.Details), "5210192524")
+	}
+}
+
+// At most UsageRefundMaxRequestsPerOrder requests per order.
+func TestRefundRequestLimit(t *testing.T) {
+	ctx := context.Background()
+	e := newRefundEnv(t)
+	e.personal(t, nil)
+	for i := 0; i < types.UsageRefundMaxRequestsPerOrder; i++ {
+		r, err := e.svc.Request(ctx, refundMe, "o1", types.UsageRefundRequest{})
+		require.NoError(t, err)
+		_, err = e.svc.Cancel(ctx, refundMe, r.ID, types.UsageRefundDecision{})
+		require.NoError(t, err)
+	}
+	_, err := e.svc.Request(ctx, refundMe, "o1", types.UsageRefundRequest{})
+	require.Equal(t, types.UsageRefundRefusedLimit, refusalReason(t, err))
+}
+
+// A SuperAdmin cannot approve a refund of a package of theirs; another can.
+func TestRefundSelfApprovalRefused(t *testing.T) {
+	ctx := context.Background()
+	e := newRefundEnv(t)
+	start := time.Date(2026, 11, 10, 3, 0, 0, 0, time.UTC)
+	end := types.SubscriptionEndVN(start, 1)
+	e.plan(t, "pt", monthTokens4M, types.UsagePlanScopeTenant, types.UsageModePool)
+	e.sub(t, "sub-t", types.UsageScopeTenant, "10003", "pt", start, end, 0)
+	e.order(t, "ot", types.UsageScopeTenant, "10003", "sub-t", 99000, start, end, start, nil)
+	r, err := e.svc.Request(ctx, refundAdmin, "ot", types.UsageRefundRequest{})
+	require.NoError(t, err)
+	// u-admin2 administers the Tổ chức (working elsewhere now) and is a SuperAdmin
+	_, err = e.svc.Approve(ctx, types.UsageRefundActor{UserID: "u-admin2", SuperAdmin: true, TenantID: 10000}, r.ID)
+	require.Equal(t, types.UsageRefundRefusedSelf, refusalReason(t, err))
+	_, err = e.svc.Approve(ctx, refundSuper, r.ID)
+	require.NoError(t, err)
+}
+
+// Thirty days after a refund closed its bank details are cleared; amount
+// and transfer reference stay.
+func TestRefundPayoutDetailsPurgedAfterClosing(t *testing.T) {
+	ctx := context.Background()
+	e := newRefundEnv(t)
+	e.personal(t, nil)
+	r, err := e.svc.Request(ctx, refundMe, "o1", types.UsageRefundRequest{})
+	require.NoError(t, err)
+	_, err = e.svc.Approve(ctx, refundSuper, r.ID)
+	require.NoError(t, err)
+	_, err = e.svc.PostMessage(ctx, refundMe, r.ID, types.UsageRefundMessageInput{BankName: "BIDV", AccountNo: "5210192524", AccountName: "A"})
+	require.NoError(t, err)
+	_, err = e.svc.MarkPaid(ctx, refundSuper, r.ID, types.UsageRefundPayment{TransferRef: "FT9"})
+	require.NoError(t, err)
+	e.svc.now = time.Now
+	n, err := e.svc.PurgeClosedPayoutDetails(ctx)
+	require.NoError(t, err)
+	require.Zero(t, n, "not before 30 days")
+	// updated_at is stamped by the database layer with the real clock
+	later := time.Now().AddDate(0, 0, types.UsageRefundPayoutRetentionDays+1)
+	e.svc.now = func() time.Time { return later }
+	n, err = e.svc.PurgeClosedPayoutDetails(ctx)
+	require.NoError(t, err)
+	require.EqualValues(t, 1, n)
+	var got types.UsageRefund
+	require.NoError(t, e.db.Where("id = ?", r.ID).First(&got).Error)
+	require.Empty(t, got.PayoutAccountNo)
+	require.Equal(t, "FT9", got.TransferRef)
+	require.EqualValues(t, 49000, got.AmountVND)
+	var msg types.UsageRefundMessage
+	require.NoError(t, e.db.Where("refund_id = ?", r.ID).First(&msg).Error)
+	require.Empty(t, msg.AccountNo)
 }
 
 func TestProRataRefundBigNumbers(t *testing.T) {

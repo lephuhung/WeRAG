@@ -157,8 +157,10 @@ func (r *usageRefundRepository) ListMessages(ctx context.Context, refundID strin
 	return out, nil
 }
 
-func (r *usageRefundRepository) SumDayTokens(ctx context.Context, scopeType, scopeID, fromDay, toDay string) (int64, error) {
-	if fromDay > toDay {
+func (r *usageRefundRepository) SumDayTokens(
+	ctx context.Context, scopeTypes []string, scopeID, fromDay, toDay string,
+) (int64, error) {
+	if fromDay > toDay || len(scopeTypes) == 0 {
 		return 0, nil
 	}
 	var sum int64
@@ -166,18 +168,47 @@ func (r *usageRefundRepository) SumDayTokens(ctx context.Context, scopeType, sco
 	// of days too
 	err := r.conn(ctx).Model(&types.UsageCounter{}).
 		Select("COALESCE(SUM(value), 0)").
-		Where("scope_type = ? AND scope_id = ? AND metric = ? AND LENGTH(period_key) = 10 AND period_key >= ? AND period_key <= ?",
-			scopeType, scopeID, types.UsageMetricTokens, fromDay, toDay).
+		Where("scope_type IN ? AND scope_id = ? AND metric = ? AND LENGTH(period_key) = 10 AND period_key >= ? AND period_key <= ?",
+			scopeTypes, scopeID, types.UsageMetricTokens, fromDay, toDay).
 		Scan(&sum).Error
 	return sum, err
 }
 
 func (r *usageRefundRepository) PaidOrdersOfSubscription(ctx context.Context, subscriptionID string) ([]*types.UsageOrder, error) {
 	var out []*types.UsageOrder
-	err := r.conn(ctx).Where("status = ? AND (subscription_id = ? OR target_subscription_id = ?)",
+	err := r.conn(ctx).Where("status = ? AND refunded_at IS NULL AND (subscription_id = ? OR target_subscription_id = ?)",
 		types.UsageOrderPaid, subscriptionID, subscriptionID).
 		Order("paid_at, created_at").Find(&out).Error
 	return out, err
+}
+
+func (r *usageRefundRepository) CountForOrder(ctx context.Context, orderID string) (int64, error) {
+	var n int64
+	err := r.conn(ctx).Model(&types.UsageRefund{}).Where("order_id = ?", orderID).Count(&n).Error
+	return n, err
+}
+
+func (r *usageRefundRepository) PurgeClosedPayout(ctx context.Context, before time.Time) (int64, error) {
+	var n int64
+	err := runInTransaction(ctx, r.db, func(ctx context.Context) error {
+		db := r.conn(ctx)
+		closed := db.Model(&types.UsageRefund{}).Select("id").
+			Where("status IN ? AND updated_at < ?",
+				[]string{types.UsageRefundPaid, types.UsageRefundRejected, types.UsageRefundCancelled}, before)
+		if err := db.Model(&types.UsageRefundMessage{}).
+			Where("refund_id IN (?) AND (bank_name <> '' OR account_no <> '' OR account_name <> '')", closed).
+			Updates(map[string]any{"bank_name": "", "account_no": "", "account_name": ""}).Error; err != nil {
+			return err
+		}
+		// updated_at is left alone: it dates the closing
+		res := db.Model(&types.UsageRefund{}).
+			Where("status IN ? AND updated_at < ? AND (payout_bank_name <> '' OR payout_account_no <> '' OR payout_account_name <> '')",
+				[]string{types.UsageRefundPaid, types.UsageRefundRejected, types.UsageRefundCancelled}, before).
+			UpdateColumns(map[string]any{"payout_bank_name": "", "payout_account_no": "", "payout_account_name": ""})
+		n = res.RowsAffected
+		return res.Error
+	})
+	return n, err
 }
 
 func (r *usageRefundRepository) CapAddonEnds(ctx context.Context, subscriptionID string, end time.Time) error {

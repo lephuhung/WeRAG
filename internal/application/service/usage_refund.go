@@ -62,6 +62,7 @@ type usageRefundService struct {
 	notifications interfaces.UserNotificationRepository
 	audit         interfaces.AuditLogService
 	alerts        *TelegramAlerts
+	expiry        *PackageExpiryNotifier
 	now           func() time.Time
 }
 
@@ -77,10 +78,11 @@ func NewUsageRefundService(
 	notifications interfaces.UserNotificationRepository,
 	audit interfaces.AuditLogService,
 	alerts *TelegramAlerts,
+	expiry *PackageExpiryNotifier,
 ) interfaces.UsageRefundService {
 	return &usageRefundService{
 		repo: repo, orders: orders, planRepo: planRepo, plans: plans, users: users, members: members,
-		tenants: tenants, notifications: notifications, audit: audit, alerts: alerts, now: time.Now,
+		tenants: tenants, notifications: notifications, audit: audit, alerts: alerts, expiry: expiry, now: time.Now,
 	}
 }
 
@@ -172,22 +174,59 @@ func proRataRefund(paid, included, used int64) (amount int64, ratio float64) {
 	return n.Int64(), float64(used) / float64(included)
 }
 
-// orderPeriod is the time the order bought.
+// orderPeriod is the time the order bought; ok is false for an order paid
+// before orders recorded it (no PeriodStartsAt / ResultEndsAt).
 func orderPeriod(o *types.UsageOrder) (start, end time.Time, ok bool) {
-	switch {
-	case o.PeriodStartsAt != nil:
-		start = *o.PeriodStartsAt
-	case o.PaidAt != nil:
-		start = *o.PaidAt
-	default:
+	if o.PeriodStartsAt == nil || o.ResultEndsAt == nil {
 		return time.Time{}, time.Time{}, false
 	}
-	if o.ResultEndsAt != nil {
-		end = *o.ResultEndsAt
-	} else {
-		end = types.SubscriptionEndVN(start, max(o.Months, 1))
+	return *o.PeriodStartsAt, *o.ResultEndsAt, o.ResultEndsAt.After(*o.PeriodStartsAt)
+}
+
+// refundCounterScopes are the counter scopes the usage guard charges a
+// package's turns to: the Tổ chức's for an organization package; for a
+// personal one the person's "user" counters and, for turns in the public
+// portal, their "guest" counters (personCounterScope, portalEntitlement).
+func refundCounterScopes(scopeType string) []string {
+	if scopeType == types.UsageScopeTenant {
+		return []string{types.UsageScopeTenant}
 	}
-	return start, end, end.After(start)
+	return []string{types.UsageScopeUser, types.UsageScopeGuest}
+}
+
+// renewalCurrentPart is the list price of what a renewal order paid for the
+// current period rather than for its own months: the seats it added from
+// now to the current end (ProrationVND) and, on its add-on lines, the gap
+// to the current end and the added seats of rights already held. That part
+// is in use and stays when the renewal is refunded.
+func renewalCurrentPart(o *types.UsageOrder) int64 {
+	part := o.ProrationVND
+	for _, l := range o.Addons {
+		part += l.GapVND + l.ExtraUnitsVND
+	}
+	return part
+}
+
+// seatOrderTokens is the token quota a seat order added: its seats for
+// its own time, a month limit prorated by the calendar days of that time
+// against the plan order's days and months.
+func seatOrderTokens(x *types.UsageOrder, limit int64, period string, planStart, planEnd time.Time, planMonths int) (int64, bool) {
+	xs, xe, ok := orderPeriod(x)
+	if !ok {
+		return 0, false
+	}
+	seats := int64(max(x.Seats, 0))
+	days := int64(types.CalendarDaysVN(xs, xe))
+	if period == types.UsagePeriodDay {
+		return limit * seats * days, true
+	}
+	planDays := int64(types.CalendarDaysVN(planStart, planEnd))
+	if planDays <= 0 {
+		return 0, true
+	}
+	n := new(big.Int).Mul(big.NewInt(limit*seats), big.NewInt(days*int64(max(planMonths, 1))))
+	n.Quo(n, big.NewInt(planDays))
+	return n.Int64(), true
 }
 
 // compute works out the refund of o now (nil refusal = eligible).
@@ -196,12 +235,14 @@ func (s *usageRefundService) compute(ctx context.Context, o *types.UsageOrder) (
 	if o.Status != types.UsageOrderPaid {
 		return nil, &refundRefusal{reason: types.UsageRefundRefusedNotPaid, message: "chỉ hoàn tiền được đơn đã thanh toán"}, nil
 	}
+	if o.RefundedAt != nil {
+		return nil, &refundRefusal{reason: types.UsageRefundRefusedAlreadyPaid, message: "đơn này đã được duyệt hoàn tiền"}, nil
+	}
 	if o.Kind != "" && o.Kind != types.UsageOrderKindPlan {
 		return nil, &refundRefusal{reason: types.UsageRefundRefusedKind,
-			message: "đơn mua thêm chỗ hoặc trợ lý chuyên ngành không có hạn mức token riêng nên hệ thống không tự tính được số tiền hoàn"}, nil
+			message: "đơn mua thêm chỗ hoặc trợ lý chuyên ngành được hoàn cùng đơn gói của nó; hãy yêu cầu hoàn tiền đơn gói"}, nil
 	}
-	paid := o.TotalVND + o.CreditVND
-	if paid <= 0 {
+	if o.TotalVND+o.CreditVND <= 0 {
 		return nil, &refundRefusal{reason: types.UsageRefundRefusedNothingPaid, message: "đơn không có số tiền đã trả để hoàn"}, nil
 	}
 	done, err := s.repo.PaidForOrder(ctx, o.ID)
@@ -211,41 +252,59 @@ func (s *usageRefundService) compute(ctx context.Context, o *types.UsageOrder) (
 	if done {
 		return nil, &refundRefusal{reason: types.UsageRefundRefusedAlreadyPaid, message: "đơn này đã được duyệt hoàn tiền"}, nil
 	}
+	start, end, ok := orderPeriod(o)
+	if !ok {
+		return nil, &refundRefusal{reason: types.UsageRefundRefusedLegacy,
+			message: "đơn cũ không ghi thời gian đã mua nên hệ thống không tự tính được; SuperAdmin xử lý thủ công"}, nil
+	}
+	noSub := &refundRefusal{reason: types.UsageRefundRefusedNoSub, message: "gói của đơn không còn hiệu lực"}
 	if o.SubscriptionID == nil || *o.SubscriptionID == "" {
-		return nil, &refundRefusal{reason: types.UsageRefundRefusedNoSub, message: "gói của đơn không còn hiệu lực"}, nil
+		return nil, noSub, nil
 	}
 	sub, err := s.planRepo.GetSubscription(ctx, *o.SubscriptionID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, &refundRefusal{reason: types.UsageRefundRefusedNoSub, message: "gói của đơn không còn hiệu lực"}, nil
+		return nil, noSub, nil
 	}
 	if err != nil {
 		return nil, nil, err
 	}
 	if !sub.IsCurrentAt(now) {
-		return nil, &refundRefusal{reason: types.UsageRefundRefusedNoSub, message: "gói của đơn không còn hiệu lực"}, nil
+		return nil, noSub, nil
 	}
-	start, end, ok := orderPeriod(o)
-	if !ok || !end.After(now) {
+	if !end.After(now) {
 		return nil, &refundRefusal{reason: types.UsageRefundRefusedPeriodOver, message: "thời gian đơn đã mua đã hết"}, nil
 	}
-	// the newest order of the package is refunded first
+	rewind := now.Before(start)
+	// the newest plan order of the package is refunded first; add-on and
+	// seat orders paid after it go with it (ending the package ends them)
 	others, err := s.repo.PaidOrdersOfSubscription(ctx, sub.ID)
 	if err != nil {
 		return nil, nil, err
 	}
-	var later []string
+	var laterPlans, dependentCodes []string
+	var dependents []*types.UsageOrder
 	for _, x := range others {
-		if x.ID == o.ID {
+		if x.ID == o.ID || !paidAfter(x, o) {
 			continue
 		}
-		if paidAfter(x, o) {
-			later = append(later, x.OrderCode)
+		if x.Kind == types.UsageOrderKindAddon || x.Kind == types.UsageOrderKindSeats {
+			dependents = append(dependents, x)
+			dependentCodes = append(dependentCodes, x.OrderCode)
+			continue
 		}
+		laterPlans = append(laterPlans, x.OrderCode)
 	}
-	if len(later) > 0 {
+	if len(laterPlans) > 0 {
 		return nil, &refundRefusal{reason: types.UsageRefundRefusedLaterOrder,
-			message: "gói còn đơn thanh toán sau đơn này (" + strings.Join(later, ", ") + "); hãy hoàn đơn mới nhất trước",
-			details: map[string]any{"order_codes": later}}, nil
+			message: "gói còn đơn gói thanh toán sau đơn này (" + strings.Join(laterPlans, ", ") + "); hãy hoàn đơn mới nhất trước",
+			details: map[string]any{"order_codes": laterPlans}}, nil
+	}
+	if rewind && len(dependents) > 0 {
+		// a renewal paid ahead keeps the current period: add-ons and seats
+		// bought since are priced to the renewed end and cannot be split
+		return nil, &refundRefusal{reason: types.UsageRefundRefusedLaterOrder,
+			message: "gói có đơn mua thêm (" + strings.Join(dependentCodes, ", ") + ") sau đơn gia hạn chưa bắt đầu; SuperAdmin xử lý thủ công",
+			details: map[string]any{"order_codes": dependentCodes}}, nil
 	}
 	limit, period := tokenQuota(sub.EffectiveLimits())
 	if limit <= 0 {
@@ -262,34 +321,56 @@ func (s *usageRefundService) compute(ctx context.Context, o *types.UsageOrder) (
 	}
 	b := &types.UsageRefundBreakdown{
 		OrderID: o.ID, OrderCode: o.OrderCode, PlanName: o.PlanName,
-		PaidVND: paid, TotalVND: o.TotalVND, CreditVND: o.CreditVND,
+		PaidVND: o.TotalVND + o.CreditVND, TotalVND: o.TotalVND, CreditVND: o.CreditVND,
 		LimitTokens: limit, LimitPeriod: period, Periods: periods, Units: units,
 		IncludedTokens: limit * periods * units,
 		PeriodStartsAt: start, PeriodEndsAt: end, SubscriptionID: sub.ID,
 		InvoiceIssued: o.InvoiceIssuedAt != nil, ComputedAt: now,
 	}
 	b.CountedScope, b.CountedScopeID = o.ScopeType, o.ScopeID
-	if now.Before(start) {
-		// a renewal paid ahead: nothing of it used yet
+	b.CountedScopes = refundCounterScopes(o.ScopeType)
+	for _, x := range dependents {
+		d := types.UsageRefundDependent{OrderID: x.ID, OrderCode: x.OrderCode, Kind: x.Kind, PaidVND: x.TotalVND + x.CreditVND}
+		if x.Kind == types.UsageOrderKindSeats {
+			tokens, ok := seatOrderTokens(x, limit, period, start, end, o.Months)
+			if !ok {
+				return nil, &refundRefusal{reason: types.UsageRefundRefusedLegacy,
+					message: "đơn mua thêm chỗ " + x.OrderCode + " không ghi thời gian đã mua; SuperAdmin xử lý thủ công"}, nil
+			}
+			d.IncludedTokens = tokens
+			b.IncludedTokens += tokens
+		}
+		b.Dependents = append(b.Dependents, d)
+		b.DependentsVND += d.PaidVND
+		b.PaidVND += d.PaidVND
+		if x.InvoiceIssuedAt != nil {
+			b.InvoiceIssued = true
+		}
+	}
+	if rewind {
+		// a renewal paid ahead: nothing of its own months used yet; what it
+		// paid for the current period stays
 		b.EndMode = types.UsageRefundEndRewind
-		rewind := start
-		b.RewindTo = &rewind
+		back := start
+		b.RewindTo = &back
 		b.UsedUntil = start
+		b.KeptVND = min(netPaid(o, renewalCurrentPart(o)), b.PaidVND)
+		b.PaidVND -= b.KeptVND
+		if b.PaidVND <= 0 {
+			return nil, &refundRefusal{reason: types.UsageRefundRefusedNothingPaid, message: "đơn không có số tiền đã trả để hoàn"}, nil
+		}
 	} else {
 		b.EndMode = types.UsageRefundEndNow
 		b.UsedUntil = now
-		if end.Before(now) {
-			b.UsedUntil = end
-		}
 		from := types.UsagePeriodKeysAt(start).Day
 		to := types.UsagePeriodKeysAt(b.UsedUntil.Add(-time.Nanosecond)).Day
-		used, err := s.repo.SumDayTokens(ctx, b.CountedScope, b.CountedScopeID, from, to)
+		used, err := s.repo.SumDayTokens(ctx, b.CountedScopes, b.CountedScopeID, from, to)
 		if err != nil {
 			return nil, nil, err
 		}
 		b.UsedTokens = used
 	}
-	b.AmountVND, b.UsedRatio = proRataRefund(paid, b.IncludedTokens, b.UsedTokens)
+	b.AmountVND, b.UsedRatio = proRataRefund(b.PaidVND, b.IncludedTokens, b.UsedTokens)
 	return b, nil, nil
 }
 
@@ -420,6 +501,9 @@ func (s *usageRefundService) views(
 
 func (s *usageRefundService) view(ctx context.Context, a types.UsageRefundActor, r *types.UsageRefund) *types.UsageRefundView {
 	v := &types.UsageRefundView{UsageRefund: r, ScopeName: s.scopeName(ctx, r.ScopeType, r.ScopeID)}
+	if r.PayoutSetBy != "" {
+		v.PayoutSetByName = s.userName(ctx, r.PayoutSetBy)
+	}
 	if r.Status == types.UsageRefundAwaitingPayoutInfo && r.DecidedAt != nil {
 		v.HeldDays = int(s.now().Sub(*r.DecidedAt).Hours() / 24)
 	}
@@ -534,6 +618,7 @@ func (s *usageRefundService) Request(
 		return nil, err
 	}
 	var r *types.UsageRefund
+	firstToday := true
 	err = s.repo.InTransaction(ctx, func(ctx context.Context) error {
 		o, err := s.orders.GetOrderForUpdate(ctx, orderID)
 		if err != nil {
@@ -547,6 +632,21 @@ func (s *usageRefundService) Request(
 			return (&refundRefusal{reason: types.UsageRefundRefusedOpen, message: "đơn đang có yêu cầu hoàn tiền " + open.RefundCode,
 				details: map[string]any{"refund_id": open.ID, "refund_code": open.RefundCode}}).err()
 		}
+		previous, err := s.repo.List(ctx, types.UsageRefundFilter{OrderID: o.ID, Limit: 500})
+		if err != nil {
+			return err
+		}
+		if len(previous) >= types.UsageRefundMaxRequestsPerOrder {
+			return (&refundRefusal{reason: types.UsageRefundRefusedLimit,
+				message: fmt.Sprintf("đơn đã có %d yêu cầu hoàn tiền; hãy liên hệ SuperAdmin", len(previous)),
+				details: map[string]any{"max": types.UsageRefundMaxRequestsPerOrder}}).err()
+		}
+		today := types.UsagePeriodKeysAt(s.now()).Day
+		for _, p := range previous {
+			if types.UsagePeriodKeysAt(p.CreatedAt).Day == today {
+				firstToday = false
+			}
+		}
 		b, refusal, err := s.compute(ctx, o)
 		if err != nil {
 			return err
@@ -554,45 +654,56 @@ func (s *usageRefundService) Request(
 		if refusal != nil {
 			return refusal.err()
 		}
-		code, err := newRefundCode()
-		if err != nil {
-			return err
-		}
 		now := s.now()
 		r = &types.UsageRefund{
-			ID: uuid.New().String(), RefundCode: code, OrderID: o.ID, OrderCode: o.OrderCode,
+			ID: uuid.New().String(), OrderID: o.ID, OrderCode: o.OrderCode,
 			ScopeType: o.ScopeType, ScopeID: o.ScopeID, PlanName: o.PlanName,
 			Status: types.UsageRefundRequested, RequestedBy: a.UserID, ByAdmin: a.SuperAdmin && !ownsScope(a, o.ScopeType, o.ScopeID),
 			Reason: reason, AmountVND: b.AmountVND, Breakdown: *b, CreatedAt: now, UpdatedAt: now,
 		}
-		return s.repo.InTransaction(ctx, func(ctx context.Context) error { return s.repo.Create(ctx, r) })
+		// a code collision is retried (each attempt a savepoint); another
+		// unique violation is the open-refund index: a concurrent request
+		for attempt := 0; ; attempt++ {
+			if r.RefundCode, err = newRefundCode(); err != nil {
+				return err
+			}
+			err = s.repo.InTransaction(ctx, func(ctx context.Context) error { return s.repo.Create(ctx, r) })
+			if err == nil || !isUniqueViolation(err) {
+				return err
+			}
+			if !refundCodeCollision(err) || attempt == 4 {
+				return (&refundRefusal{reason: types.UsageRefundRefusedOpen, message: "đơn đang có yêu cầu hoàn tiền"}).err()
+			}
+		}
 	})
 	if err != nil {
-		if isUniqueViolation(err) {
-			return nil, (&refundRefusal{reason: types.UsageRefundRefusedOpen, message: "đơn đang có yêu cầu hoàn tiền"}).err()
-		}
 		return nil, err
 	}
-	s.auditRefund(ctx, a, types.AuditActionRefundRequested, r, map[string]any{"reason": reason})
+	// the reason stays on the refund row: not in the audit, not in Telegram
+	s.auditRefund(ctx, a, types.AuditActionRefundRequested, r, map[string]any{"amount_vnd": r.AmountVND})
 	s.notifyBuyers(ctx, a, r, "requested", "Đã gửi yêu cầu hoàn tiền "+r.RefundCode,
 		fmt.Sprintf("Yêu cầu hoàn tiền đơn %s đang chờ SuperAdmin duyệt. Số tiền dự tính: %s.", r.OrderCode, formatVND(r.AmountVND)), "")
-	s.alerts.Send(ctx, TelegramAlert{
-		Kind: types.TelegramAlertRefundRequested, Key: "refund_requested:" + r.ID,
-		Title: fmt.Sprintf("Yêu cầu hoàn tiền %s (đơn %s)", r.RefundCode, r.OrderCode),
-		Body:  s.telegramRefundLines(ctx, r, reasonLine(reason)),
-		Link:  refundAdminLink(r),
-	})
+	if firstToday {
+		// one alert per order and Vietnam day: asking again and again does
+		// not page the SuperAdmins each time
+		s.alerts.Send(ctx, TelegramAlert{
+			Kind:  types.TelegramAlertRefundRequested,
+			Key:   "refund_requested:" + r.OrderID + ":" + types.UsagePeriodKeysAt(r.CreatedAt).Day,
+			Title: "Yêu cầu hoàn tiền mới " + r.RefundCode,
+			Body:  telegramRefundLines(r),
+			Link:  refundAdminLink(r),
+		})
+	}
 	return s.detail(ctx, a, r)
 }
 
-func reasonLine(reason string) string {
-	if reason == "" {
-		return ""
-	}
-	return "Lý do: " + reason
+// refundCodeCollision tells a refund_code clash from the open-refund index.
+func refundCodeCollision(err error) bool {
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "refund_code") || strings.Contains(msg, "idx_usage_refunds_code")
 }
 
-// lockOpen locks refund id in the transaction of ctx and checks the actor
+// lockIn locks refund id in the transaction of ctx and checks the actor
 // may see it and that it is in one of states.
 func (s *usageRefundService) lockIn(ctx context.Context, a types.UsageRefundActor, id string, states ...string) (*types.UsageRefund, error) {
 	r, err := s.repo.GetForUpdate(ctx, id)
@@ -611,6 +722,32 @@ func (s *usageRefundService) lockIn(ctx context.Context, a types.UsageRefundActo
 		WithDetails(map[string]any{"reason": types.UsageRefundRefusedState, "status": r.Status})
 }
 
+// ownPackage reports whether the SuperAdmin a is on the buyer side of r:
+// they asked for it themselves, it is their personal package, or they
+// administer the Tổ chức (whichever organization they work in now).
+func (s *usageRefundService) ownPackage(ctx context.Context, a types.UsageRefundActor, r *types.UsageRefund) (bool, error) {
+	if (r.RequestedBy == a.UserID && !r.ByAdmin) || ownsScope(a, r.ScopeType, r.ScopeID) {
+		return true, nil
+	}
+	if r.ScopeType != types.UsageScopeTenant || s.members == nil {
+		return false, nil
+	}
+	id, ok := parseTenantScope(r.ScopeID)
+	if !ok {
+		return false, nil
+	}
+	ms, err := s.members.ListByTenant(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range ms {
+		if m.UserID == a.UserID && m.Status == types.TenantMemberStatusActive && m.Role.IsTenantAdmin() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *usageRefundService) Approve(ctx context.Context, a types.UsageRefundActor, id string) (*types.UsageRefundView, error) {
 	if err := requireSuperAdmin(a); err != nil {
 		return nil, err
@@ -620,6 +757,14 @@ func (s *usageRefundService) Approve(ctx context.Context, a types.UsageRefundAct
 		var err error
 		if r, err = s.lockIn(ctx, a, id, types.UsageRefundRequested); err != nil {
 			return err
+		}
+		own, err := s.ownPackage(ctx, a, r)
+		if err != nil {
+			return err
+		}
+		if own {
+			return apperrors.NewForbiddenError("another SuperAdmin must approve a refund of your own package").
+				WithDetails(map[string]any{"reason": types.UsageRefundRefusedSelf})
 		}
 		if err := s.repo.LockScope(ctx, r.ScopeType, r.ScopeID); err != nil {
 			return err
@@ -636,10 +781,28 @@ func (s *usageRefundService) Approve(ctx context.Context, a types.UsageRefundAct
 		if refusal != nil {
 			return refusal.err()
 		}
-		if err := s.takeBack(ctx, r, o, b); err != nil {
+		now := s.now()
+		if err := s.takeBack(ctx, r, b); err != nil {
 			return err
 		}
-		now := s.now()
+		// the orders no longer count as paid time (credit, later checks)
+		ids := []string{o.ID}
+		for _, d := range b.Dependents {
+			ids = append(ids, d.OrderID)
+		}
+		for _, oid := range ids {
+			x := o
+			if oid != o.ID {
+				if x, err = s.orders.GetOrderForUpdate(ctx, oid); err != nil {
+					return err
+				}
+			}
+			refundID := r.ID
+			x.RefundID, x.RefundedAt = &refundID, &now
+			if err := s.orders.UpdateOrder(ctx, x); err != nil {
+				return err
+			}
+		}
 		r.Status = types.UsageRefundAwaitingPayoutInfo
 		r.AmountVND, r.Breakdown = b.AmountVND, *b
 		r.DecidedBy, r.DecidedAt = a.UserID, &now
@@ -649,18 +812,30 @@ func (s *usageRefundService) Approve(ctx context.Context, a types.UsageRefundAct
 	if err != nil {
 		return nil, err
 	}
+	// the package changed: its expiry notices no longer hold
+	if s.expiry != nil {
+		if _, err := s.expiry.CloseForScope(context.WithoutCancel(ctx), r.ScopeType, r.ScopeID); err != nil {
+			logger.Warnf(ctx, "[Refund] %s: closing expiry notices: %v", r.RefundCode, err)
+		}
+	}
 	s.auditRefund(ctx, a, types.AuditActionRefundApproved, r, map[string]any{
 		"amount_vnd": r.AmountVND, "used_tokens": r.Breakdown.UsedTokens, "included_tokens": r.Breakdown.IncludedTokens,
 		"end_mode": r.Breakdown.EndMode, "subscription_id": r.Breakdown.SubscriptionID, "invoice_issued": r.Breakdown.InvoiceIssued,
+		"dependent_orders": len(r.Breakdown.Dependents),
 	})
+	what := "Gói đã kết thúc."
+	if r.Breakdown.EndMode == types.UsageRefundEndRewind && r.Breakdown.RewindTo != nil {
+		what = "Gói vẫn dùng được đến hết ngày " + formatDateVN(types.LastUsableDayVN(*r.Breakdown.RewindTo)) +
+			" (thời gian đã trả trước đơn gia hạn)."
+	}
 	s.notifyBuyers(ctx, a, r, "approved", "Yêu cầu hoàn tiền "+r.RefundCode+" đã được duyệt",
-		fmt.Sprintf("Số tiền hoàn %s cho đơn %s đang được giữ. Gói đã kết thúc. Hãy gửi số tài khoản nhận tiền trong trao đổi của yêu cầu hoàn tiền.",
-			formatVND(r.AmountVND), r.OrderCode), "")
+		fmt.Sprintf("Số tiền hoàn %s cho đơn %s đang được giữ. %s Hãy gửi tài khoản nhận tiền trong trao đổi của yêu cầu hoàn tiền.",
+			formatVND(r.AmountVND), r.OrderCode, what), "")
 	return s.detail(ctx, a, r)
 }
 
 // takeBack ends what the order bought (see the file comment).
-func (s *usageRefundService) takeBack(ctx context.Context, r *types.UsageRefund, o *types.UsageOrder, b *types.UsageRefundBreakdown) error {
+func (s *usageRefundService) takeBack(ctx context.Context, r *types.UsageRefund, b *types.UsageRefundBreakdown) error {
 	sub, err := s.planRepo.GetSubscription(ctx, b.SubscriptionID)
 	if err != nil {
 		return err
@@ -669,26 +844,18 @@ func (s *usageRefundService) takeBack(ctx context.Context, r *types.UsageRefund,
 	sub.Note = strings.TrimSpace(strings.TrimPrefix(sub.Note+"; hoàn tiền "+r.RefundCode, "; "))
 	switch b.EndMode {
 	case types.UsageRefundEndRewind:
+		// back to the end the earlier orders paid for; the seats and add-on
+		// time the renewal paid for the current period (not refunded,
+		// KeptVND) stay until then, its later add-on time goes
 		end := *b.RewindTo
-		if sub.Mode == types.UsageModeSeat && o.PricedSeats != nil && *o.PricedSeats < sub.Seats {
-			n, err := s.planRepo.CountSeats(ctx, sub.ID)
-			if err != nil {
-				return err
-			}
-			if n > int64(*o.PricedSeats) {
-				return (&refundRefusal{reason: types.UsageRefundRefusedSeatsAssigned,
-					message: fmt.Sprintf("đơn gia hạn đã thêm chỗ: gói đang giao %d chỗ, cần thu hồi bớt về %d chỗ trước khi duyệt", n, *o.PricedSeats),
-					details: map[string]any{"assigned": n, "seats": *o.PricedSeats}}).err()
-			}
-			sub.Seats = *o.PricedSeats
-		}
 		sub.EndsAt = &end
 		if _, err := s.plans.UpdateSubscription(ctx, sub); err != nil {
 			return err
 		}
 		return s.repo.CapAddonEnds(ctx, sub.ID, end)
 	default:
-		// cancelled now: the usage guard stops counting the package at once
+		// cancelled now: the usage guard stops counting the package at once;
+		// seats and add-ons go with it
 		now := s.now()
 		sub.Status = types.UsageSubscriptionCancelled
 		sub.EndsAt = &now
@@ -723,7 +890,7 @@ func (s *usageRefundService) Reject(
 	if err != nil {
 		return nil, err
 	}
-	s.auditRefund(ctx, a, types.AuditActionRefundRejected, r, map[string]any{"reason": reason})
+	s.auditRefund(ctx, a, types.AuditActionRefundRejected, r, nil)
 	s.notifyBuyers(ctx, a, r, "rejected", "Yêu cầu hoàn tiền "+r.RefundCode+" bị từ chối", "Lý do: "+reason, "")
 	return s.detail(ctx, a, r)
 }
@@ -757,7 +924,7 @@ func (s *usageRefundService) Cancel(
 	if err != nil {
 		return nil, err
 	}
-	s.auditRefund(ctx, a, types.AuditActionRefundCancelled, r, map[string]any{"reason": reason, "after_approval": r.DecidedAt != nil})
+	s.auditRefund(ctx, a, types.AuditActionRefundCancelled, r, map[string]any{"after_approval": r.DecidedAt != nil})
 	body := "Yêu cầu hoàn tiền đơn " + r.OrderCode + " đã được hủy."
 	if reason != "" {
 		body += " Lý do: " + reason
@@ -797,15 +964,24 @@ func (s *usageRefundService) MarkPaid(
 	}
 	now := s.now()
 	at, err := parseTransferDate(p.TransferredAt, now)
+	badDate := apperrors.NewBadRequestError("transferred_at must be a date (YYYY-MM-DD) from the approval to today").
+		WithDetails(map[string]any{"reason": "refund_transfer_date_invalid"})
 	if err != nil || at.After(now.Add(24*time.Hour)) {
-		return nil, apperrors.NewBadRequestError("transferred_at must be a date (YYYY-MM-DD), not in the future").
-			WithDetails(map[string]any{"reason": "refund_transfer_date_invalid"})
+		return nil, badDate
 	}
 	var r *types.UsageRefund
 	err = s.repo.InTransaction(ctx, func(ctx context.Context) error {
 		var err error
 		if r, err = s.lockIn(ctx, a, id, types.UsageRefundAwaitingPayoutInfo); err != nil {
 			return err
+		}
+		if !payoutComplete(r) {
+			return apperrors.NewConflictError("the requester has not given the account to pay to yet").
+				WithDetails(map[string]any{"reason": types.UsageRefundRefusedPayoutMissing})
+		}
+		// a transfer is made after the approval: same Vietnam day or later
+		if r.DecidedAt != nil && types.UsagePeriodKeysAt(at).Day < types.UsagePeriodKeysAt(*r.DecidedAt).Day {
+			return badDate
 		}
 		r.Status, r.PaidBy, r.PaidAt, r.TransferRef, r.TransferredAt, r.PaidNote, r.UpdatedAt =
 			types.UsageRefundPaid, a.UserID, &now, ref, &at, note, now
@@ -823,6 +999,11 @@ func (s *usageRefundService) MarkPaid(
 	return s.detail(ctx, a, r)
 }
 
+// payoutComplete: the bank, the account number and the holder are on file.
+func payoutComplete(r *types.UsageRefund) bool {
+	return r.PayoutBankName != "" && r.PayoutAccountNo != "" && r.PayoutAccountName != ""
+}
+
 func (s *usageRefundService) PostMessage(
 	ctx context.Context, a types.UsageRefundActor, id string, in types.UsageRefundMessageInput,
 ) (*types.UsageRefundView, error) {
@@ -833,6 +1014,7 @@ func (s *usageRefundService) PostMessage(
 	role := types.UsageRefundAuthorAdmin
 	m := &types.UsageRefundMessage{ID: uuid.New().String(), RefundID: id, AuthorID: a.UserID, Body: body}
 	var r *types.UsageRefund
+	payoutChanged := false
 	err = s.repo.InTransaction(ctx, func(ctx context.Context) error {
 		var err error
 		if r, err = s.lockIn(ctx, a, id, types.UsageRefundOpenStatuses...); err != nil {
@@ -849,16 +1031,36 @@ func (s *usageRefundService) PostMessage(
 				return err
 			}
 		}
-		if m.Body == "" && !m.HasPayoutInfo() {
+		if m.Body == "" && m.BankName == "" && m.AccountNo == "" && m.AccountName == "" {
 			return apperrors.NewBadRequestError("the message is empty").WithDetails(map[string]any{"reason": "refund_message_empty"})
+		}
+		// the details on file: what was there, each field the message gives
+		// replacing it (a bank or holder alone is kept too)
+		bank, no, holder := r.PayoutBankName, r.PayoutAccountNo, r.PayoutAccountName
+		if m.BankName != "" {
+			bank = m.BankName
+		}
+		if m.AccountNo != "" {
+			no = m.AccountNo
+		}
+		if m.AccountName != "" {
+			holder = m.AccountName
+		}
+		if no != "" && (bank == "" || holder == "") {
+			return apperrors.NewBadRequestError("bank_name and account_name are required with account_no").
+				WithDetails(map[string]any{"reason": "refund_account_incomplete"})
 		}
 		now := s.now()
 		m.CreatedAt = now
 		if err := s.repo.AddMessage(ctx, m); err != nil {
 			return err
 		}
-		if m.HasPayoutInfo() {
-			r.PayoutBankName, r.PayoutAccountNo, r.PayoutAccountName, r.PayoutInfoAt = m.BankName, m.AccountNo, m.AccountName, &now
+		if bank != r.PayoutBankName || no != r.PayoutAccountNo || holder != r.PayoutAccountName {
+			payoutChanged = true
+			r.PayoutBankName, r.PayoutAccountNo, r.PayoutAccountName, r.PayoutSetBy = bank, no, holder, a.UserID
+			if payoutComplete(r) {
+				r.PayoutInfoAt = &now
+			}
 		}
 		r.UpdatedAt = now
 		return s.repo.Update(ctx, r)
@@ -868,28 +1070,51 @@ func (s *usageRefundService) PostMessage(
 	}
 	// the audit row says a message was posted, not what it says
 	s.auditRefund(ctx, a, types.AuditActionRefundMessage, r, map[string]any{
-		"message_id": m.ID, "author_role": role, "payout_info": m.HasPayoutInfo(),
+		"message_id": m.ID, "author_role": role, "payout_changed": payoutChanged,
 	})
 	if role == types.UsageRefundAuthorAdmin {
 		s.notifyBuyers(ctx, a, r, "message", "SuperAdmin trả lời về hoàn tiền "+r.RefundCode, refundSnippet(body, 200), m.ID)
-	} else {
-		extra := "Tin nhắn: " + refundSnippet(body, 300)
-		if m.HasPayoutInfo() {
-			// the account number stays in the app, never in Telegram
-			extra = "Người yêu cầu đã gửi thông tin tài khoản nhận tiền.\n" + extra
-		}
-		s.alerts.Send(ctx, TelegramAlert{
-			Kind: types.TelegramAlertRefundMessage, Key: "refund_message:" + m.ID,
-			Title: fmt.Sprintf("Tin nhắn mới về hoàn tiền %s (đơn %s)", r.RefundCode, r.OrderCode),
-			Body:  s.telegramRefundLines(ctx, r, extra),
-			Link:  refundAdminLink(r),
-		})
+		return s.detail(ctx, a, r)
 	}
+	if payoutChanged {
+		// a changed account is where the money goes: the others on the
+		// buyer side hear of it, with who set it
+		s.notifyBuyers(ctx, a, r, "payout_changed", "Tài khoản nhận tiền hoàn "+r.RefundCode+" đã được cập nhật",
+			fmt.Sprintf("%s đã đặt tài khoản nhận tiền: %s · %s · %s.", s.userName(ctx, a.UserID),
+				r.PayoutBankName, maskAccount(r.PayoutAccountNo), r.PayoutAccountName), m.ID)
+	}
+	title := "Tin nhắn mới về hoàn tiền " + r.RefundCode
+	if payoutChanged {
+		title = "Người yêu cầu đã gửi tài khoản nhận tiền hoàn " + r.RefundCode
+	}
+	// no message text and no account in Telegram: the page has them
+	s.alerts.Send(ctx, TelegramAlert{
+		Kind: types.TelegramAlertRefundMessage, Key: "refund_message:" + m.ID,
+		Title: title, Body: telegramRefundLines(r), Link: refundAdminLink(r),
+	})
 	return s.detail(ctx, a, r)
 }
 
+// maskAccount keeps the last 4 characters of an account number.
+func maskAccount(no string) string {
+	if len(no) <= 4 {
+		return no
+	}
+	return strings.Repeat("•", len(no)-4) + no[len(no)-4:]
+}
+
+func (s *usageRefundService) userName(ctx context.Context, id string) string {
+	if s.users != nil {
+		if u, err := s.users.GetUserByID(ctx, id); err == nil && u != nil {
+			return userLabel(u)
+		}
+	}
+	return id
+}
+
 // payoutFields validates the optional payout details of a requester's
-// message: an account number needs the bank and the holder's name.
+// message (each field may come alone; an account number is 4–32 letters
+// and digits, spaces dropped).
 func payoutFields(m *types.UsageRefundMessage, in types.UsageRefundMessageInput) error {
 	bank, err := cleanText(in.BankName, 128, "bank_name")
 	if err != nil {
@@ -900,20 +1125,15 @@ func payoutFields(m *types.UsageRefundMessage, in types.UsageRefundMessageInput)
 		return err
 	}
 	no := strings.Join(strings.Fields(in.AccountNo), "")
-	if no == "" {
-		return nil
-	}
-	if len(no) < 4 || len(no) > 32 {
-		return apperrors.NewBadRequestError("account_no must be 4–32 characters").WithDetails(map[string]any{"reason": "refund_account_invalid"})
-	}
-	for _, c := range no {
-		if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
-			return apperrors.NewBadRequestError("account_no may only contain letters and digits").WithDetails(map[string]any{"reason": "refund_account_invalid"})
+	if no != "" {
+		if len(no) < 4 || len(no) > 32 {
+			return apperrors.NewBadRequestError("account_no must be 4–32 characters").WithDetails(map[string]any{"reason": "refund_account_invalid"})
 		}
-	}
-	if bank == "" || holder == "" {
-		return apperrors.NewBadRequestError("bank_name and account_name are required with account_no").
-			WithDetails(map[string]any{"reason": "refund_account_incomplete"})
+		for _, c := range no {
+			if !(c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') {
+				return apperrors.NewBadRequestError("account_no may only contain letters and digits").WithDetails(map[string]any{"reason": "refund_account_invalid"})
+			}
+		}
 	}
 	m.BankName, m.AccountNo, m.AccountName = bank, no, holder
 	return nil
@@ -935,30 +1155,51 @@ func refundAdminLink(r *types.UsageRefund) string {
 
 func refundBuyerLink() string { return emailBuyPlanPath }
 
-func (s *usageRefundService) telegramRefundLines(ctx context.Context, r *types.UsageRefund, extra ...string) string {
-	who := "Cá nhân "
-	if r.ScopeType == types.UsageScopeTenant {
-		who = "Tổ chức "
-	}
-	b := r.Breakdown
-	lines := []string{
-		who + s.scopeName(ctx, r.ScopeType, r.ScopeID),
-		"Gói: " + r.PlanName,
-		fmt.Sprintf("Đã trả: %s · đã dùng %s/%s token (%.1f%%)", formatVND(b.PaidVND),
-			formatTokenCount(b.UsedTokens), formatTokenCount(b.IncludedTokens), b.UsedRatio*100),
+// telegramRefundLines: the codes and the amount only — no reason, no
+// message, no account (free text and bank details stay in the app).
+func telegramRefundLines(r *types.UsageRefund) string {
+	return strings.Join([]string{
+		"Đơn: " + r.OrderCode,
 		"Số tiền hoàn: " + formatVND(r.AmountVND),
-	}
-	for _, e := range extra {
-		if e != "" {
-			lines = append(lines, e)
-		}
-	}
-	return strings.Join(lines, "\n")
+	}, "\n")
 }
 
-// formatTokenCount writes 1250000 as "1.250.000".
-func formatTokenCount(n int64) string {
-	return strings.TrimSuffix(formatVND(n), " đ")
+// PurgeClosedPayoutDetails clears the payout details of refunds closed more
+// than UsageRefundPayoutRetentionDays ago.
+func (s *usageRefundService) PurgeClosedPayoutDetails(ctx context.Context) (int64, error) {
+	return s.repo.PurgeClosedPayout(ctx, s.now().AddDate(0, 0, -types.UsageRefundPayoutRetentionDays))
+}
+
+// StartRefundPayoutPurge runs PurgeClosedPayoutDetails every interval
+// (first run after a minute); stop ends the loop.
+func StartRefundPayoutPurge(svc interfaces.UsageRefundService, interval time.Duration) (stop func()) {
+	done := make(chan struct{})
+	go func() {
+		timer := time.NewTimer(time.Minute)
+		defer timer.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-timer.C:
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				if n, err := svc.PurgeClosedPayoutDetails(ctx); err != nil {
+					logger.Warnf(ctx, "[Refund] purging payout details: %v", err)
+				} else if n > 0 {
+					logger.Infof(ctx, "[Refund] payout details cleared on %d closed refund(s)", n)
+				}
+				cancel()
+				timer.Reset(interval)
+			}
+		}
+	}()
+	var once bool
+	return func() {
+		if !once {
+			once = true
+			close(done)
+		}
+	}
 }
 
 // refundRecipients: the buyer side (the person; the active admins of the Tổ
