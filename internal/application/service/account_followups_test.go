@@ -50,9 +50,9 @@ type fakeTraceEraser struct {
 	err   error
 }
 
-func (f *fakeTraceEraser) EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (int, int, error) {
+func (f *fakeTraceEraser) EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (int, int, int, error) {
 	f.calls = append(f.calls, eraseCall{userIDs, sessionIDs})
-	return len(userIDs) + len(sessionIDs), len(userIDs) + len(sessionIDs), f.err
+	return len(userIDs) + len(sessionIDs), len(userIDs) + len(sessionIDs), len(userIDs), f.err
 }
 
 // The deleted account's address is freed with its sign-in lock lifted, and

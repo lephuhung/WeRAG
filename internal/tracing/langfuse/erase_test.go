@@ -227,10 +227,15 @@ func TestEraseTracesTransportErrorHasNoQuery(t *testing.T) {
 }
 
 // "tenant:<id>" labels are erased only when an environment separates
-// deployments sharing the project.
+// deployments sharing the project, and only their listings carry the
+// environment filter: user and session ids (UUIDs) are listed unfiltered,
+// so traces recorded before the environment was set are erased too.
 func TestEraseAccountTracesTenantLabelsNeedEnvironment(t *testing.T) {
 	for _, env := range []string{"", "prod"} {
-		f := &fakeLangfuse{byUser: map[string][]string{"u1": {"a"}, "tenant:7": {"b"}}, bySession: map[string][]string{}}
+		f := &fakeLangfuse{
+			byUser:    map[string][]string{"u1": {"a"}, "tenant:7": {"b"}},
+			bySession: map[string][]string{"s1": {"c"}},
+		}
 		srv := httptest.NewServer(f)
 		m, err := Init(Config{
 			Enabled: true, Host: srv.URL, PublicKey: "pk", SecretKey: "sk", Environment: env,
@@ -239,23 +244,25 @@ func TestEraseAccountTracesTenantLabelsNeedEnvironment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		found, _, err := m.EraseAccountTraces(context.Background(), []string{"u1", "tenant:7"}, nil)
+		found, _, labels, err := m.EraseAccountTraces(context.Background(), []string{"u1", "tenant:7"}, []string{"s1"})
 		srv.Close()
 		_ = m.Shutdown(context.Background())
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := 1
+		wantFound, wantLabels := 2, 1
 		if env != "" {
-			want = 2
-			for _, q := range f.queries {
-				if !strings.Contains(q, "environment=prod") {
-					t.Fatalf("list without the environment filter: %s", q)
-				}
-			}
+			wantFound, wantLabels = 3, 2
 		}
-		if found != want {
-			t.Fatalf("env=%q: found %d, want %d (queries %v)", env, found, want, f.queries)
+		if found != wantFound || labels != wantLabels {
+			t.Fatalf("env=%q: found %d labels %d, want %d and %d (queries %v)", env, found, labels, wantFound, wantLabels, f.queries)
+		}
+		for _, q := range f.queries {
+			filtered := strings.Contains(q, "environment=")
+			tenant := strings.Contains(q, "userId=tenant%3A")
+			if filtered != (tenant && env != "") {
+				t.Fatalf("env=%q: listing %q filtered=%v", env, q, filtered)
+			}
 		}
 	}
 }

@@ -157,7 +157,9 @@ type AccountDeletionService struct {
 // label of each organization deleted with it, and those of its deleted
 // chat sessions.
 type AccountTraceEraser interface {
-	EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (found, deleted int, err error)
+	// labels is how many of userIDs were swept (the eraser may drop the
+	// "tenant:<id>" ones, see langfuse.Manager.EraseAccountTraces).
+	EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (found, deleted, labels int, err error)
 }
 
 // The trace erase runs as two persisted asynq sweeps: the first once spans
@@ -756,14 +758,14 @@ func (s *AccountDeletionService) ProcessTraceErase(ctx context.Context, t *asynq
 	for _, id := range p.TenantIDs {
 		labels = append(labels, fmt.Sprintf("tenant:%d", id))
 	}
-	found, deleted, err := s.traces.EraseAccountTraces(ctx, labels, p.SessionIDs)
+	found, deleted, used, err := s.traces.EraseAccountTraces(ctx, labels, p.SessionIDs)
 	if err != nil {
 		logger.Warnf(ctx, "[AccountDelete] trace erase sweep %d of deleted user %s: found=%d deleted=%d, will retry: %v",
 			p.Sweep, p.UserID, found, deleted, err)
 		return err
 	}
 	logger.Infof(ctx, "[AccountDelete] trace erase sweep %d of deleted user %s: found=%d deleted=%d (labels=%d sessions=%d)",
-		p.Sweep, p.UserID, found, deleted, len(labels), len(p.SessionIDs))
+		p.Sweep, p.UserID, found, deleted, used, len(p.SessionIDs))
 	return nil
 }
 

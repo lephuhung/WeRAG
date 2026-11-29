@@ -128,7 +128,10 @@ func (m *Manager) listTraceIDs(ctx context.Context, param, value string, page in
 	q.Set("limit", strconv.Itoa(erasePageLimit))
 	q.Set("fields", "core")
 	q.Set("fromTimestamp", eraseFromTimestamp)
-	if m.cfg.Environment != "" {
+	// only the organization labels repeat across deployments; user and
+	// session ids are UUIDs and are listed unfiltered, so traces recorded
+	// before LANGFUSE_ENVIRONMENT was set are erased too
+	if m.cfg.Environment != "" && param == "userId" && strings.HasPrefix(value, "tenant:") {
 		q.Set("environment", m.cfg.Environment)
 	}
 	body, err := m.publicRequest(ctx, http.MethodGet, "/api/public/traces?"+q.Encode(), nil)
@@ -229,9 +232,10 @@ func pathOnly(path string) string {
 // "tenant:<id>" labels are erased only when LANGFUSE_ENVIRONMENT is set:
 // organization ids are small integers that repeat across deployments, so
 // when several backends (dev, prod) share one Langfuse project only the
-// environment filter keeps a sweep to this deployment's own traces. User
-// and session ids are UUIDs and are erased either way.
-func (m *Manager) EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (found, deleted int, err error) {
+// environment filter (sent on those listings only) keeps a sweep to this
+// deployment's own traces. User and session ids are UUIDs and are listed
+// unfiltered. labels is the number of user-id labels actually swept.
+func (m *Manager) EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []string) (found, deleted, labels int, err error) {
 	if m.Enabled() && m.cfg.Environment == "" {
 		kept := userIDs[:0:0]
 		for _, u := range userIDs {
@@ -245,5 +249,5 @@ func (m *Manager) EraseAccountTraces(ctx context.Context, userIDs, sessionIDs []
 	if res.Truncated && err == nil {
 		err = fmt.Errorf("langfuse: more than %d traces, the rest is left", maxEraseTraces)
 	}
-	return res.Found, res.Deleted, err
+	return res.Found, res.Deleted, len(userIDs), err
 }
