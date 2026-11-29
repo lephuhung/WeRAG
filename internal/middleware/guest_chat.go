@@ -55,6 +55,8 @@ var guestChatRoutes = []guestChatRoute{
 	{http.MethodDelete, []string{"messages", "*", "*"}},
 	{http.MethodPut, []string{"messages", "*", "*", "feedback"}},
 	{http.MethodGet, []string{"sessions", "*", "messages", "*", "export.docx"}},
+	{http.MethodGet, []string{"sessions", "*", "export.docx"}},
+	{http.MethodGet, []string{"sessions", "*", "export.md"}},
 	// the Guest's own uploads (session-scoped attachments)
 	{http.MethodPost, []string{"sessions", "*", "attachments"}},
 	{http.MethodGet, []string{"sessions", "*", "attachments"}},
