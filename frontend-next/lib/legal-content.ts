@@ -51,7 +51,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "3. Xử lý bằng trí tuệ nhân tạo",
         paragraphs: [
-          "Trên dịch vụ weRAG do chúng tôi cung cấp, các mô hình ngôn ngữ, nhận dạng chữ (OCR) và kiểm tra chính tả chạy trên máy chủ do chúng tôi vận hành; chúng tôi không dùng nhà cung cấp AI bên ngoài. Nội dung trò chuyện dùng để huấn luyện (mục 2) chỉ phục vụ mô hình của chính weRAG; nội dung tài liệu của bạn không được bán hay chia sẻ để huấn luyện mô hình của bên khác. Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
+          "Trên dịch vụ weRAG do chúng tôi cung cấp, nhận dạng chữ (OCR), kiểm tra chính tả và một số trợ lý chạy trên máy chủ do chúng tôi vận hành. Các trợ lý cơ bản (Suy luận, Suy luận nâng cao, Soạn thảo văn bản, Trả lời nhanh, Tư vấn doanh nghiệp nhỏ – thuế) dùng mô hình ngôn ngữ của DeepSeek qua API: câu hỏi, lịch sử trò chuyện gần đây và các đoạn tài liệu liên quan được gửi tới máy chủ của DeepSeek ở nước ngoài để tạo câu trả lời, theo điều khoản API của DeepSeek. Nội dung trò chuyện dùng để huấn luyện (mục 2) chỉ phục vụ mô hình của chính weRAG; nội dung tài liệu của bạn không được bán hay chia sẻ để huấn luyện mô hình của bên khác. Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
           "Khi tính năng tìm kiếm web được bật, một câu truy vấn ngắn được tạo từ yêu cầu của bạn (không phải toàn bộ tài liệu) được gửi tới dịch vụ tìm kiếm đã cấu hình.",
         ],
       },
@@ -60,6 +60,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
         bullets: [
           "Trong tổ chức của bạn: theo quyền mà quản trị viên tổ chức thiết lập (ví dụ kho tri thức được chia sẻ).",
           "Nhà cung cấp hạ tầng phục vụ việc vận hành (máy chủ, lưu trữ), theo cam kết bảo mật.",
+          "Nhà cung cấp mô hình AI DeepSeek, chỉ phần nội dung cần để trả lời khi bạn dùng các trợ lý cơ bản (xem mục 3).",
           "Khi pháp luật yêu cầu hoặc theo yêu cầu hợp pháp của cơ quan có thẩm quyền.",
           "Chúng tôi không bán dữ liệu cá nhân.",
         ],
@@ -67,7 +68,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "5. Lưu trữ và bảo mật",
         paragraphs: [
-          "Dữ liệu được lưu trên máy chủ đặt tại Việt Nam, truyền qua kết nối mã hóa HTTPS, phân quyền truy cập theo tổ chức và vai trò, và được sao lưu định kỳ.",
+          "Dữ liệu được lưu trên máy chủ đặt tại Việt Nam (riêng nội dung gửi tới DeepSeek để tạo câu trả lời được xử lý ở nước ngoài, xem mục 3), truyền qua kết nối mã hóa HTTPS, phân quyền truy cập theo tổ chức và vai trò, và được sao lưu định kỳ.",
         ],
       },
       {
@@ -230,7 +231,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "3. AI processing",
         paragraphs: [
-          "On the weRAG service we provide, the language, OCR and spelling models run on servers we operate; we do not use external AI providers. Conversation content used for training (section 2) serves only weRAG's own models; your document content is never sold or shared to train other parties' models. Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
+          "On the weRAG service we provide, OCR, spell checking and some assistants run on servers we operate. The basic assistants (Reasoning, Advanced reasoning, Document drafting, Quick answers, Small-business tax advice) use DeepSeek's language model through its API: your question, recent conversation history and the relevant document passages are sent to DeepSeek's servers outside Vietnam to generate the answer, under DeepSeek's API terms. Conversation content used for training (section 2) serves only weRAG's own models; your document content is never sold or shared to train other parties' models. Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
           "When web search is enabled, a short search query derived from your request (not your whole document) is sent to the configured search service.",
         ],
       },
@@ -239,6 +240,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
         bullets: [
           "Within your organisation, according to the permissions its administrators set (for example shared knowledge bases).",
           "With infrastructure providers that help run the service (servers, storage), under confidentiality obligations.",
+          "With the AI model provider DeepSeek, only the content needed to answer when you use the basic assistants (see section 3).",
           "When required by law or a lawful request from a competent authority.",
           "We do not sell personal data.",
         ],
@@ -246,7 +248,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "5. Storage and security",
         paragraphs: [
-          "Data is stored on servers located in Vietnam, sent over encrypted HTTPS connections, protected by organisation- and role-based access control, and backed up regularly.",
+          "Data is stored on servers located in Vietnam (except the content sent to DeepSeek to generate answers, which is processed abroad — see section 3), sent over encrypted HTTPS connections, protected by organisation- and role-based access control, and backed up regularly.",
         ],
       },
       {
