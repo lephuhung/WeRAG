@@ -674,6 +674,9 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 			"memberships":         memberships,
 			"membership_state":    types.ResolveMembershipState(user.IsSystemAdmin, memberships),
 			"tenant_required":     tenant == nil,
+			// the address is unconfirmed and the next password sign-in
+			// would be refused: the app shows a reminder with a resend
+			"email_verification_pending": h.accountEmail != nil && h.accountEmail.LoginBlockedUnverified(ctx, user),
 			"capabilities": gin.H{
 				"can_create_tenant":      canCreateTenant,
 				"auto_accept_invitation": autoAcceptInvitation,

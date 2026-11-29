@@ -76,10 +76,14 @@ func TestRegisterByInviteSendsActivationMail(t *testing.T) {
 			require.Contains(t, w.Body.String(), `"token":"access"`, "the account still signs in at once")
 			require.NotNil(t, users.req)
 			require.Equal(t, !mailReady, users.req.EmailVerified)
+			require.NotContains(t, w.Body.String(), "email_verification_required",
+				"the page must not mistake the signed-in answer for a refused sign-in")
 			if mailReady {
+				require.Contains(t, w.Body.String(), `"activation_mail_sent":true`, "the page tells the person to open the mail")
 				require.Len(t, sender.sent, 1)
 				require.Contains(t, sender.sent[0].Text, "/verify-email?token=")
 			} else {
+				require.NotContains(t, w.Body.String(), "activation_mail_sent")
 				require.Empty(t, sender.sent)
 			}
 		})
