@@ -17,10 +17,15 @@ import {
   createSystemUser,
   listSystemUsers,
   promoteUserToSystemAdmin,
+  resendSystemUserVerification,
   resetUserPassword,
   revokeSystemAdmin,
+  setSystemUserActive,
+  systemUserStatus,
   updateSystemUserRole,
+  verifySystemUserEmail,
   type SystemAdminUser,
+  type SystemUserStatus,
 } from "@/lib/api/system";
 import type { TenantRole } from "@/lib/api/tenants";
 import { ApiError } from "@/lib/api-client";
@@ -48,6 +53,38 @@ const ROLE_BADGE_STYLES: Record<TenantRole, string> = {
 
 /* Page size of the user list — the API is offset/limit based. */
 const USERS_PAGE_SIZE = 200;
+
+const STATUS_FILTERS: ("" | SystemUserStatus)[] = ["", "active", "unverified", "disabled"];
+
+const STATUS_LABEL_KEYS = {
+  active: "usrp.statusActive",
+  unverified: "usrp.statusUnverified",
+  disabled: "usrp.statusDisabled",
+} as const;
+
+const STATUS_BADGE_STYLES: Record<SystemUserStatus, string> = {
+  active: "badge-success",
+  unverified: "badge-warning",
+  disabled: "badge-error",
+};
+
+/* Backend string codes of the account-state endpoints → their own text. */
+const STATUS_ERROR_KEYS = {
+  CANNOT_LOCK_SELF: "usrp.err.lockSelf",
+  LAST_ACTIVE_SUPERADMIN: "usrp.err.lastAdmin",
+  EMAIL_NOT_CONFIGURED: "usrp.err.mailOff",
+  EMAIL_RESEND_TOO_SOON: "usrp.err.tooSoon",
+  EMAIL_ALREADY_VERIFIED: "usrp.err.alreadyVerified",
+  ACCOUNT_LOCKED: "usrp.err.lockedAccount",
+} as const;
+
+function statusErrorKey(e: unknown): (typeof STATUS_ERROR_KEYS)[keyof typeof STATUS_ERROR_KEYS] | null {
+  if (!(e instanceof ApiError) || !e.payload || typeof e.payload !== "object") return null;
+  const code = (e.payload as { code?: unknown }).code;
+  return typeof code === "string" && Object.prototype.hasOwnProperty.call(STATUS_ERROR_KEYS, code)
+    ? STATUS_ERROR_KEYS[code as keyof typeof STATUS_ERROR_KEYS]
+    : null;
+}
 
 /* Three-role segmented pill — click a segment to switch the user's role. */
 function RolePillToggle({
@@ -91,6 +128,7 @@ export default function SystemUsers() {
    * loading row instead of the (still unknown) empty state. */
   const [loaded, setLoaded] = useState(false);
   const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"" | SystemUserStatus>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<SystemAdminUser | null>(null);
@@ -105,6 +143,15 @@ export default function SystemUsers() {
   const [newPassword, setNewPassword] = useState("");
   const [revoking, setRevoking] = useState<SystemAdminUser | null>(null);
   const [promoting, setPromoting] = useState<SystemAdminUser | null>(null);
+  const [locking, setLocking] = useState<SystemAdminUser | null>(null);
+  const [lockReason, setLockReason] = useState("");
+
+  /* The filter is read through a ref so `load` keeps one identity (the
+   * retry / after-action reloads call it with the current filter). */
+  const statusRef = useRef<"" | SystemUserStatus>("");
+  useEffect(() => {
+    statusRef.current = statusFilter;
+  }, [statusFilter]);
 
   const load = useCallback(async (query: string, pageNum: number) => {
     setLoading(true);
@@ -113,6 +160,7 @@ export default function SystemUsers() {
         limit: USERS_PAGE_SIZE,
         offset: (pageNum - 1) * USERS_PAGE_SIZE,
         q: query || undefined,
+        status: statusRef.current || undefined,
       });
       setUsers(res.users ?? []);
       setTotal(res.total ?? 0);
@@ -134,12 +182,12 @@ export default function SystemUsers() {
     return () => {
       clearTimeout(searchTimer.current);
     };
-  }, [q, page, allowed, load]);
+  }, [q, page, statusFilter, allowed, load]);
 
-  /* A new search always starts on the first page. */
+  /* A new search or filter always starts on the first page. */
   useEffect(() => {
     setPage(1);
-  }, [q]);
+  }, [q, statusFilter]);
 
   useEffect(() => {
     let alive = true;
@@ -170,7 +218,8 @@ export default function SystemUsers() {
       await load(q.trim(), page);
       return true;
     } catch (e) {
-      setError(userErrorMessage(e, t, "usrp.opFailed"));
+      const key = statusErrorKey(e);
+      setError(key ? t(key) : userErrorMessage(e, t, "usrp.opFailed"));
       return false;
     } finally {
       setBusy(false);
@@ -232,6 +281,36 @@ export default function SystemUsers() {
         setPromoting(null);
         toast.success(t("common.saved"));
       }
+    });
+  };
+
+  const submitLock = () => {
+    if (!locking) return;
+    const target = locking;
+    void run(() => setSystemUserActive(target.id, false, lockReason.trim() || undefined)).then((ok) => {
+      if (ok) {
+        setLocking(null);
+        setLockReason("");
+        toast.success(t("usrp.locked"));
+      }
+    });
+  };
+
+  const unlock = (u: SystemAdminUser) => {
+    void run(() => setSystemUserActive(u.id, true)).then((ok) => {
+      if (ok) toast.success(t("usrp.unlocked"));
+    });
+  };
+
+  const verifyEmail = (u: SystemAdminUser) => {
+    void run(() => verifySystemUserEmail(u.id)).then((ok) => {
+      if (ok) toast.success(t("usrp.verified"));
+    });
+  };
+
+  const resendVerification = (u: SystemAdminUser) => {
+    void run(() => resendSystemUserVerification(u.id)).then((ok) => {
+      if (ok) toast.success(t("usrp.resent", { email: u.email }));
     });
   };
 
@@ -325,6 +404,18 @@ export default function SystemUsers() {
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
+        <PillGroup ariaLabel={t("usrp.filterAria")} className="shrink-0">
+          {STATUS_FILTERS.map((f) => (
+            <Pill
+              key={f || "all"}
+              active={statusFilter === f}
+              onClick={() => setStatusFilter(f)}
+              className="px-3 py-1.5 text-[13px]"
+            >
+              {f ? t(STATUS_LABEL_KEYS[f]) : t("usrp.filterAll")}
+            </Pill>
+          ))}
+        </PillGroup>
       </div>
 
       <DataTable
@@ -346,13 +437,13 @@ export default function SystemUsers() {
             ),
             className: "min-w-[280px]",
           },
-          { key: "status", header: t("usrp.colStatus"), className: "w-28" },
+          { key: "status", header: t("usrp.colStatus"), className: "w-44" },
           { key: "created", header: t("usrp.colCreated"), className: "w-32" },
-          { key: "actions", header: t("users.actions"), className: "w-[280px]", align: "right" },
+          { key: "actions", header: t("users.actions"), className: "w-[400px]", align: "right" },
         ]}
         rows={users}
         rowKey={(u) => u.id}
-        minWidth="min-w-[960px]"
+        minWidth="min-w-[1140px]"
         loading={!loaded || loading}
         loadingLabel={t("common.loading")}
         emptyLabel={t("usrp.empty")}
@@ -362,6 +453,7 @@ export default function SystemUsers() {
         }}
         renderRow={(u) => {
           const memberships = sortedMemberships(u);
+          const status = systemUserStatus(u);
           return (
             <>
               <td className="px-5 py-3.5 align-middle">
@@ -413,18 +505,36 @@ export default function SystemUsers() {
                 )}
               </td>
               <td className="px-5 py-3.5 align-middle whitespace-nowrap">
-                <span
-                  className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                    u.is_active ? "text-success" : "text-muted"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      u.is_active ? "bg-success" : "bg-muted-soft"
-                    }`}
-                  />
-                  {u.is_active ? t("mdl.active") : t("mdl.disabled")}
+                <span className={`badge-pill ${STATUS_BADGE_STYLES[status]} text-[10px] normal-case tracking-normal`}>
+                  {t(STATUS_LABEL_KEYS[status])}
                 </span>
+                {status === "unverified" && (
+                  <div className="mt-1.5 flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      className="caption text-info hover:underline disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        verifyEmail(u);
+                      }}
+                      disabled={busy}
+                      title={t("usrp.verifyTip")}
+                    >
+                      {t("usrp.verifyCta")}
+                    </button>
+                    <button
+                      type="button"
+                      className="caption text-info hover:underline disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        resendVerification(u);
+                      }}
+                      disabled={busy}
+                    >
+                      {t("usrp.resendCta")}
+                    </button>
+                  </div>
+                )}
               </td>
               <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                 <span className="caption text-muted">
@@ -469,6 +579,30 @@ export default function SystemUsers() {
                       aria-label={t("usrp.resetCta")}
                     >
                       {t("usrp.resetCta")}
+                    </button>
+                  )}
+                  {u.is_active ? (
+                    <button
+                      className="btn btn-row btn-soft text-error"
+                      onClick={() => {
+                        setLockReason("");
+                        setError("");
+                        setLocking(u);
+                      }}
+                      disabled={busy || u.id === meId}
+                      title={u.id === meId ? t("usrp.lockSelfTip") : t("usrp.lockCta")}
+                      aria-label={t("usrp.lockCta")}
+                    >
+                      {t("usrp.lockCta")}
+                    </button>
+                  ) : (
+                    <button
+                      className="btn btn-row btn-soft"
+                      onClick={() => unlock(u)}
+                      disabled={busy}
+                      aria-label={t("usrp.unlockCta")}
+                    >
+                      {t("usrp.unlockCta")}
                     </button>
                   )}
                 </div>
@@ -700,6 +834,40 @@ export default function SystemUsers() {
           <button className="btn btn-danger" onClick={submitRevoke} disabled={busy}>
             {t("usrp.revokeBtn")}
           </button>
+        </div>
+      </Modal>
+
+      {/* lock confirm */}
+      <Modal
+        open={locking !== null}
+        title={t("usrp.lockTitle", { name: locking?.username ?? "" })}
+        onClose={() => setLocking(null)}
+        width="w-[460px]"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="body-sm text-body">
+            {t("usrp.lockBody", { name: locking?.username ?? "", email: locking?.email ?? "" })}
+          </p>
+          {error && <Notice tone="error">{error}</Notice>}
+          <div>
+            <FieldLabel htmlFor="usrp-lock-reason">{t("usrp.lockReason")}</FieldLabel>
+            <textarea
+              id="usrp-lock-reason"
+              className="input min-h-[72px] py-2"
+              maxLength={500}
+              placeholder={t("usrp.lockReasonPh")}
+              value={lockReason}
+              onChange={(e) => setLockReason(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-3">
+            <button className="btn btn-outline" onClick={() => setLocking(null)}>
+              {t("common.cancel")}
+            </button>
+            <button className="btn btn-danger" onClick={submitLock} disabled={busy}>
+              {t("usrp.lockBtn")}
+            </button>
+          </div>
         </div>
       </Modal>
 
