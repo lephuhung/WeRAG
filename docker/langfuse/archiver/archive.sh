@@ -166,10 +166,7 @@ rewrite_without() {
 	if [[ "$n_del" == 0 ]]; then
 		return 0
 	fi
-	empty_tmp() { # key
-		ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$1")
-			SELECT * FROM $(s3_key_fn "$file") WHERE 0" || log "rewrite $table $day: temporary $1 not emptied"
-	}
+	empty_tmp() { empty_object "$1" "$file"; }
 	# the original, for a restore
 	ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$bak")
 		SELECT * FROM $(s3_key_fn "$file")" || return 1
@@ -210,9 +207,67 @@ rewrite_without() {
 		empty_tmp "$tmp"
 		return 1
 	fi
-	empty_tmp "$tmp"
-	empty_tmp "$bak"
+	# the copies hold the kept rows and the original (erased rows included):
+	# a copy left behind fails the day, so the marker stays pending and the
+	# next run scrubs it (scrub_tmp)
+	empty_tmp "$tmp" || return 1
+	empty_tmp "$bak" || return 1
 	log "rewrote $table $day without $n_del rows of erased traces ($n_new rows kept)"
+}
+
+# empty_object key schema-key: overwrites the object with an empty Parquet
+# file of schema-key's columns, then checks it is empty. Fails (logged) when
+# it cannot.
+empty_object() {
+	local nullable="--schema_inference_make_columns_nullable=auto" broken="" n
+	# ARCHIVE_TEST_BREAK_EMPTY (test-reexport.sh only) makes this fail
+	if [[ -n "${ARCHIVE_TEST_BREAK_EMPTY:-}" ]]; then
+		log "temporary $1 not emptied (test switch)"
+		return 1
+	fi
+	if ! ch --s3_truncate_on_insert=1 $nullable -q "INSERT INTO FUNCTION $(s3_key_fn "$1")
+		SELECT * FROM $(s3_key_fn "$2") WHERE 0"; then
+		log "temporary $1 not emptied"
+		return 1
+	fi
+	n=$(ch -q "SELECT count() FROM $(s3_key_fn "$1")") || n=""
+	if [[ "$n" != 0 ]]; then
+		log "temporary $1 still has ${n:-unreadable} rows"
+		return 1
+	fi
+}
+
+# tmp_with table [ids-subquery]: the temporary objects of the table that
+# hold one of the ids, or any row at all without ids (keys relative to the
+# bucket); fails when unreadable.
+tmp_with() {
+	local glob
+	glob=$(printf "s3(%s, %s, %s, 'Parquet', %s)" \
+		"$(q "${S3_ENDPOINT%/}/$S3_BUCKET/${S3_PREFIX}_reexport/tmp/$1-*.parquet")" "$(q "$S3_ACCESS_KEY")" "$(q "$S3_SECRET_KEY")" \
+		"$(q "${TRACE_COLUMN[$1]} Nullable(String)")")
+	local where=""
+	[[ -n "${2:-}" ]] && where="WHERE ${TRACE_COLUMN[$1]} IN $2"
+	ch --s3_throw_on_zero_files_match=0 -q "SELECT DISTINCT substring(_path, position(_path, '/') + 1) k FROM $glob
+		$where ORDER BY k"
+}
+
+# scrub_tmp table: empties every temporary object of the table that still
+# has rows (copies an earlier run could not empty; the re-export lock is
+# held, so no rewrite is using them).
+scrub_tmp() {
+	local listing key ok=0
+	local -a keys
+	listing=$(tmp_with "$1") || return 1
+	mapfile -t keys <<<"$listing"
+	for key in "${keys[@]}"; do
+		[[ -n "$key" ]] || continue
+		if empty_object "$key" "$key"; then
+			log "scrubbed $key"
+		else
+			ok=1
+		fi
+	done
+	return "$ok"
 }
 
 # The re-export phase holds an exclusive lock, so a manual "reexport" and
@@ -278,8 +333,14 @@ process_reexports_locked() {
 				[[ -n "$day" ]] || continue
 				rewrite_without "$table" "$day" "$ids" || { log "re-export $table $day failed"; ok=0; }
 			done
+			scrub_tmp "$table" || ok=0
+			# the ids are gone from the day files and from every temporary copy
 			if ! listing=$(archive_days_with "$table" "$ids") || [[ -n "$listing" ]]; then
 				log "re-export $marker: $table still holds its traces (${listing:-unreadable})"
+				ok=0
+			fi
+			if ! listing=$(tmp_with "$table" "$ids") || [[ -n "$listing" ]]; then
+				log "re-export $marker: temporary copies of $table still hold its traces (${listing:-unreadable})"
 				ok=0
 			fi
 		done

@@ -127,7 +127,15 @@ expect "traces $D1 restored" "$(archived traces "$D1")" 2
 expect "traces $D3 restored" "$(archived traces "$D3")" 2
 expect "done markers after a broken copy" "$(ch -q "SELECT count() FROM werag_archive.reexport_done")" 0
 
-echo "--- the next run succeeds"
+echo "--- a temporary copy that cannot be emptied keeps the marker pending"
+out=$(archiver reexport -e ARCHIVE_TEST_BREAK_EMPTY=1 2>&1) || true
+echo "$out"
+expect "traces $D1 rewritten" "$(archived traces "$D1")" 1
+expect "done markers while a copy holds the erased rows" "$(ch -q "SELECT count() FROM werag_archive.reexport_done")" 0
+expect "the original copy still holds erased rows" "$(ch -q "SELECT count() > 0 FROM s3($S3/archive/_reexport/tmp/traces-*.parquet', $KEYS, 'Parquet', 'id Nullable(String)') WHERE id IN ('t1', 't3', 't4')")" 1
+case "$out" in *"temporary copies of traces still hold its traces"*) ;; *) fail "the final scan missed the temporary copies" ;; esac
+
+echo "--- the next run succeeds (scrubs the copies)"
 archiver reexport
 expect "traces $D1" "$(archived traces "$D1")" 1
 expect "traces $D1 keeps t2" "$(ch -q "SELECT id FROM s3($S3/archive/traces/dt=$D1/traces.parquet', $KEYS, 'Parquet')")" t2
