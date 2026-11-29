@@ -48,6 +48,8 @@ export function AdminDeleteUserButton({
       if (refusal?.reason === "sole_owner") toast.error(t("usrp.deleteSoleOwner", { tenant: refusal.tenantName ?? "" }));
       else if (refusal?.reason === "sole_admin") toast.error(t("usrp.deleteSoleAdmin", { tenant: refusal.tenantName ?? "" }));
       else if (refusal?.reason === "system_admin") toast.error(t("usrp.deleteSuperTip"));
+      else if (refusal?.reason === "refund_open")
+        toast.error(refusal.tenantName ? t("acctSelf.err.refundOpenOrg", { tenant: refusal.tenantName }) : t("acctSelf.err.refundOpen"));
       else toast.error(userErrorMessage(e, t, "common.error"));
     } finally {
       setBusy(false);

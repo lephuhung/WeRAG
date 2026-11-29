@@ -234,6 +234,13 @@ func deletionError(err error) *errors.AppError {
 		})
 	case stderrors.Is(err, service.ErrAccountDeleteSystemAdmin):
 		return errors.NewForbiddenError(err.Error()).WithDetails(map[string]any{"reason": "system_admin"})
+	case stderrors.Is(err, service.ErrAccountDeleteOpenRefund):
+		details := map[string]any{"reason": "refund_open"}
+		var org *service.AccountDeleteOpenRefundError
+		if stderrors.As(err, &org) {
+			details["tenant_id"], details["tenant_name"] = org.TenantID, org.TenantName
+		}
+		return errors.NewConflictError(err.Error()).WithDetails(details)
 	case stderrors.Is(err, service.ErrAccountNotFound):
 		return errors.NewNotFoundError(err.Error())
 	default:

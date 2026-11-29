@@ -190,6 +190,13 @@ type UsageOrder struct {
 	// ResultEndsAt as what the order bought. nil on older orders.
 	PeriodStartsAt *time.Time `json:"period_starts_at,omitempty"`
 	ResultEndsAt   *time.Time `json:"result_ends_at,omitempty"`
+	// RefundID/RefundedAt: a SuperAdmin approved a refund that took back
+	// what the order bought (usage_refund.go; migration 000211). The order
+	// stays "paid" (the money came in), but it no longer counts as paid
+	// time: plan-change credit, the last paid plan order and the refund
+	// checks skip it.
+	RefundID   *string    `json:"refund_id,omitempty"   gorm:"type:varchar(36)"`
+	RefundedAt *time.Time `json:"refunded_at,omitempty"`
 	// VAT invoice the buyer asked for (usage_billing_invoice.go): details
 	// editable until InvoiceIssuedAt is set by a SuperAdmin.
 	UsageOrderInvoice

@@ -79,6 +79,8 @@ func TelegramAlertKinds() []TelegramAlertKind {
 		{Kind: TelegramAlertOrderExpiring, Group: "billing", Label: "đơn sắp hết hạn thanh toán"},
 		{Kind: TelegramAlertOrderExpired, Group: "billing", Label: "đơn quá hạn đã tự hủy"},
 		{Kind: TelegramAlertOrderPaymentHeld, Group: "billing", Label: "tiền chuyển vào đơn đã đóng"},
+		{Kind: TelegramAlertRefundRequested, Group: "billing", Label: "yêu cầu hoàn tiền mới"},
+		{Kind: TelegramAlertRefundMessage, Group: "billing", Label: "tin nhắn mới về hoàn tiền"},
 		{Kind: UserNotificationAbbreviationPending, Group: "review", Label: "từ viết tắt chờ duyệt", Resolvable: true},
 		{Kind: UserNotificationLegalRequestPending, Group: "review", Label: "văn bản pháp luật người dùng yêu cầu", Resolvable: true},
 		{Kind: UserNotificationLegalDraftReady, Group: "review", Label: "bản OCR chờ duyệt", Resolvable: true},

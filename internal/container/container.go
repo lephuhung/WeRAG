@@ -130,6 +130,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewUsageCounterRepository))
 	must(container.Provide(repository.NewUsagePlanRepository))
 	must(container.Provide(repository.NewUsageBillingRepository))
+	must(container.Provide(repository.NewUsageRefundRepository))
 	must(container.Provide(repository.NewMessageSuggestionRepository))
 	must(container.Provide(repository.NewModelRepository))
 	must(container.Provide(repository.NewUserRepository))
@@ -259,6 +260,9 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewAnswerQualityRepository))
 	must(container.Provide(service.NewLegalRequestNotifier))
 	must(container.Provide(service.NewPackageExpiryNotifier))
+	// refunds of paid orders: computed pro rata to tokens used, held after
+	// a SuperAdmin's approval until marked paid (the system moves no money)
+	must(container.Provide(service.NewUsageRefundService))
 	must(container.Provide(service.NewAbbreviationReviewNotifier))
 	// SuperAdmins' review-queue digests (orders, legal requests, drafts,
 	// links, identities); the order email stays
@@ -540,6 +544,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(startEmailExpiryReminders))
 	must(container.Invoke(startLegalRequestNotices))
 	must(container.Invoke(startPackageExpiryNotices))
+	must(container.Invoke(startRefundPayoutPurge))
 	must(container.Invoke(registerAbbreviationNoticeCleanup))
 
 	// Chat pipeline components for processing chat requests
@@ -630,6 +635,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewTenantUsageHandler))
 	must(container.Provide(handler.NewDocumentLabelHandler))
 	must(container.Provide(handler.NewUsageBillingHandler))
+	must(container.Provide(handler.NewUsageRefundHandler))
 	must(container.Provide(handler.NewEmailHandler))
 	must(container.Provide(handler.NewTelegramAlertHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
@@ -1900,6 +1906,16 @@ func startEmailExpiryReminders(n *service.EmailNotifier, cleaner interfaces.Reso
 	cleaner.RegisterWithName("EmailExpiryReminders", func() error {
 		stop()
 		n.Wait()
+		return nil
+	})
+}
+
+// startRefundPayoutPurge clears, once a day, the bank details of refunds
+// closed more than types.UsageRefundPayoutRetentionDays ago.
+func startRefundPayoutPurge(refunds interfaces.UsageRefundService, cleaner interfaces.ResourceCleaner) {
+	stop := service.StartRefundPayoutPurge(refunds, 24*time.Hour)
+	cleaner.RegisterWithName("RefundPayoutPurge", func() error {
+		stop()
 		return nil
 	})
 }

@@ -29,7 +29,27 @@ var (
 	ErrAccountDeleteSystemAdmin = errors.New("a SuperAdmin account cannot be deleted; revoke the SuperAdmin role first")
 	// ErrAccountNotFound: no live account with this id.
 	ErrAccountNotFound = errors.New("account not found")
+	// ErrAccountDeleteOpenRefund: a refund of the person's own package is
+	// waiting (requested, or approved with money held for them).
+	ErrAccountDeleteOpenRefund = errors.New("đang có yêu cầu hoàn tiền chưa xong")
 )
+
+// AccountDeleteOpenRefundError: an organization the person runs alone (it
+// would be deleted with the account) has a refund not finished yet. It
+// matches ErrAccountDeleteOpenRefund with errors.Is.
+type AccountDeleteOpenRefundError struct {
+	TenantID   uint64
+	TenantName string
+}
+
+func (e *AccountDeleteOpenRefundError) Error() string {
+	return fmt.Sprintf("%s (tổ chức %q)", ErrAccountDeleteOpenRefund.Error(), e.TenantName)
+}
+
+// Is makes errors.Is(err, ErrAccountDeleteOpenRefund) true.
+func (e *AccountDeleteOpenRefundError) Is(target error) bool {
+	return target == ErrAccountDeleteOpenRefund
+}
 
 // AccountDeleteSoleAdminError refuses the deletion of the only Owner, or
 // the only administrator (Owner or Admin), of an organization that still
@@ -222,6 +242,18 @@ func (s *AccountDeletionService) deletableUser(ctx context.Context, db *gorm.DB,
 	if user.IsSystemAdmin {
 		return nil, nil, ErrAccountDeleteSystemAdmin
 	}
+	// money may be owed to the person: the refund must be finished first
+	if db.Migrator().HasTable(&types.UsageRefund{}) {
+		var open int64
+		if err := db.Model(&types.UsageRefund{}).
+			Where("scope_type = ? AND scope_id = ? AND status IN ?", types.UsageScopeUser, userID, types.UsageRefundOpenStatuses).
+			Count(&open).Error; err != nil {
+			return nil, nil, err
+		}
+		if open > 0 {
+			return nil, nil, ErrAccountDeleteOpenRefund
+		}
+	}
 	var memberships []types.TenantMember
 	if err := db.Where("user_id = ? AND status = ?", userID, types.TenantMemberStatusActive).
 		Find(&memberships).Error; err != nil {
@@ -281,6 +313,22 @@ func (s *AccountDeletionService) deletableUser(ctx context.Context, db *gorm.DB,
 			}
 			if otherAdmins == 0 {
 				return nil, nil, &AccountDeleteSoleAdminError{TenantID: tenant.ID, TenantName: tenant.Name}
+			}
+		}
+	}
+	// an organization deleted with the account must not take a refund
+	// still owed to it (requested, or approved with the money held)
+	if len(solo) > 0 && db.Migrator().HasTable(&types.UsageRefund{}) {
+		for _, t := range solo {
+			var open int64
+			if err := db.Model(&types.UsageRefund{}).
+				Where("scope_type = ? AND scope_id = ? AND status IN ?", types.UsageScopeTenant,
+					types.UsageTenantScopeID(t.ID), types.UsageRefundOpenStatuses).
+				Count(&open).Error; err != nil {
+				return nil, nil, err
+			}
+			if open > 0 {
+				return nil, nil, &AccountDeleteOpenRefundError{TenantID: t.ID, TenantName: t.Name}
 			}
 		}
 	}
@@ -585,6 +633,14 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 			"DELETE FROM tenant_invitations WHERE invitee_user_id = ? AND status = ?", []any{userID, string(types.TenantInvitationStatusPending)}},
 		{"kb_invitations", "kb_invitations", []string{"recipient_user_id", "status"},
 			"DELETE FROM kb_invitations WHERE recipient_user_id = ? AND status = ?", []any{userID, string(types.KBInvitationStatusPending)}},
+
+		// refunds: the bank details the person gave go; the amounts and
+		// transfer references stay (accounting)
+		{"usage_refunds", "usage_refunds", []string{"payout_set_by", "payout_account_no"},
+			"UPDATE usage_refunds SET payout_bank_name = '', payout_account_no = '', payout_account_name = '' " +
+				"WHERE (scope_type = 'user' AND scope_id = ?) OR payout_set_by = ?", []any{userID, userID}},
+		{"usage_refund_messages", "usage_refund_messages", []string{"author_id", "account_no"},
+			"UPDATE usage_refund_messages SET bank_name = '', account_no = '', account_name = '' WHERE author_id = ?", []any{userID}},
 
 		// personal choices and feedback
 		{"user_resource_favorites", "user_resource_favorites", []string{"user_id"}, "DELETE FROM user_resource_favorites WHERE user_id = ?", []any{userID}},

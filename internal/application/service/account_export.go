@@ -122,6 +122,14 @@ type AccountExport struct {
 	memory        []types.MemoryItem
 	notifications []types.UserNotification
 	orders        []types.UsageOrder
+	refunds       []exportRefund
+}
+
+// exportRefund is a refund of the person's package or one they asked for,
+// with only their own messages and no SuperAdmin identities.
+type exportRefund struct {
+	types.UsageRefund
+	Messages []types.UsageRefundMessage `json:"messages"`
 }
 
 // WriteExport prepares and writes the export of userID to w (tests and
@@ -141,6 +149,7 @@ func (s *AccountExportService) Prepare(ctx context.Context, userID string) (*Acc
 	exp := &AccountExport{
 		svc: s, memberships: []exportMembership{}, sessions: []exportSession{},
 		memory: []types.MemoryItem{}, notifications: []types.UserNotification{}, orders: []types.UsageOrder{},
+		refunds: []exportRefund{},
 	}
 	if err := db.Where("id = ?", userID).Take(&exp.user).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -182,6 +191,29 @@ func (s *AccountExportService) Prepare(ctx context.Context, userID string) (*Acc
 		if err := db.Where("created_by = ? OR (scope_type = ? AND scope_id = ?)", userID, "user", userID).
 			Order("created_at").Find(&exp.orders).Error; err != nil {
 			return nil, err
+		}
+	}
+	if m.HasTable("usage_refunds") {
+		var rows []types.UsageRefund
+		if err := db.Where("(scope_type = ? AND scope_id = ?) OR requested_by = ?", "user", userID, userID).
+			Order("created_at").Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			// other people: who decided, paid, cancelled; payout details
+			// someone else set
+			r.DecidedBy, r.PaidBy, r.CancelledBy = "", "", ""
+			if r.PayoutSetBy != userID {
+				r.PayoutBankName, r.PayoutAccountNo, r.PayoutAccountName, r.PayoutSetBy = "", "", "", ""
+			}
+			x := exportRefund{UsageRefund: r, Messages: []types.UsageRefundMessage{}}
+			if m.HasTable("usage_refund_messages") {
+				if err := db.Where("refund_id = ? AND author_id = ?", r.ID, userID).
+					Order("created_at").Find(&x.Messages).Error; err != nil {
+					return nil, err
+				}
+			}
+			exp.refunds = append(exp.refunds, x)
 		}
 	}
 	return exp, nil
@@ -241,6 +273,7 @@ func (exp *AccountExport) Write(ctx context.Context, w io.Writer) (*AccountExpor
 		{"memory.json", exp.memory},
 		{"notifications.json", exp.notifications},
 		{"billing_orders.json", exp.orders},
+		{"billing_refunds.json", exp.refunds},
 	} {
 		if err := writeJSON(f.name, f.v); err != nil {
 			return nil, err
@@ -375,6 +408,7 @@ Tệp nén này chứa bản sao dữ liệu gắn với tài khoản của bạ
   memory.json           Những điều trợ lý ghi nhớ về bạn.
   notifications.json    Thông báo trong ứng dụng.
   billing_orders.json   Đơn mua gói cước và thông tin hoá đơn bạn đã nhập.
+  billing_refunds.json  Yêu cầu hoàn tiền của bạn và tin nhắn bạn đã gửi trong đó.
   export_info.json      Thời điểm xuất và số lượng; "truncated": true nghĩa là
                         dữ liệu quá lớn nên một phần tin nhắn đã bị lược bớt.
 
