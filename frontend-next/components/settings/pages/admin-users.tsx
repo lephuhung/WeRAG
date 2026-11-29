@@ -153,7 +153,12 @@ export default function SystemUsers() {
     statusRef.current = statusFilter;
   }, [statusFilter]);
 
+  /* Each load takes a number; an answer that is not the latest one (the
+   * filter or search changed meanwhile) is dropped. */
+  const loadSeq = useRef(0);
+
   const load = useCallback(async (query: string, pageNum: number) => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const res = await listSystemUsers({
@@ -162,15 +167,19 @@ export default function SystemUsers() {
         q: query || undefined,
         status: statusRef.current || undefined,
       });
+      if (seq !== loadSeq.current) return;
       setUsers(res.users ?? []);
       setTotal(res.total ?? 0);
       setError("");
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       if (e instanceof ApiError && e.status === 403) setAllowed(false);
       else setError(userErrorMessage(e, t, "usrp.loadFailed"));
     } finally {
-      setLoading(false);
-      setLoaded(true);
+      if (seq === loadSeq.current) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
   }, []);
 
@@ -354,6 +363,11 @@ export default function SystemUsers() {
     });
 
   const adminCount = users.filter((u) => u.is_system_admin).length;
+  /* Organizations the account being locked administers: their API keys act
+   * as the earliest admin and stop working when that admin is locked. */
+  const lockAdminOrgs = (locking?.memberships ?? [])
+    .filter((m) => m.role === "admin" || m.role === "owner")
+    .map((m) => m.tenant_name);
   const pageCount = Math.max(1, Math.ceil(total / USERS_PAGE_SIZE));
 
   return (
@@ -848,6 +862,11 @@ export default function SystemUsers() {
           <p className="body-sm text-body">
             {t("usrp.lockBody", { name: locking?.username ?? "", email: locking?.email ?? "" })}
           </p>
+          {lockAdminOrgs.length > 0 && (
+            <Notice tone="warning">
+              {t("usrp.lockAdminWarn", { orgs: lockAdminOrgs.join(", ") })}
+            </Notice>
+          )}
           {error && <Notice tone="error">{error}</Notice>}
           <div>
             <FieldLabel htmlFor="usrp-lock-reason">{t("usrp.lockReason")}</FieldLabel>
