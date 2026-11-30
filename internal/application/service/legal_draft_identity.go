@@ -35,6 +35,10 @@ const (
 	legalDraftIdentityDateMissing    = "identity_date_missing"
 )
 
+// legalDraftIdentityKeptAction is the legal_feed_log action of an approval
+// that kept a header disagreeing with the catalogue.
+const legalDraftIdentityKeptAction = "identity_kept"
+
 // legalDraftNotReadyPrefix starts the message of an approval refused for
 // what the text says (the review page then checks the structure again).
 const legalDraftNotReadyPrefix = "chưa duyệt được: "
@@ -62,11 +66,12 @@ var (
 	// "BỘ TÀI CHÍNH Số: 12/2024/TT-BTC": the issuing body in capitals, then the label
 	legalDraftCapsNumberRe = regexp.MustCompile(`^([\p{Lu}\s,.*&\-]{3,120}?)\s(?:LUẬT\s+|Luật\s+)?(?:SỐ|Số|số)\s*[:：.]?\s*` +
 		legalDraftNumberPattern)
-	// a caps prefix naming a document type cites a number ("KẾ HOẠCH THỰC
-	// HIỆN NGHỊ QUYẾT SỐ 18-NQ/TW"), it is not an issuing body
+	// a caps prefix ending in a document type cites a number ("KẾ HOẠCH THỰC
+	// HIỆN NGHỊ QUYẾT SỐ 18-NQ/TW", "KÈM THEO QUYẾT ĐỊNH SỐ"); an issuing
+	// body may hold such words inside ("BỘ KẾ HOẠCH VÀ ĐẦU TƯ Số: …")
 	legalDraftCapsCitesRe = regexp.MustCompile(`(?:NGHỊ\s+QUYẾT|QUYẾT\s+ĐỊNH|NGHỊ\s+ĐỊNH|KẾ\s+HOẠCH|CHỈ\s+THỊ|KẾT\s+LUẬN|` +
-		`HƯỚNG\s+DẪN|THÔNG\s+TƯ|THÔNG\s+BÁO|QUY\s+ĐỊNH|QUY\s+CHẾ|CÔNG\s+VĂN|CHƯƠNG\s+TRÌNH|PHỤ\s+LỤC|KÈM\s+THEO|BAN\s+HÀNH|` +
-		`THỰC\s+HIỆN|LUẬT|PHÁP\s+LỆNH|BÁO\s+CÁO|TỜ\s+TRÌNH|ĐỀ\s+ÁN)`)
+		`HƯỚNG\s+DẪN|THÔNG\s+TƯ|THÔNG\s+BÁO|QUY\s+ĐỊNH|QUY\s+CHẾ|CÔNG\s+VĂN|PHÁP\s+LỆNH|BÁO\s+CÁO|` +
+		`TỜ\s+TRÌNH|HIẾN\s+PHÁP|BỘ\s+LUẬT|LUẬT\s+[\p{Lu}\s]+?)[\s,.]*$`)
 	// "Độc lập - Tự do - Hạnh phúc" of a State header read into the date paragraph
 	legalDraftMottoRe = regexp.MustCompile(`(?i)độc\s+lập\s*-\s*tự\s+do\s*-\s*hạnh\s+phúc`)
 	// "ngày 09 tháng 01 năm 2018"

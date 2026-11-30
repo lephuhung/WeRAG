@@ -1002,6 +1002,21 @@ func (s *LegalDraftService) Approve(ctx context.Context, id string, opts types.L
 	}); err != nil {
 		logger.Warnf(ctx, "[LegalDraft] marking draft %s approved: %v", d.ID, err)
 	}
+	if identityChoice == types.LegalDraftIdentityKeep && report.Identity != nil {
+		// the reviewer approved a header that disagrees with the catalogue:
+		// the report says so (not the earlier blocking one), and the log keeps it
+		s.storeStructure(ctx, d.ID, report)
+		if id := report.Identity; id.NumberMismatch || id.DateMismatch || id.NumberMissing {
+			WriteLegalFeedLog(ctx, s.feed.db, LegalFeedActor{TenantID: caller.TenantID, UserID: caller.UserID, Channel: types.ChannelWeb},
+				LegalFeedEntry{
+					Action: legalDraftIdentityKeptAction, VBPLID: d.LegalDocumentID, KnowledgeID: res.KnowledgeID,
+					KnowledgeBaseID: kb.ID, DocumentNumber: d.DocumentNumber,
+					Reason: "Duyệt bản nháp OCR " + d.ID + ": đầu văn bản khác danh mục, người duyệt chọn giữ nguyên",
+					Detail: map[string]any{"draft_id": d.ID, "user_id": caller.UserID, "text_number": id.TextNumber,
+						"text_date": id.TextDate, "catalogue_number": id.CatalogueNumber, "catalogue_date": id.CatalogueDate},
+				})
+		}
+	}
 	out := &types.LegalDraftApproveResult{Result: res.Result, KnowledgeID: res.KnowledgeID, Articles: articles}
 	if d.RequestID != "" && s.requests != nil {
 		if _, err := s.requests.Decide(ctx, d.RequestID, types.LegalRequestAdded, caller.UserID, LegalDraftApprovedNote,

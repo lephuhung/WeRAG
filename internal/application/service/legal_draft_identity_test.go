@@ -49,7 +49,17 @@ func TestLegalDraftHeaderReading(t *testing.T) {
 		"Số 58-KH/BTGTW":                        "58-KH/BTGTW", // NFD
 		"Số liệu nêu tại Nghị định 12/2024/NĐ-CP": "",
 		"Hướng dẫn thực hiện Quyết định số 12/2024/QĐ-TTg": "",
-		"Sổ: 12/2024/TT-BTC": "",
+		"Sổ: 12/2024/TT-BTC":                                     "",
+		"Hà Nội, ngày 06 tháng 6 năm 2025 Số 163-KL/TW":          "163-KL/TW",
+		"Hà Nội, ngày 06 tháng 6 năm 2025 về việc số 163-KL/TW":  "",
+		"KẾ HOẠCH THỰC HIỆN NGHỊ QUYẾT SỐ 18-NQ/TW":              "",
+		"PHỤ LỤC BAN HÀNH KÈM THEO QUYẾT ĐỊNH SỐ 12/2024/QĐ-TTG": "",
+		"BỘ KẾ HOẠCH VÀ ĐẦU TƯ Số: 05/2024/TT-BKHĐT":             "05/2024/TT-BKHĐT",
+		"ỦY BAN PHÁP LUẬT Số 12/BC-UBPL15":                       "12/BC-UBPL15",
+		"BAN CHỈ ĐẠO THỰC HIỆN ĐỀ ÁN Số 3-KH/BCĐ":                "3-KH/BCĐ",
+		"Số: 12/2024/TTLT-BTC-BKH&ĐT":                            "12/2024/TTLT-BTC-BKH&ĐT",
+		"Số: 03/2024/TT_BTC":                                     "03/2024/TT_BTC",
+		"Số: 66.16/2026/NĐ-CP":                                   "66.16/2026/NĐ-CP",
 	}
 	for in, want := range numbers {
 		if got := legalDraftOwnNumber(in); got != want {
@@ -57,17 +67,26 @@ func TestLegalDraftHeaderReading(t *testing.T) {
 		}
 	}
 	dates := map[string]string{
-		"Hà Nội, ngày 09 tháng 01 năm 2018":                                  "2018-01-09",
-		"Hà Nội ngày 09 tháng 01 năm 2018":                                   "2018-01-09",
-		"Quận 1, ngày 5 tháng 3 năm 2024":                                    "2024-03-05",
-		"TP. Hồ Chí Minh, ngày 5 tháng 3 năm 2024.":                          "2024-03-05",
-		"ngày 5 tháng 3 năm 2024":                                            "2024-03-05",
-		"Số: 12/2024/TT-BTTTT Hà Nội, ngày 5 tháng 3 năm 2024":               "2024-03-05",
-		"ĐẢNG CỘNG SẢN VIỆT NAM Hà Nội, ngày 10 tháng 12 năm 2019":           "2019-12-10",
-		"ngày 03 tháng 02 năm 2020 của Chính phủ quy định chi tiết":          "",
-		"Sửa đổi Nghị định quy định chi tiết Luật, ngày 01 tháng 7 năm 2024": "",
-		"Thực hiện Nghị định 15/2020/NĐ-CP, ngày 03 tháng 02 năm 2020":       "",
-		"Hà Nội, ngày 31 tháng 02 năm 2024":                                  "",
+		"Hà Nội, ngày 09 tháng 01 năm 2018":                                                              "2018-01-09",
+		"Hà Nội ngày 09 tháng 01 năm 2018":                                                               "2018-01-09",
+		"Quận 1, ngày 5 tháng 3 năm 2024":                                                                "2024-03-05",
+		"TP. Hồ Chí Minh, ngày 5 tháng 3 năm 2024.":                                                      "2024-03-05",
+		"ngày 5 tháng 3 năm 2024":                                                                        "2024-03-05",
+		"Số: 12/2024/TT-BTTTT Hà Nội, ngày 5 tháng 3 năm 2024":                                           "2024-03-05",
+		"ĐẢNG CỘNG SẢN VIỆT NAM Hà Nội, ngày 10 tháng 12 năm 2019":                                       "2019-12-10",
+		"ngày 03 tháng 02 năm 2020 của Chính phủ quy định chi tiết":                                      "",
+		"Sửa đổi Nghị định quy định chi tiết Luật, ngày 01 tháng 7 năm 2024":                             "",
+		"Thực hiện Nghị định 15/2020/NĐ-CP, ngày 03 tháng 02 năm 2020":                                   "",
+		"Hà Nội, ngày 31 tháng 02 năm 2024":                                                              "",
+		"Hà Nội, ngày 06 tháng 6 năm 2025 Số 163-KL/TW":                                                  "2025-06-06",
+		"Hà Nội, ngày 01 tháng 3 năm 2025 Báo chí tuyên truyền đại hội":                                  "2025-03-01",
+		"Thành phố Hồ Chí Minh, ngày 5 tháng 3 năm 2024":                                                 "2024-03-05",
+		"tỉnh Hà Giang, ngày 5 tháng 3 năm 2024":                                                         "2024-03-05",
+		"*Hà Nội, ngày 5 tháng 3 năm 2024*":                                                              "2024-03-05",
+		"CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM Độc lập - Tự do - Hạnh phúc Hà Nội, ngày 5 tháng 3 năm 2024": "2024-03-05",
+		"Khoá XII, ngày 25 tháng 10 năm 2017 về công tác cán bộ":                                         "",
+		"Việt Nam ngày 02 tháng 9 năm 1945 đã khai sinh":                                                 "",
+		"Hà Nội, ngày 3 tháng 2 năm 2020 của Chính phủ":                                                  "",
 	}
 	for in, want := range dates {
 		got := ""
