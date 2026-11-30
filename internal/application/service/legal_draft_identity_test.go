@@ -117,7 +117,9 @@ func TestLegalFeedDraftIdentityFixCatalogue(t *testing.T) {
 	}
 	svc.Push = NewLegalPushService(db, svc.feed, svc.kbs, repository.NewLegalRequestRepository(db), nil)
 	ocr := strings.Replace(kl114OCR, "Số 114-KL/TW", "Số 144-KL/TW\n\nHà Nội, ngày 03 tháng 11 năm 2025", 1)
-	svc.OCR = func(context.Context, []byte, string) (string, int, string, error) { return ocr, 2, "vietnamese_legal", nil }
+	svc.OCR = func(context.Context, []byte, string) (string, int, string, error) {
+		return ocr, 2, "vietnamese_legal", nil
+	}
 	res, err := svc.PushFeedDraft(ctx, LegalFeedDraftInput{PDF: []byte("%PDF-1.4\nscan"), FileName: "kl.pdf", Metadata: legalPartyMeta()},
 		LegalFeedActor{EndpointID: "apikey:9"})
 	if err != nil {
@@ -198,7 +200,9 @@ func TestLegalFeedDraftIdentityKeep(t *testing.T) {
 	}
 	svc.Push = NewLegalPushService(db, svc.feed, svc.kbs, repository.NewLegalRequestRepository(db), nil)
 	ocr := strings.Replace(kl114OCR, "Số 114-KL/TW", "Số 114-KL/TW\n\nHà Nội, ngày 03 tháng 11 năm 2025", 1)
-	svc.OCR = func(context.Context, []byte, string) (string, int, string, error) { return ocr, 2, "vietnamese_legal", nil }
+	svc.OCR = func(context.Context, []byte, string) (string, int, string, error) {
+		return ocr, 2, "vietnamese_legal", nil
+	}
 	res, err := svc.PushFeedDraft(ctx, LegalFeedDraftInput{PDF: []byte("%PDF-1.4\nscan"), FileName: "kl.pdf", Metadata: legalPartyMeta()},
 		LegalFeedActor{})
 	if err != nil {

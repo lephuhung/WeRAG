@@ -17,9 +17,9 @@ import (
 
 type fakeLegalDraftService struct {
 	fetched, opened, approvedKB, identity, discarded, status string
-	offset, limit                                  int
-	viewer                                         types.LegalDraftViewer
-	err                                            error
+	offset, limit                                            int
+	viewer                                                   types.LegalDraftViewer
+	err                                                      error
 }
 
 func (f *fakeLegalDraftService) FetchForRequest(_ context.Context, id string) (*types.LegalDocumentDraft, error) {
