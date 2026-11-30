@@ -557,6 +557,14 @@ func WriteLegalFeedLog(ctx context.Context, db *gorm.DB, actor LegalFeedActor, e
 	if db == nil {
 		return
 	}
+	if err := insertLegalFeedLog(ctx, db, actor, e); err != nil {
+		logger.Warnf(ctx, "[LegalFeed] legal_feed_log insert failed (%s %s): %v", e.Action, e.VBPLID, err)
+	}
+}
+
+// insertLegalFeedLog appends one row to legal_feed_log and returns the
+// error (inside a transaction that must not commit without its log row).
+func insertLegalFeedLog(ctx context.Context, db *gorm.DB, actor LegalFeedActor, e LegalFeedEntry) error {
 	var detail any
 	if e.Detail != nil {
 		if b, err := json.Marshal(e.Detail); err == nil && len(b) > 0 {
@@ -568,9 +576,7 @@ func WriteLegalFeedLog(ctx context.Context, db *gorm.DB, actor LegalFeedActor, e
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.Action, e.VBPLID, e.KnowledgeID, e.KnowledgeBaseID, e.DocumentNumber, e.Reason, actor.EndpointID,
 		actor.TenantID, detail, time.Now().UTC()).Error
-	if err != nil {
-		logger.Warnf(ctx, "[LegalFeed] legal_feed_log insert failed (%s %s): %v", e.Action, e.VBPLID, err)
-	}
+	return err
 }
 
 // memoryFileHeader builds a *multipart.FileHeader from bytes, the type

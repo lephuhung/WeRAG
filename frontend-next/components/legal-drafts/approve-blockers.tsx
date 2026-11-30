@@ -9,7 +9,7 @@
 import { IconErrorCircleFilled, IconInfoCircleFilled } from "@/components/icons";
 import { useT, type LocaleKey } from "@/lib/i18n";
 import { approvableStructure, type LegalDraftStructure } from "@/lib/api/legal-drafts";
-import { warningTitle } from "./structure-panel";
+import { warningMessage, warningTitle } from "./structure-panel";
 
 const MAX_LISTED = 5;
 
@@ -73,7 +73,10 @@ export function ApproveBlockers({
           {blocking.slice(0, MAX_LISTED).map((w, i) => (
             <li key={`${w.code}-${i}`} className="text-[12.5px] leading-snug">
               <span className="font-medium text-ink">{warningTitle(w.code, t)}</span>
-              {w.message ? <span className="text-body">: {w.message}</span> : null}
+              {(() => {
+                const msg = warningMessage(w, structure.identity, t);
+                return msg ? <span className="text-body">: {msg}</span> : null;
+              })()}
               {w.paragraph >= 0 && (
                 <button
                   type="button"

@@ -155,6 +155,8 @@ export interface LegalDraftIdentity {
   catalogue_date: string;
   number_mismatch: boolean;
   date_mismatch: boolean;
+  /** No "Số …" line in the header (blocking; "keep" settles it). */
+  number_missing?: boolean;
   /** A legal feed's row (not vbpl.vn): the reviewer may correct it. */
   can_fix_catalogue: boolean;
 }
@@ -247,14 +249,27 @@ export function legalDraftStructure(id: string): Promise<Envelope<LegalDraftStru
 
 /** Converts the draft to HTML and ingests it into the knowledge base. 400
  * (with the reasons) when the structure check does not pass. */
+/** The identity choice with the header values it was made on (the server
+ * refuses it when the text now prints others). */
+export interface LegalDraftIdentityDecision {
+  choice: LegalDraftIdentityChoice;
+  expectedNumber: string;
+  expectedDate: string;
+}
+
 export function approveLegalDraft(
   id: string,
   knowledgeBaseId: string,
-  identity?: LegalDraftIdentityChoice,
+  identity?: LegalDraftIdentityDecision,
 ): Promise<Envelope<LegalDraftApproveResult>> {
   return apiPost(
     `${draftPath(id)}/approve`,
-    { knowledge_base_id: knowledgeBaseId, ...(identity ? { identity } : {}) },
+    {
+      knowledge_base_id: knowledgeBaseId,
+      ...(identity
+        ? { identity: identity.choice, expected_number: identity.expectedNumber, expected_date: identity.expectedDate }
+        : {}),
+    },
     { timeoutMs: 300_000 },
   );
 }

@@ -34,6 +34,52 @@ func identityWarning(r *types.LegalDraftStructure, code string) *types.LegalDraf
 	return nil
 }
 
+func TestLegalDraftHeaderReading(t *testing.T) {
+	numbers := map[string]string{
+		"Số 214 - KH/BKTTW":                       "214-KH/BKTTW",
+		"Số: 12/2024/TT-BTTTT":                    "12/2024/TT-BTTTT",
+		"Số: 05/2024/QĐ–TTg":                      "05/2024/QĐ-TTg",
+		"Số: 12/2024/NĐ - CP":                     "12/2024/NĐ-CP",
+		"SỐ 40-CT/TW":                             "40-CT/TW",
+		"Số 03-QĐi/TW":                            "03-QĐi/TW",
+		"Số 45/KH-UBND":                           "45/KH-UBND",
+		"Luật số: 24/2018/QH14":                   "24/2018/QH14",
+		"Số 17-HD/BTGDVTW-BCĐ":                    "17-HD/BTGDVTW-BCĐ",
+		"BỘ TÀI CHÍNH Số: 12/2024/TT-BTC":         "12/2024/TT-BTC",
+		"Số 58-KH/BTGTW":                        "58-KH/BTGTW", // NFD
+		"Số liệu nêu tại Nghị định 12/2024/NĐ-CP": "",
+		"Hướng dẫn thực hiện Quyết định số 12/2024/QĐ-TTg": "",
+		"Sổ: 12/2024/TT-BTC": "",
+	}
+	for in, want := range numbers {
+		if got := legalDraftOwnNumber(in); got != want {
+			t.Errorf("number %q = %q, want %q", in, got, want)
+		}
+	}
+	dates := map[string]string{
+		"Hà Nội, ngày 09 tháng 01 năm 2018":                                  "2018-01-09",
+		"Hà Nội ngày 09 tháng 01 năm 2018":                                   "2018-01-09",
+		"Quận 1, ngày 5 tháng 3 năm 2024":                                    "2024-03-05",
+		"TP. Hồ Chí Minh, ngày 5 tháng 3 năm 2024.":                          "2024-03-05",
+		"ngày 5 tháng 3 năm 2024":                                            "2024-03-05",
+		"Số: 12/2024/TT-BTTTT Hà Nội, ngày 5 tháng 3 năm 2024":               "2024-03-05",
+		"ĐẢNG CỘNG SẢN VIỆT NAM Hà Nội, ngày 10 tháng 12 năm 2019":           "2019-12-10",
+		"ngày 03 tháng 02 năm 2020 của Chính phủ quy định chi tiết":          "",
+		"Sửa đổi Nghị định quy định chi tiết Luật, ngày 01 tháng 7 năm 2024": "",
+		"Thực hiện Nghị định 15/2020/NĐ-CP, ngày 03 tháng 02 năm 2020":       "",
+		"Hà Nội, ngày 31 tháng 02 năm 2024":                                  "",
+	}
+	for in, want := range dates {
+		got := ""
+		if d, ok := legalDraftDate(in); ok {
+			got = d.Format("2006-01-02")
+		}
+		if got != want {
+			t.Errorf("date %q = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestCheckLegalDraftIdentity(t *testing.T) {
 	header := func(number, date string) []LegalDraftParagraph {
 		return identityParas("[Trang 1]", "BAN CHẤP HÀNH TRUNG ƯƠNG", "BAN KINH TẾ", "*", number, "ĐẢNG CỘNG SẢN VIỆT NAM", date,
@@ -92,8 +138,14 @@ func TestCheckLegalDraftIdentity(t *testing.T) {
 		r := &types.LegalDraftStructure{Ready: true}
 		paras := identityParas("Đề cương tuyên truyền kỷ niệm 110 năm Ngày sinh đồng chí Nguyễn Duy Trinh", "I. KHÁI LƯỢC TIỂU SỬ")
 		checkLegalDraftIdentity(r, paras, identityRow("8871-CV/BTGTW", "2020-07-02", "dangcongsan"), "")
-		if !r.Ready || identityWarning(r, legalDraftIdentityNumberMissing) == nil || identityWarning(r, legalDraftIdentityDateMissing) == nil {
+		if w := identityWarning(r, legalDraftIdentityNumberMissing); r.Ready || r.IdentityBlocking != 1 || w == nil || !w.Blocking ||
+			!r.Identity.NumberMissing || identityWarning(r, legalDraftIdentityDateMissing) == nil {
 			t.Fatalf("report = %+v", r)
+		}
+		kept := &types.LegalDraftStructure{Ready: true}
+		checkLegalDraftIdentity(kept, paras, identityRow("8871-CV/BTGTW", "2020-07-02", "dangcongsan"), types.LegalDraftIdentityKeep)
+		if !kept.Ready {
+			t.Fatalf("kept = %+v", kept)
 		}
 	})
 	t.Run("no catalogue row", func(t *testing.T) {
@@ -140,13 +192,22 @@ func TestLegalFeedDraftIdentityFixCatalogue(t *testing.T) {
 		report.Identity.TextNumber != "144-KL/TW" || report.Identity.TextDate != "2025-11-03" || !report.Identity.CanFixCatalogue {
 		t.Fatalf("structure = %+v identity %+v", report, report.Identity)
 	}
-	if _, err := svc.Approve(ctx, res.Draft.ID, "kb-dang", ""); httpStatus(err) != http.StatusBadRequest ||
+	if _, err := svc.Approve(ctx, res.Draft.ID, types.LegalDraftApproveOptions{KnowledgeBaseID: "kb-dang"}); httpStatus(err) != http.StatusBadRequest ||
 		!strings.Contains(err.Error(), "Số hiệu ở đầu văn bản là 144-KL/TW, danh mục ghi 114-KL/TW") ||
 		!strings.Contains(err.Error(), "03/11/2025, danh mục ghi 03/11/2026") {
 		t.Fatalf("approve without a choice: %v", err)
 	}
-	if _, err := svc.Approve(ctx, res.Draft.ID, "kb-dang", "whatever"); httpStatus(err) != http.StatusBadRequest {
+	if _, err := svc.Approve(ctx, res.Draft.ID, types.LegalDraftApproveOptions{KnowledgeBaseID: "kb-dang", Identity: "whatever"}); httpStatus(err) != http.StatusBadRequest {
 		t.Fatalf("unknown choice: %v", err)
+	}
+	fix := types.LegalDraftApproveOptions{KnowledgeBaseID: "kb-dang", Identity: types.LegalDraftIdentityFixCatalogue,
+		ExpectedNumber: "144-KL/TW", ExpectedDate: "2025-11-03"}
+	// the choice was made on other values than the text now prints
+	stale := fix
+	stale.ExpectedNumber = "114-KL/TW"
+	if _, err := svc.Approve(ctx, res.Draft.ID, stale); httpStatus(err) != http.StatusConflict ||
+		!strings.Contains(err.Error(), "văn bản đã đổi từ lần kiểm tra trước") {
+		t.Fatalf("stale choice: %v", err)
 	}
 	// another row is already 144-KL/TW of that day: a duplicate, not a fix
 	day, _ := time.Parse("2006-01-02", "2025-11-03")
@@ -154,7 +215,7 @@ func TestLegalFeedDraftIdentityFixCatalogue(t *testing.T) {
 		IssuedOn: &day}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Approve(ctx, res.Draft.ID, "kb-dang", types.LegalDraftIdentityFixCatalogue); httpStatus(err) != http.StatusConflict ||
+	if _, err := svc.Approve(ctx, res.Draft.ID, fix); httpStatus(err) != http.StatusConflict ||
 		!strings.Contains(err.Error(), "bản trùng") {
 		t.Fatalf("fix onto a duplicate: %v", err)
 	}
@@ -162,7 +223,7 @@ func TestLegalFeedDraftIdentityFixCatalogue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out, err := svc.Approve(ctx, res.Draft.ID, "kb-dang", types.LegalDraftIdentityFixCatalogue)
+	out, err := svc.Approve(ctx, res.Draft.ID, fix)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,8 +237,12 @@ func TestLegalFeedDraftIdentityFixCatalogue(t *testing.T) {
 	}
 	var req types.LegalDocumentRequest
 	db.Where("id = ?", "req-1").First(&req)
-	if req.NumberKey != "144-KL/TW" || req.DocumentNumber != "144-KL/TW" {
+	// the request keeps the number it was made with, linked by id
+	if req.NumberKey != "114-KL/TW" || req.LegalDocumentID != res.LegalDocumentID {
 		t.Fatalf("request = %+v", req)
+	}
+	if row.ReviewedBy != "u-super" || row.ReviewedAt == nil {
+		t.Fatalf("row not marked reviewed: %+v", row)
 	}
 	var detail string
 	db.Raw(`SELECT detail FROM legal_feed_log WHERE action = 'manual_fix' AND vbpl_id = ?`, res.LegalDocumentID).Scan(&detail)
@@ -211,7 +276,7 @@ func TestLegalFeedDraftIdentityKeep(t *testing.T) {
 	if _, err := svc.Open(ctx, res.Draft.ID, types.LegalDraftViewer{UserID: "u-super"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Approve(ctx, res.Draft.ID, "kb-dang", types.LegalDraftIdentityKeep); err != nil {
+	if _, err := svc.Approve(ctx, res.Draft.ID, types.LegalDraftApproveOptions{KnowledgeBaseID: "kb-dang", Identity: types.LegalDraftIdentityKeep, ExpectedNumber: "114-KL/TW", ExpectedDate: "2025-11-03"}); err != nil {
 		t.Fatal(err)
 	}
 	var row types.LegalDocument

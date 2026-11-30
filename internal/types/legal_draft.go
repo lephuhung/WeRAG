@@ -169,6 +169,20 @@ const (
 	LegalDraftIdentityKeep = "keep"
 )
 
+// LegalDraftApproveOptions are the reviewer's inputs to an approval.
+type LegalDraftApproveOptions struct {
+	KnowledgeBaseID string
+	// Identity settles a header that disagrees with the catalogue
+	// (LegalDraftIdentityFixCatalogue / LegalDraftIdentityKeep, "" none).
+	Identity string
+	// ExpectedNumber / ExpectedDate are the header's số hiệu and date
+	// (YYYY-MM-DD) as the reviewer saw them when choosing (the last
+	// structure check); with Identity set, the text read again at approval
+	// must still print them, so the choice never applies to other values.
+	ExpectedNumber string
+	ExpectedDate   string
+}
+
 // LegalDraftIdentity is what the draft's header prints against the
 // catalogue row. Dates are YYYY-MM-DD; paragraphs are -1 when not found.
 type LegalDraftIdentity struct {
@@ -181,6 +195,9 @@ type LegalDraftIdentity struct {
 	CatalogueDate       string `json:"catalogue_date"`
 	NumberMismatch      bool   `json:"number_mismatch"`
 	DateMismatch        bool   `json:"date_mismatch"`
+	// NumberMissing: no "Số …" line in the header (blocking; settled by
+	// fixing the text or by LegalDraftIdentityKeep).
+	NumberMissing bool `json:"number_missing"`
 	// CanFixCatalogue: the row comes from a legal feed (not vbpl.vn), so the
 	// reviewer may correct it on approval.
 	CanFixCatalogue bool `json:"can_fix_catalogue"`

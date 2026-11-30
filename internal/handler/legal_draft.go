@@ -170,6 +170,10 @@ type ApproveLegalDraftRequest struct {
 	// the catalogue: "fix_catalogue" corrects a feed row to the text, "keep"
 	// approves both as they are; empty when they agree.
 	Identity string `json:"identity"`
+	// ExpectedNumber / ExpectedDate: the header values shown with the choice
+	// (structure.identity.text_number / text_date); required with Identity.
+	ExpectedNumber string `json:"expected_number"`
+	ExpectedDate   string `json:"expected_date"`
 }
 
 // ApproveLegalDraft godoc
@@ -192,7 +196,10 @@ func (h *LegalDraftHandler) ApproveLegalDraft(c *gin.Context) {
 		c.Error(errors.NewBadRequestError("invalid request").WithDetails(err.Error()))
 		return
 	}
-	res, err := h.svc.Approve(c.Request.Context(), c.Param("id"), req.KnowledgeBaseID, req.Identity)
+	res, err := h.svc.Approve(c.Request.Context(), c.Param("id"), types.LegalDraftApproveOptions{
+		KnowledgeBaseID: req.KnowledgeBaseID, Identity: req.Identity,
+		ExpectedNumber: req.ExpectedNumber, ExpectedDate: req.ExpectedDate,
+	})
 	if err != nil {
 		h.fail(c, err)
 		return

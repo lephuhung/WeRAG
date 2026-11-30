@@ -106,11 +106,11 @@ func TestLegalFeedDraftFlow(t *testing.T) {
 	}
 
 	// a Party document goes to the Party KB only
-	if _, err := svc.Approve(ctx, res.Draft.ID, "kb-qd", ""); httpStatus(err) != http.StatusBadRequest ||
+	if _, err := svc.Approve(ctx, res.Draft.ID, types.LegalDraftApproveOptions{KnowledgeBaseID: "kb-qd"}); httpStatus(err) != http.StatusBadRequest ||
 		!strings.Contains(err.Error(), LegalPartyKBName) {
 		t.Fatalf("approve into a type KB: %v", err)
 	}
-	out, err := svc.Approve(ctx, res.Draft.ID, "kb-dang", "")
+	out, err := svc.Approve(ctx, res.Draft.ID, types.LegalDraftApproveOptions{KnowledgeBaseID: "kb-dang"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,7 +336,7 @@ func TestLegalFeedDraftTwoArticles(t *testing.T) {
 	if !report.Ready || len(report.Articles) != 2 {
 		t.Fatalf("a Quyết định of two Điều is ready: %+v", report)
 	}
-	out, err := svc.Approve(ctx, res.Draft.ID, "kb-dang", "")
+	out, err := svc.Approve(ctx, res.Draft.ID, types.LegalDraftApproveOptions{KnowledgeBaseID: "kb-dang"})
 	if err != nil {
 		t.Fatal(err)
 	}

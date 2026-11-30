@@ -851,9 +851,10 @@ func (s *LegalDraftService) analyzeDraft(ctx context.Context, d *types.LegalDocu
 }
 
 // Approve converts the reviewed draft to vbpl-style HTML and ingests it.
-// identityChoice settles a header that disagrees with the catalogue row
-// (types.LegalDraftIdentityFixCatalogue / LegalDraftIdentityKeep, "" none).
-func (s *LegalDraftService) Approve(ctx context.Context, id, kbID, identityChoice string) (*types.LegalDraftApproveResult, error) {
+// opts.Identity settles a header that disagrees with the catalogue row:
+// "keep" approves both as they are, "fix_catalogue" corrects the row to the
+// text, last, once every other check has passed.
+func (s *LegalDraftService) Approve(ctx context.Context, id string, opts types.LegalDraftApproveOptions) (*types.LegalDraftApproveResult, error) {
 	d, err := s.load(ctx, id)
 	if err != nil {
 		return nil, err
@@ -865,16 +866,18 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID, identityChoic
 	default:
 		return nil, apperrors.NewConflictError("only a draft opened for review can be approved (status " + d.Status + ")")
 	}
-	kbID = strings.TrimSpace(kbID)
+	kbID := strings.TrimSpace(opts.KnowledgeBaseID)
 	if kbID == "" {
 		return nil, apperrors.NewBadRequestError("knowledge_base_id is required")
 	}
-	switch identityChoice = strings.TrimSpace(identityChoice); identityChoice {
+	identityChoice := strings.TrimSpace(opts.Identity)
+	switch identityChoice {
 	case "", types.LegalDraftIdentityFixCatalogue, types.LegalDraftIdentityKeep:
 	default:
 		return nil, apperrors.NewBadRequestError("identity must be \"" + types.LegalDraftIdentityFixCatalogue + "\", \"" +
 			types.LegalDraftIdentityKeep + "\" or empty")
 	}
+	fixCatalogue := identityChoice == types.LegalDraftIdentityFixCatalogue
 	if s.feed == nil {
 		return nil, apperrors.NewServiceUnavailableError("the vbpl.vn feed is not available")
 	}
@@ -892,33 +895,38 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID, identityChoic
 	if err != nil {
 		return nil, apperrors.NewConflictError("the draft document cannot be read: " + err.Error())
 	}
-	// the catalogue is corrected only once nothing else blocks
 	check := identityChoice
-	if check == types.LegalDraftIdentityFixCatalogue {
-		check = ""
+	if fixCatalogue {
+		check = "" // the mismatch stays blocking until the row is corrected
 	}
 	report, row, feedDraft := s.analyzeDraft(ctx, d, paras, check)
-	if identityChoice == types.LegalDraftIdentityFixCatalogue && report.Blocking > report.IdentityBlocking {
-		s.storeStructure(ctx, d.ID, report)
-		return nil, apperrors.NewBadRequestError("chưa duyệt được: " + blockingMessages(report)).WithDetails(report)
-	}
-	if identityChoice == types.LegalDraftIdentityFixCatalogue && report.IdentityBlocking > 0 {
-		if _, err := s.fixCatalogueIdentity(ctx, d, row, report.Identity, caller); err != nil {
+	s.storeStructure(ctx, d.ID, report)
+	if identityChoice != "" {
+		// the choice was made on the values of the last check: the text
+		// must still print them (no correction to values nobody saw)
+		if err := sameIdentity(report.Identity, opts.ExpectedNumber, opts.ExpectedDate); err != nil {
 			return nil, err
 		}
-		report, row, feedDraft = s.analyzeDraft(ctx, d, paras, "")
 	}
-	s.storeStructure(ctx, d.ID, report)
-	if !report.Ready {
-		return nil, apperrors.NewBadRequestError("chưa duyệt được: " + blockingMessages(report)).
-			WithDetails(report)
+	if fixCatalogue {
+		if report.Blocking > report.IdentityBlocking {
+			return nil, apperrors.NewBadRequestError(legalDraftNotReadyPrefix + blockingMessages(report)).WithDetails(report)
+		}
+	} else if !report.Ready {
+		return nil, apperrors.NewBadRequestError(legalDraftNotReadyPrefix + blockingMessages(report)).WithDetails(report)
 	}
-	var html []byte
+	if feedDraft {
+		// refusals that do not depend on the identity, before the catalogue changes
+		if err := feedDraftRefusal(d, row, kb); err != nil {
+			return nil, err
+		}
+	}
 	// the Điều the ingested text is split into (none for a plain text)
+	plain := feedDraft && feedDraftPlain(report)
 	articles := len(report.Articles)
-	if feedDraft && feedDraftPlain(report) {
+	var html []byte
+	if plain {
 		articles = 0
-		html = BuildLegalDraftPlainHTML(firstNonEmpty(d.Title, d.DocumentNumber), paras)
 	} else {
 		html = BuildLegalDraftHTML(paras)
 		converted, err := vbpl.ConvertBytes(html)
@@ -935,6 +943,20 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID, identityChoic
 				"converter_warnings": converted.Warnings, "converter_stats": converted.Stats,
 			})
 		}
+	}
+	if fixCatalogue && report.IdentityBlocking > 0 {
+		if row, err = s.fixCatalogueIdentity(ctx, d, row, report.Identity, caller); err != nil {
+			return nil, err
+		}
+		report, _, _ = s.analyzeDraft(ctx, d, paras, "")
+		s.storeStructure(ctx, d.ID, report)
+		if !report.Ready {
+			return nil, apperrors.NewBadRequestError(legalDraftNotReadyPrefix + blockingMessages(report)).WithDetails(report)
+		}
+	}
+	if plain {
+		// built after a correction: the title carries the number
+		html = BuildLegalDraftPlainHTML(firstNonEmpty(d.Title, d.DocumentNumber), paras)
 	}
 
 	now := time.Now()

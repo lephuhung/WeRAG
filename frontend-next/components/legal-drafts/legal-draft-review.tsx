@@ -640,14 +640,23 @@ function ApproveDialog({
     if (!kbId || saving || (needChoice && !choice)) return;
     setSaving(true);
     setError("");
+    const decision =
+      needChoice && choice && identity
+        ? { choice, expectedNumber: identity.text_number, expectedDate: identity.text_date }
+        : undefined;
     try {
-      const res = await approveLegalDraft(draft.id, kbId, needChoice && choice ? choice : undefined);
+      const res = await approveLegalDraft(draft.id, kbId, decision);
       onApproved(res.data?.articles ?? 0);
     } catch (e) {
       const msg = errorText(e, t("ldraft.approve.failed"));
-      // the server checked the text again and something blocks: the reasons
-      // go to the bar and the structure panel
-      if (e instanceof ApiError && e.status === 400 && /chưa duyệt được|not ready/i.test(msg)) {
+      // the server read the text again and something blocks (or it changed
+      // since the check), or a catalogue correction may have gone through
+      // before a later refusal: the reasons go to the bar, the structure is
+      // checked again
+      if (
+        e instanceof ApiError &&
+        (/^chưa duyệt được|not ready/i.test(msg) || (decision?.choice === "fix_catalogue" && e.status < 500))
+      ) {
         onRefused(msg);
         return;
       }
@@ -720,13 +729,15 @@ function IdentityChoice({
 }) {
   const { t } = useT();
   const none = t("ldraft.approve.idNone");
+  // something the text prints to correct the catalogue to
+  const canFix = identity.can_fix_catalogue && (identity.number_mismatch || identity.date_mismatch);
   const rows = [
     {
       key: "number",
       label: t("ldraft.approve.idRowNumber"),
       text: identity.text_number || none,
       catalogue: identity.catalogue_number || none,
-      differs: identity.number_mismatch,
+      differs: identity.number_mismatch || !!identity.number_missing,
     },
     {
       key: "date",
@@ -740,8 +751,12 @@ function IdentityChoice({
     {
       value: "fix_catalogue",
       label: t("ldraft.approve.idFix"),
-      desc: identity.can_fix_catalogue ? t("ldraft.approve.idFixDesc") : t("ldraft.approve.idFixNo"),
-      enabled: identity.can_fix_catalogue,
+      desc: !identity.can_fix_catalogue
+        ? t("ldraft.approve.idFixNo")
+        : canFix
+          ? t("ldraft.approve.idFixDesc")
+          : t("ldraft.approve.idFixNothing"),
+      enabled: canFix,
     },
     { value: "keep", label: t("ldraft.approve.idKeep"), desc: t("ldraft.approve.idKeepDesc"), enabled: true },
   ];

@@ -58,8 +58,8 @@ func (f *fakeLegalDraftService) Structure(_ context.Context, id string) (*types.
 	return &types.LegalDraftStructure{Ready: true, Articles: []types.LegalDraftArticle{{Number: "1"}}}, nil
 }
 
-func (f *fakeLegalDraftService) Approve(_ context.Context, id, kbID, identity string) (*types.LegalDraftApproveResult, error) {
-	f.approvedKB, f.identity = kbID, identity
+func (f *fakeLegalDraftService) Approve(_ context.Context, id string, opts types.LegalDraftApproveOptions) (*types.LegalDraftApproveResult, error) {
+	f.approvedKB, f.identity = opts.KnowledgeBaseID, opts.Identity
 	if f.err != nil {
 		return nil, f.err
 	}
