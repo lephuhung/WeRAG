@@ -881,7 +881,10 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 			WithDetails(report)
 	}
 	var html []byte
-	if feedDraft && len(report.Articles) == 0 {
+	// the Điều the ingested text is split into (none for a plain text)
+	articles := len(report.Articles)
+	if feedDraft && feedDraftPlain(report) {
+		articles = 0
 		html = BuildLegalDraftPlainHTML(firstNonEmpty(d.Title, d.DocumentNumber), paras)
 	} else {
 		html = BuildLegalDraftHTML(paras)
@@ -904,7 +907,7 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 	now := time.Now()
 	var res *LegalIngestResult
 	if feedDraft {
-		res, err = s.approveFeedDraft(ctx, d, row, kb, grantCtx, html, len(report.Articles), caller)
+		res, err = s.approveFeedDraft(ctx, d, row, kb, grantCtx, html, articles, caller)
 		if err != nil {
 			return nil, legalDraftError(ctx, "ingest", d.LegalDocumentID, err)
 		}
@@ -940,7 +943,7 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 	}); err != nil {
 		logger.Warnf(ctx, "[LegalDraft] marking draft %s approved: %v", d.ID, err)
 	}
-	out := &types.LegalDraftApproveResult{Result: res.Result, KnowledgeID: res.KnowledgeID, Articles: len(report.Articles)}
+	out := &types.LegalDraftApproveResult{Result: res.Result, KnowledgeID: res.KnowledgeID, Articles: articles}
 	if d.RequestID != "" && s.requests != nil {
 		if _, err := s.requests.Decide(ctx, d.RequestID, types.LegalRequestAdded, caller.UserID, LegalDraftApprovedNote,
 			res.KnowledgeID, kb.ID); err != nil {
@@ -953,7 +956,7 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 		}
 	}
 	logger.Infof(ctx, "[LegalDraft] draft %s approved by %s: %s %s in %s (%d articles)", d.ID, caller.UserID,
-		res.Result, res.KnowledgeID, kb.ID, len(report.Articles))
+		res.Result, res.KnowledgeID, kb.ID, articles)
 	d.OCRMarkdown = ""
 	out.Draft = d
 	return out, nil
