@@ -655,7 +655,7 @@ function ApproveDialog({
       // checked again
       if (
         e instanceof ApiError &&
-        (/^chưa duyệt được|not ready/i.test(msg) || (decision?.choice === "fix_catalogue" && e.status < 500))
+        (/chưa duyệt được|not ready/i.test(msg) || (decision?.choice === "fix_catalogue" && e.status < 500))
       ) {
         onRefused(msg);
         return;
@@ -730,7 +730,9 @@ function IdentityChoice({
   const { t } = useT();
   const none = t("ldraft.approve.idNone");
   // something the text prints to correct the catalogue to
-  const canFix = identity.can_fix_catalogue && (identity.number_mismatch || identity.date_mismatch);
+  // (with no "Số …" line the draft would still block after a date fix)
+  const canFix =
+    identity.can_fix_catalogue && !identity.number_missing && (identity.number_mismatch || identity.date_mismatch);
   const rows = [
     {
       key: "number",

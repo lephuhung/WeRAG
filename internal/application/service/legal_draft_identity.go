@@ -49,8 +49,8 @@ const legalDraftPlaceWords = 6
 
 // a số hiệu once spaces around "/" and "-" are gone: "214-KH/BKTTW",
 // "12/2024/NĐ-CP", "45/KH-UBND", "03-QĐi/TW", "24/2018/QH14",
-// "17-HD/BTGDVTW-BCĐ"
-const legalDraftNumberPattern = `(\d{1,5}[a-zA-Z]?(?:/\d{2,4})?[/-]\p{L}[\p{L}\p{N}]*(?:[/-]\p{L}[\p{L}\p{N}]*)*)(?:[^\p{L}\p{N}]|$)`
+// "17-HD/BTGDVTW-BCĐ", "12/2024/TTLT-BTC-BKH&ĐT", "66.16/2026/NĐ-CP"
+const legalDraftNumberPattern = `(\d{1,5}(?:\.\d{1,3})?[a-zA-Z]?(?:/\d{2,4})?[/-]\p{L}[\p{L}\p{N}&_]*(?:[/-]\p{L}[\p{L}\p{N}&_]*)*)(?:[^\p{L}\p{N}&_]|$)`
 
 var (
 	// the paragraph where the body starts (the header is above it)
@@ -60,8 +60,15 @@ var (
 	// the number right after the label (never "Số liệu … 12/2024/NĐ-CP")
 	legalDraftNumberLineRe = regexp.MustCompile(`(?i)^[\s*_|]*(?:luật\s+)?số\s*[:：.]?\s*` + legalDraftNumberPattern)
 	// "BỘ TÀI CHÍNH Số: 12/2024/TT-BTC": the issuing body in capitals, then the label
-	legalDraftCapsNumberRe = regexp.MustCompile(`^[\p{Lu}\s,.*&\-]{3,120}?\s(?:LUẬT\s+|Luật\s+)?(?:SỐ|Số|số)\s*[:：.]?\s*` +
+	legalDraftCapsNumberRe = regexp.MustCompile(`^([\p{Lu}\s,.*&\-]{3,120}?)\s(?:LUẬT\s+|Luật\s+)?(?:SỐ|Số|số)\s*[:：.]?\s*` +
 		legalDraftNumberPattern)
+	// a caps prefix naming a document type cites a number ("KẾ HOẠCH THỰC
+	// HIỆN NGHỊ QUYẾT SỐ 18-NQ/TW"), it is not an issuing body
+	legalDraftCapsCitesRe = regexp.MustCompile(`(?:NGHỊ\s+QUYẾT|QUYẾT\s+ĐỊNH|NGHỊ\s+ĐỊNH|KẾ\s+HOẠCH|CHỈ\s+THỊ|KẾT\s+LUẬN|` +
+		`HƯỚNG\s+DẪN|THÔNG\s+TƯ|THÔNG\s+BÁO|QUY\s+ĐỊNH|QUY\s+CHẾ|CÔNG\s+VĂN|CHƯƠNG\s+TRÌNH|PHỤ\s+LỤC|KÈM\s+THEO|BAN\s+HÀNH|` +
+		`THỰC\s+HIỆN|LUẬT|PHÁP\s+LỆNH|BÁO\s+CÁO|TỜ\s+TRÌNH|ĐỀ\s+ÁN)`)
+	// "Độc lập - Tự do - Hạnh phúc" of a State header read into the date paragraph
+	legalDraftMottoRe = regexp.MustCompile(`(?i)độc\s+lập\s*-\s*tự\s+do\s*-\s*hạnh\s+phúc`)
 	// "ngày 09 tháng 01 năm 2018"
 	legalDraftDateRe = regexp.MustCompile(`(?i)ngày\s+(\d{1,2})\s+tháng\s+(\d{1,2})\s+năm\s+(\d{4})`)
 	// a two-column header read date first: "Hà Nội, ngày 06 tháng 6 năm 2025 Số 163-KL/TW"
@@ -91,23 +98,34 @@ func legalDraftHeader(paras []LegalDraftParagraph) []LegalDraftParagraph {
 // and letter look-alikes folded, no spaces around "/" and "-" ("Số 58 -
 // KH/BTGTW", "12/2024/NĐ – CP").
 func legalDraftLine(text string) string {
-	return strings.TrimSpace(legalDraftNumberGapRe.ReplaceAllString(vietnamese_legal.FoldNumberLookalikes(text), "$1"))
+	return strings.Trim(legalDraftNumberGapRe.ReplaceAllString(vietnamese_legal.FoldNumberLookalikes(text), "$1"), " \t*_")
 }
 
-// legalDraftOwnNumber is the số hiệu a paragraph states as the document's
-// own ("Số …" first, or after the issuing body in capitals); "" otherwise.
+// legalDraftOwnNumber is the số hiệu a header paragraph states as the
+// document's own: "Số …" first, after the issuing body in capitals (not a
+// caps title citing a document: "KẾ HOẠCH THỰC HIỆN NGHỊ QUYẾT SỐ …"), or
+// right after the date of a two-column header read date first; "" otherwise.
 func legalDraftOwnNumber(text string) string {
-	line := legalDraftLine(text)
-	if m := legalDraftNumberLineRe.FindStringSubmatch(line); m != nil {
-		return m[1]
+	if n := legalDraftLabelNumber(text); n != "" {
+		return n
 	}
-	if m := legalDraftCapsNumberRe.FindStringSubmatch(line); m != nil {
-		return m[1]
+	line := legalDraftLine(text)
+	if m := legalDraftCapsNumberRe.FindStringSubmatch(line); m != nil && !legalDraftCapsCitesRe.MatchString(m[1]) {
+		return m[2]
 	}
 	if m := legalDraftDateNumberRe.FindStringSubmatchIndex(line); m != nil {
 		if _, ok := legalDraftDate(line[:m[1]]); ok {
 			return line[m[2]:m[3]]
 		}
+	}
+	return ""
+}
+
+// legalDraftLabelNumber is the number of a paragraph that starts with the
+// label ("Số …", "Luật số …"): the only form trusted below the header.
+func legalDraftLabelNumber(text string) string {
+	if m := legalDraftNumberLineRe.FindStringSubmatch(legalDraftLine(text)); m != nil {
+		return m[1]
 	}
 	return ""
 }
@@ -121,7 +139,7 @@ func legalDraftOwnNumber(text string) string {
 // ("… quy định chi tiết Luật, ngày 01 tháng 7 năm 2024", "ngày 03 tháng 02
 // năm 2020 của Chính phủ …") is not one.
 func legalDraftDate(text string) (time.Time, bool) {
-	line := legalDraftLine(text)
+	line := strings.TrimSpace(legalDraftMottoRe.ReplaceAllString(legalDraftLine(text), " "))
 	for _, loc := range legalDraftDateRe.FindAllStringSubmatchIndex(line, -1) {
 		prefix := strings.TrimRight(strings.TrimSpace(line[:loc[0]]), ",")
 		if !legalDraftDatePrefixOK(prefix) {
@@ -131,8 +149,10 @@ func legalDraftDate(text string) (time.Time, bool) {
 		switch {
 		case legalDraftDateEndRe.MatchString(suffix):
 		case legalDraftNumberLineRe.MatchString(strings.TrimLeft(suffix, " ,.")):
-		case prefix != "" && legalDraftOwnNumber(prefix) == "" && strings.ToUpper(prefix) != prefix:
-			// "Hà Nội, ngày … Báo chí tuyên truyền …": a place leads
+		case prefix != "" && legalDraftOwnNumber(prefix) == "" && strings.ToUpper(prefix) != prefix &&
+			legalDraftStartsUpper(suffix):
+			// "Hà Nội, ngày … Báo chí tuyên truyền …": a place leads and the
+			// trích yếu follows ("…, ngày … của Chính phủ" cites a date)
 		default:
 			continue
 		}
@@ -148,6 +168,18 @@ func legalDraftDate(text string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
+func legalDraftStartsUpper(s string) bool {
+	for _, r := range strings.TrimLeft(s, " ,.") {
+		return unicode.IsUpper(r)
+	}
+	return false
+}
+
+// legalDraftPlaceUnits are the lower-case words a place may hold ("Thành
+// phố Hồ Chí Minh", "tỉnh Hà Giang").
+var legalDraftPlaceUnits = map[string]bool{"phố": true, "thành": true, "tỉnh": true, "thị": true, "xã": true, "huyện": true,
+	"quận": true, "phường": true, "trấn": true}
+
 // legalDraftDatePrefixOK: what stands before "ngày …" is nothing, or a place
 // (capitalised words, a district number) preceded by nothing, the "Số …"
 // line or a capitals-only issuing body.
@@ -161,7 +193,8 @@ func legalDraftDatePrefixOK(prefix string) bool {
 		w := strings.Trim(words[i-1], ",")
 		r := []rune(w)
 		// a district number ("Quận 1") counts, a số hiệu does not
-		if len(r) == 0 || !(unicode.IsUpper(r[0]) || i > 1 && strings.IndexFunc(w, func(c rune) bool { return !unicode.IsDigit(c) }) < 0) {
+		digits := i > 1 && strings.IndexFunc(w, func(c rune) bool { return !unicode.IsDigit(c) }) < 0
+		if len(r) == 0 || !(unicode.IsUpper(r[0]) || digits || legalDraftPlaceUnits[w]) {
 			break
 		}
 		i--
@@ -250,7 +283,7 @@ func checkLegalDraftIdentity(report *types.LegalDraftStructure, paras []LegalDra
 		later := -1
 		for _, p := range paras {
 			if p.Index > id.TextNumberParagraph && !p.Marker {
-				if n := legalDraftOwnNumber(p.Text); n != "" && vietnamese_legal.CatalogNumberKey(n) == key {
+				if n := legalDraftLabelNumber(p.Text); n != "" && vietnamese_legal.CatalogNumberKey(n) == key {
 					later = p.Index
 					break
 				}
@@ -263,6 +296,7 @@ func checkLegalDraftIdentity(report *types.LegalDraftStructure, paras []LegalDra
 				fmt.Sprintf("Đầu văn bản là số %s (có thể là công văn gửi kèm); văn bản %s bắt đầu ở đoạn %d. "+
 					"Nếu phần đầu không thuộc văn bản này, xóa nó trước khi duyệt.", id.TextNumber, row.DocumentNumber, later+1),
 				id.TextNumberParagraph, false)
+			report.Warnings[len(report.Warnings)-1].Paragraphs = []int{id.TextNumberParagraph, later}
 			break
 		}
 		id.NumberMismatch = true
@@ -334,10 +368,12 @@ func sameIdentity(id *types.LegalDraftIdentity, number, date string) error {
 func (s *LegalDraftService) fixCatalogueIdentity(ctx context.Context, d *types.LegalDocumentDraft, row *types.LegalDocument,
 	id *types.LegalDraftIdentity, caller types.Caller,
 ) (*types.LegalDocument, error) {
+	if id != nil && id.NumberMissing {
+		// the date alone could be corrected, but the draft would still block
+		return nil, apperrors.NewBadRequestError(legalDraftNotReadyPrefix + "đầu văn bản không có dòng «Số …»: sửa văn bản theo bản PDF, " +
+			"hoặc chọn «Giữ nguyên» — danh mục không đổi")
+	}
 	if id == nil || (!id.NumberMismatch && !id.DateMismatch) {
-		if id != nil && id.NumberMissing {
-			return nil, apperrors.NewBadRequestError("đầu văn bản không có số hiệu để sửa danh mục: sửa văn bản theo bản PDF, hoặc chọn «Giữ nguyên»")
-		}
 		return row, nil
 	}
 	if !id.CanFixCatalogue {

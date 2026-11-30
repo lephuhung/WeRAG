@@ -50,6 +50,8 @@ export function warningMessage(w: LegalDraftWarning, identity: LegalDraftIdentit
   const vars = {
     text: (w.code.includes("date") ? formatDate(identity.text_date) : identity.text_number) || none,
     catalogue: (w.code.includes("date") ? formatDate(identity.catalogue_date) : identity.catalogue_number) || none,
+    // number_later: where the catalogued document starts
+    n: (w.paragraphs?.[1] ?? -1) + 1,
   };
   const key = `ldraft.idmsg.${w.code.slice("identity_".length)}` as LocaleKey;
   const msg = t(key, vars);

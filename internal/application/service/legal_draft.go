@@ -900,7 +900,11 @@ func (s *LegalDraftService) Approve(ctx context.Context, id string, opts types.L
 		check = "" // the mismatch stays blocking until the row is corrected
 	}
 	report, row, feedDraft := s.analyzeDraft(ctx, d, paras, check)
-	s.storeStructure(ctx, d.ID, report)
+	if identityChoice != types.LegalDraftIdentityKeep {
+		// (a report with "keep" applied would show the draft ready to the
+		// next reviewer although nothing was decided yet)
+		s.storeStructure(ctx, d.ID, report)
+	}
 	if identityChoice != "" {
 		// the choice was made on the values of the last check: the text
 		// must still print them (no correction to values nobody saw)
