@@ -143,10 +143,35 @@ func TestAllowNoArticles(t *testing.T) {
 		t.Fatalf("a Quy định without Điều stays blocked: %+v", r)
 	}
 	r = blocked()
+	r.Articles = []types.LegalDraftArticle{{Number: "1"}, {Number: "2"}}
+	allowNoArticles(r, "Quyết định")
+	if !r.Ready || r.Blocking != 0 || !feedDraftPlain(r) || !strings.Contains(r.Warnings[0].Message, "Chỉ có 2 Điều") {
+		t.Fatalf("a short Quyết định of two Điều goes as full text: %+v", r)
+	}
+	r = blocked()
 	r.Articles = []types.LegalDraftArticle{{Number: "1"}}
-	allowNoArticles(r, "Kết luận")
-	if r.Ready {
-		t.Fatalf("one Điều found: the check stays: %+v", r)
+	r.Headings = []types.LegalDraftHeading{{Level: 4, Kind: "dieu", Number: "1"}}
+	allowNoArticles(r, "Thông báo")
+	if !r.Ready || !feedDraftPlain(r) {
+		t.Fatalf("one Điều: full text: %+v", r)
+	}
+	r = blocked()
+	r.Articles = []types.LegalDraftArticle{{Number: "1"}, {Number: "2"}}
+	r.Headings = []types.LegalDraftHeading{{Level: 2, Kind: "chuong", Number: "I"}, {Level: 4, Kind: "dieu", Number: "1"}}
+	allowNoArticles(r, "Quyết định")
+	if r.Ready || r.Blocking != 1 {
+		t.Fatalf("two Điều under a Chương: misread headings, stays blocked: %+v", r)
+	}
+	r = blocked()
+	r.Articles = []types.LegalDraftArticle{{Number: "1"}, {Number: "2"}}
+	allowNoArticles(r, "Quy chế")
+	if r.Ready || r.Blocking != 1 {
+		t.Fatalf("a Quy chế of two Điều stays blocked: %+v", r)
+	}
+	r = &types.LegalDraftStructure{Ready: true, Articles: make([]types.LegalDraftArticle, legalDraftMinArticles)}
+	allowNoArticles(r, "Quyết định")
+	if !r.Ready || feedDraftPlain(r) {
+		t.Fatalf("enough Điều: structured as before: %+v", r)
 	}
 	r = blocked()
 	r.Warnings = append(r.Warnings, types.LegalDraftWarning{Code: "ocr_degenerate", Blocking: true})
@@ -276,5 +301,49 @@ func TestLegalFeedDraftWithFeedText(t *testing.T) {
 	thin, err := svc.PushFeedDraft(ctx, LegalFeedDraftInput{PDF: in.PDF, Metadata: m, OCRMarkdown: "a"}, LegalFeedActor{})
 	if err != nil || thin.Draft.Status != types.LegalDraftFailed {
 		t.Fatalf("thin text = %+v %v", thin, err)
+	}
+}
+
+// A short Quyết định a feed pushes (two Điều, fewer than a structured text
+// needs) is approved as full text without Điều instead of staying blocked.
+func TestLegalFeedDraftTwoArticles(t *testing.T) {
+	svc, db, know, _, _, _, _ := newDraftTestService(t)
+	ctx := superAdminCtx()
+	svc.kbs = draftNamedKBs{}
+	if err := db.Exec(`ALTER TABLE knowledges ADD COLUMN created_at DATETIME`).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc.Push = NewLegalPushService(db, svc.feed, svc.kbs, repository.NewLegalRequestRepository(db), nil)
+	svc.OCR = func(context.Context, []byte, string) (string, int, string, error) {
+		return "<!-- page 1 -->\n\nBAN CHẤP HÀNH TRUNG ƯƠNG\n\nSố 208-QĐ/TW\n\nQUYẾT ĐỊNH\n\nban hành Danh mục dữ liệu\n\n" +
+			"Điều 1. Ban hành kèm theo Quyết định này Danh mục dữ liệu.\n\n" +
+			"Điều 2. Quyết định có hiệu lực kể từ ngày ký.\n\nK/T THỦ TRƯỞNG CƠ QUAN\n", 1, "vietnamese_legal", nil
+	}
+	meta := legalPartyMeta()
+	meta["doc_number"], meta["doc_type"], meta["title"] = "208-QĐ/TW", "Quyết định", "Quyết định ban hành Danh mục dữ liệu"
+	res, err := svc.PushFeedDraft(ctx, LegalFeedDraftInput{PDF: []byte("%PDF-1.4\nscan"), FileName: "qd208.pdf", Metadata: meta},
+		LegalFeedActor{EndpointID: "apikey:9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Open(ctx, res.Draft.ID, types.LegalDraftViewer{UserID: "u-super"}); err != nil {
+		t.Fatal(err)
+	}
+	report, err := svc.Structure(ctx, res.Draft.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Ready || len(report.Articles) != 2 {
+		t.Fatalf("a Quyết định of two Điều is ready: %+v", report)
+	}
+	out, err := svc.Approve(ctx, res.Draft.ID, "kb-dang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Result != "created" || out.Articles != 0 || out.Draft.Status != types.LegalDraftApproved || len(know.created) != 1 {
+		t.Fatalf("approve = %+v created %v", out, know.created)
+	}
+	if strings.Contains(know.lastBody, "prov-") || !strings.Contains(know.lastBody, "<p>Điều 2. Quyết định có hiệu lực") {
+		t.Fatalf("ingested as plain text without Điều: %s", know.lastBody)
 	}
 }

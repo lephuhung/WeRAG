@@ -226,26 +226,49 @@ func isFeedDraft(d *types.LegalDocumentDraft, row *types.LegalDocument) bool {
 	return len(d.SourceMeta) > 0 && string(d.SourceMeta) != "null" || row != nil && row.IsFeedRow()
 }
 
-// allowNoArticles lets a feed draft without any Điều be approved: the
-// too_few_articles error becomes a warning when no Điều was found at all
-// and the type is not one made of Điều.
+// allowNoArticles lets a feed draft with fewer Điều than a structured text
+// needs (none, or a short Quyết định of one or two) be approved: the
+// too_few_articles error becomes a warning when the type is not one made of
+// Điều (and one or two Điều do not sit under Phần/Chương/Mục headings), and
+// the draft is ingested as full text without Điều (feedDraftPlain, called
+// only once the report is ready).
 func allowNoArticles(report *types.LegalDraftStructure, docType string) {
-	if report == nil || len(report.Articles) > 0 || legalDraftArticleTypes[strings.TrimSpace(docType)] {
+	if report == nil || len(report.Articles) >= legalDraftMinArticles || legalDraftArticleTypes[strings.TrimSpace(docType)] {
 		return
+	}
+	// one or two Điều beside a Phần/Chương/Mục: Điều headings were misread
+	// (an attached Quy chế), not a short text
+	if len(report.Articles) > 0 {
+		for _, h := range report.Headings {
+			if h.Kind != "dieu" {
+				return
+			}
+		}
 	}
 	report.Blocking = 0
 	for i := range report.Warnings {
 		w := &report.Warnings[i]
 		if w.Code == "too_few_articles" {
 			w.Severity, w.Blocking = legalDraftSeverityWarning, false
-			w.Message = "Không có Điều nào: văn bản được nạp như toàn văn không chia Điều (Kết luận, Thông báo, Hướng dẫn…). " +
-				"Nếu văn bản có Điều, sửa để mỗi Điều bắt đầu một đoạn bằng \"Điều N.\""
+			if len(report.Articles) == 0 {
+				w.Message = "Không có Điều nào: văn bản được nạp như toàn văn không chia Điều (Kết luận, Thông báo, Hướng dẫn…). " +
+					"Nếu văn bản có Điều, sửa để mỗi Điều bắt đầu một đoạn bằng \"Điều N.\""
+			} else {
+				w.Message = fmt.Sprintf("Chỉ có %d Điều (cần ít nhất %d để chia theo Điều): văn bản được nạp như toàn văn không chia Điều. "+
+					"Nếu còn Điều bị đọc sai, sửa để mỗi Điều bắt đầu một đoạn bằng \"Điều N.\"", len(report.Articles), legalDraftMinArticles)
+			}
 		}
 		if w.Blocking {
 			report.Blocking++
 		}
 	}
 	report.Ready = report.Blocking == 0
+}
+
+// feedDraftPlain: a feed draft with too few Điều for a structured text is
+// ingested as full text without Điều.
+func feedDraftPlain(report *types.LegalDraftStructure) bool {
+	return report != nil && len(report.Articles) < legalDraftMinArticles
 }
 
 // BuildLegalDraftPlainHTML is the HTML of a reviewed draft without Điều:
