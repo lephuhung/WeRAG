@@ -287,31 +287,49 @@ func BuildLegalDraftPlainHTML(title string, all []LegalDraftParagraph) []byte {
 	return []byte(b.String())
 }
 
+// feedDraftSource is what the feed said about the draft's scan (its source
+// the row's when the feed named none).
+func feedDraftSource(d *types.LegalDocumentDraft, row *types.LegalDocument) LegalFeedDraftMeta {
+	var src LegalFeedDraftMeta
+	if len(d.SourceMeta) > 0 {
+		_ = json.Unmarshal(d.SourceMeta, &src)
+	}
+	if src.Source == "" && row != nil {
+		src.Source = row.Source
+	}
+	return src
+}
+
+// feedDraftRefusal is why a feed draft cannot be ingested into kb (nil when
+// it can): no catalogue row, a document wholly expired, a Party document
+// outside the Party KB.
+func feedDraftRefusal(d *types.LegalDocumentDraft, row *types.LegalDocument, kb *types.KnowledgeBase) error {
+	if row == nil {
+		return apperrors.NewConflictError("dòng danh mục " + d.LegalDocumentID + " của bản nháp không còn")
+	}
+	if strings.HasPrefix(strings.TrimSpace(row.Status), LegalExpiredStatusPrefix) {
+		return apperrors.NewBadRequestError(fmt.Sprintf("văn bản %s \"%s\": văn bản hết hiệu lực toàn bộ không nạp toàn văn",
+			row.DocumentNumber, row.Status))
+	}
+	src := feedDraftSource(d, row)
+	party := LegalPartyFeeds[src.Source] || vietnamese_legal.IsPartyDocumentNumber(row.DocumentNumber)
+	if party && strings.TrimSpace(kb.Name) != LegalPartyKBName {
+		return apperrors.NewBadRequestError(fmt.Sprintf("văn bản của Đảng %s nạp vào kho %q, không vào %q",
+			row.DocumentNumber, LegalPartyKBName, kb.Name))
+	}
+	return nil
+}
+
 // approveFeedDraft ingests a reviewed feed draft: the catalogue row's
 // metadata and the feed's address, into the KB the SuperAdmin chose (a
 // Party document only into LegalPartyKBName).
 func (s *LegalDraftService) approveFeedDraft(ctx context.Context, d *types.LegalDocumentDraft, row *types.LegalDocument,
 	kb *types.KnowledgeBase, grantCtx context.Context, content []byte, articles int, caller types.Caller,
 ) (*LegalIngestResult, error) {
-	if row == nil {
-		return nil, apperrors.NewConflictError("dòng danh mục " + d.LegalDocumentID + " của bản nháp không còn")
+	if err := feedDraftRefusal(d, row, kb); err != nil {
+		return nil, err
 	}
-	if strings.HasPrefix(strings.TrimSpace(row.Status), LegalExpiredStatusPrefix) {
-		return nil, apperrors.NewBadRequestError(fmt.Sprintf("văn bản %s \"%s\": văn bản hết hiệu lực toàn bộ không nạp toàn văn",
-			row.DocumentNumber, row.Status))
-	}
-	var src LegalFeedDraftMeta
-	if len(d.SourceMeta) > 0 {
-		_ = json.Unmarshal(d.SourceMeta, &src)
-	}
-	if src.Source == "" {
-		src.Source = row.Source
-	}
-	party := LegalPartyFeeds[src.Source] || vietnamese_legal.IsPartyDocumentNumber(row.DocumentNumber)
-	if party && strings.TrimSpace(kb.Name) != LegalPartyKBName {
-		return nil, apperrors.NewBadRequestError(fmt.Sprintf("văn bản của Đảng %s nạp vào kho %q, không vào %q",
-			row.DocumentNumber, LegalPartyKBName, kb.Name))
-	}
+	src := feedDraftSource(d, row)
 	now := time.Now()
 	md := map[string]string{
 		"external_id": row.ID, "source": src.Source, "source_url": src.SourceURL, "source_doc_id": src.SourceDocID,

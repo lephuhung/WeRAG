@@ -16,10 +16,10 @@ import (
 )
 
 type fakeLegalDraftService struct {
-	fetched, opened, approvedKB, discarded, status string
-	offset, limit                                  int
-	viewer                                         types.LegalDraftViewer
-	err                                            error
+	fetched, opened, approvedKB, identity, discarded, status string
+	offset, limit                                            int
+	viewer                                                   types.LegalDraftViewer
+	err                                                      error
 }
 
 func (f *fakeLegalDraftService) FetchForRequest(_ context.Context, id string) (*types.LegalDocumentDraft, error) {
@@ -58,8 +58,8 @@ func (f *fakeLegalDraftService) Structure(_ context.Context, id string) (*types.
 	return &types.LegalDraftStructure{Ready: true, Articles: []types.LegalDraftArticle{{Number: "1"}}}, nil
 }
 
-func (f *fakeLegalDraftService) Approve(_ context.Context, id, kbID string) (*types.LegalDraftApproveResult, error) {
-	f.approvedKB = kbID
+func (f *fakeLegalDraftService) Approve(_ context.Context, id string, opts types.LegalDraftApproveOptions) (*types.LegalDraftApproveResult, error) {
+	f.approvedKB, f.identity = opts.KnowledgeBaseID, opts.Identity
 	if f.err != nil {
 		return nil, f.err
 	}
