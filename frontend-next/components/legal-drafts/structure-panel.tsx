@@ -21,7 +21,17 @@ const WARNING_CODES = new Set([
   "subdivision_rejected",
   "page_marker",
   "ocr_suspect",
+  "identity_number_mismatch",
+  "identity_number_later",
+  "identity_number_missing",
+  "identity_date_mismatch",
+  "identity_date_missing",
 ]);
+
+/** The short title of a warning code (the code itself when unknown). */
+export function warningTitle(code: string, t: (k: LocaleKey) => string): string {
+  return WARNING_CODES.has(code) ? t(`ldraft.w.${code}` as LocaleKey) : code;
+}
 
 const SEVERITIES = ["error", "warning", "info"] as const;
 
@@ -215,7 +225,7 @@ function WarningRow({
         <SeverityIcon className={`mt-[1px] h-3.5 w-3.5 shrink-0 ${severityIconCls}`} />
         <span>
           <span className="sr-only">{severityLabel}: </span>
-          {WARNING_CODES.has(w.code) ? t(`ldraft.w.${w.code}` as LocaleKey) : w.code}
+          {warningTitle(w.code, t)}
         </span>
       </div>
       {w.message && <div className={`mt-0.5 text-[12px] leading-snug ${severity === "info" ? "text-muted" : "text-body"}`}>{w.message}</div>}

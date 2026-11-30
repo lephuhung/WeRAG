@@ -816,10 +816,7 @@ func (s *LegalDraftService) Structure(ctx context.Context, id string) (*types.Le
 	if err != nil {
 		return nil, apperrors.NewConflictError("the draft document cannot be read: " + err.Error())
 	}
-	report := AnalyzeLegalDraft(paras)
-	if row := s.catalogueRow(ctx, d); isFeedDraft(d, row) {
-		allowNoArticles(report, draftDocType(d, row))
-	}
+	report, _, _ := s.analyzeDraft(ctx, d, paras, "")
 	report.Revision = ws.Revision
 	s.storeStructure(ctx, d.ID, report)
 	return report, nil
@@ -835,8 +832,28 @@ func (s *LegalDraftService) storeStructure(ctx context.Context, id string, repor
 	}
 }
 
+// analyzeDraft is the structure report of the draft's paragraphs: the
+// legal structure (fewer Điều allowed for a feed draft) and the identity
+// check against the catalogue row, with the reviewer's identity choice
+// ("" while reviewing). Returns the catalogue row (nil when none) and
+// whether the draft came from a legal feed.
+func (s *LegalDraftService) analyzeDraft(ctx context.Context, d *types.LegalDocumentDraft, paras []LegalDraftParagraph,
+	identityChoice string,
+) (*types.LegalDraftStructure, *types.LegalDocument, bool) {
+	report := AnalyzeLegalDraft(paras)
+	row := s.catalogueRow(ctx, d)
+	feedDraft := isFeedDraft(d, row)
+	if feedDraft {
+		allowNoArticles(report, draftDocType(d, row))
+	}
+	checkLegalDraftIdentity(report, paras, row, identityChoice)
+	return report, row, feedDraft
+}
+
 // Approve converts the reviewed draft to vbpl-style HTML and ingests it.
-func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*types.LegalDraftApproveResult, error) {
+// identityChoice settles a header that disagrees with the catalogue row
+// (types.LegalDraftIdentityFixCatalogue / LegalDraftIdentityKeep, "" none).
+func (s *LegalDraftService) Approve(ctx context.Context, id, kbID, identityChoice string) (*types.LegalDraftApproveResult, error) {
 	d, err := s.load(ctx, id)
 	if err != nil {
 		return nil, err
@@ -851,6 +868,12 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 	kbID = strings.TrimSpace(kbID)
 	if kbID == "" {
 		return nil, apperrors.NewBadRequestError("knowledge_base_id is required")
+	}
+	switch identityChoice = strings.TrimSpace(identityChoice); identityChoice {
+	case "", types.LegalDraftIdentityFixCatalogue, types.LegalDraftIdentityKeep:
+	default:
+		return nil, apperrors.NewBadRequestError("identity must be \"" + types.LegalDraftIdentityFixCatalogue + "\", \"" +
+			types.LegalDraftIdentityKeep + "\" or empty")
 	}
 	if s.feed == nil {
 		return nil, apperrors.NewServiceUnavailableError("the vbpl.vn feed is not available")
@@ -869,15 +892,25 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 	if err != nil {
 		return nil, apperrors.NewConflictError("the draft document cannot be read: " + err.Error())
 	}
-	report := AnalyzeLegalDraft(paras)
-	row := s.catalogueRow(ctx, d)
-	feedDraft := isFeedDraft(d, row)
-	if feedDraft {
-		allowNoArticles(report, draftDocType(d, row))
+	// the catalogue is corrected only once nothing else blocks
+	check := identityChoice
+	if check == types.LegalDraftIdentityFixCatalogue {
+		check = ""
+	}
+	report, row, feedDraft := s.analyzeDraft(ctx, d, paras, check)
+	if identityChoice == types.LegalDraftIdentityFixCatalogue && report.Blocking > report.IdentityBlocking {
+		s.storeStructure(ctx, d.ID, report)
+		return nil, apperrors.NewBadRequestError("chưa duyệt được: " + blockingMessages(report)).WithDetails(report)
+	}
+	if identityChoice == types.LegalDraftIdentityFixCatalogue && report.IdentityBlocking > 0 {
+		if _, err := s.fixCatalogueIdentity(ctx, d, row, report.Identity, caller); err != nil {
+			return nil, err
+		}
+		report, row, feedDraft = s.analyzeDraft(ctx, d, paras, "")
 	}
 	s.storeStructure(ctx, d.ID, report)
 	if !report.Ready {
-		return nil, apperrors.NewBadRequestError("the draft is not ready to approve: " + blockingMessages(report)).
+		return nil, apperrors.NewBadRequestError("chưa duyệt được: " + blockingMessages(report)).
 			WithDetails(report)
 	}
 	var html []byte

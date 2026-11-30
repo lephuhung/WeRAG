@@ -481,19 +481,19 @@ func TestLegalDraftFlow(t *testing.T) {
 		{Text: "Điều 1. Phạm vi", Style: docxwrite.StyleHeading4}, {Text: "1. Nội dung."},
 	}})
 	ws.data = short
-	if _, err := svc.Approve(ctx, draft.ID, "kb-tt"); httpStatus(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "Mới nhận ra 1 Điều") {
+	if _, err := svc.Approve(ctx, draft.ID, "kb-tt", ""); httpStatus(err) != http.StatusBadRequest || !strings.Contains(err.Error(), "Mới nhận ra 1 Điều") {
 		t.Fatalf("blocked approve: %v", err)
 	}
 	if len(know.created) != 0 {
 		t.Fatalf("ingested while blocked: %v", know.created)
 	}
 	ws.data = good
-	if _, err := svc.Approve(ctx, draft.ID, ""); httpStatus(err) != http.StatusBadRequest {
+	if _, err := svc.Approve(ctx, draft.ID, "", ""); httpStatus(err) != http.StatusBadRequest {
 		t.Fatalf("approve without KB: %v", err)
 	}
 
 	// approve: HTML ingested like a portal page, request added
-	res, err := svc.Approve(ctx, draft.ID, "kb-tt")
+	res, err := svc.Approve(ctx, draft.ID, "kb-tt", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -513,7 +513,7 @@ func TestLegalDraftFlow(t *testing.T) {
 		link.KnowledgeBaseID != "kb-tt" || link.ReviewedBy != "u-super" || link.ReviewedAt == nil {
 		t.Fatalf("review link = %+v", link)
 	}
-	if _, err := svc.Approve(ctx, draft.ID, "kb-tt"); httpStatus(err) != http.StatusConflict {
+	if _, err := svc.Approve(ctx, draft.ID, "kb-tt", ""); httpStatus(err) != http.StatusConflict {
 		t.Fatalf("approve twice: %v", err)
 	}
 	if err := svc.Discard(ctx, draft.ID); httpStatus(err) != http.StatusConflict {
@@ -554,7 +554,7 @@ func TestLegalDraftDiscardAndFailure(t *testing.T) {
 	if got, _ := svc.Get(ctx, second.ID); got.Status != types.LegalDraftReady {
 		t.Fatalf("second draft = %+v", got)
 	}
-	if _, err := svc.Approve(ctx, second.ID, "kb-tt"); httpStatus(err) != http.StatusConflict {
+	if _, err := svc.Approve(ctx, second.ID, "kb-tt", ""); httpStatus(err) != http.StatusConflict {
 		t.Fatalf("approve before open: %v", err)
 	}
 	if err := svc.Discard(ctx, second.ID); err != nil {

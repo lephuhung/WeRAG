@@ -334,8 +334,9 @@ type LegalDraftService interface {
 	// Structure checks the legal structure of the draft's current text.
 	Structure(ctx context.Context, id string) (*types.LegalDraftStructure, error)
 	// Approve converts the reviewed draft to vbpl-style HTML and ingests it
-	// into the public knowledge base kbID.
-	Approve(ctx context.Context, id, kbID string) (*types.LegalDraftApproveResult, error)
+	// into the public knowledge base kbID. identityChoice settles a header
+	// that disagrees with the catalogue row (types.LegalDraftIdentity*).
+	Approve(ctx context.Context, id, kbID, identityChoice string) (*types.LegalDraftApproveResult, error)
 	// Discard deletes the draft (the PDF stays stored); its requests go
 	// back to "requested".
 	Discard(ctx context.Context, id string) error

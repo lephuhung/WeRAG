@@ -149,6 +149,41 @@ type LegalDraftStructure struct {
 	Warnings     []LegalDraftWarning    `json:"warnings"`
 	Blocking     int                    `json:"blocking"`
 	Ready        bool                   `json:"ready_to_approve"`
+	// Identity compares the số hiệu and date the draft's header prints with
+	// the catalogue row it is ingested as (nil without a catalogue row).
+	Identity *LegalDraftIdentity `json:"identity,omitempty"`
+	// IdentityBlocking counts the blocking warnings an identity choice on
+	// approval settles (LegalDraftIdentityFixCatalogue / Keep): when it
+	// equals Blocking, only that choice is missing.
+	IdentityBlocking int `json:"identity_blocking"`
+}
+
+// Choices a reviewer makes on approval when the draft's header and its
+// catalogue row disagree.
+const (
+	// LegalDraftIdentityFixCatalogue: the catalogue is wrong; its số hiệu and
+	// ngày ban hành are corrected to what the draft prints (feed rows only).
+	LegalDraftIdentityFixCatalogue = "fix_catalogue"
+	// LegalDraftIdentityKeep: both stay as they are (a cover letter on the
+	// first page, a header the scan does not have…).
+	LegalDraftIdentityKeep = "keep"
+)
+
+// LegalDraftIdentity is what the draft's header prints against the
+// catalogue row. Dates are YYYY-MM-DD; paragraphs are -1 when not found.
+type LegalDraftIdentity struct {
+	TextNumber          string `json:"text_number"`
+	TextNumberParagraph int    `json:"text_number_paragraph"`
+	TextDate            string `json:"text_date"`
+	TextDateParagraph   int    `json:"text_date_paragraph"`
+	CatalogueID         string `json:"catalogue_id"`
+	CatalogueNumber     string `json:"catalogue_number"`
+	CatalogueDate       string `json:"catalogue_date"`
+	NumberMismatch      bool   `json:"number_mismatch"`
+	DateMismatch        bool   `json:"date_mismatch"`
+	// CanFixCatalogue: the row comes from a legal feed (not vbpl.vn), so the
+	// reviewer may correct it on approval.
+	CanFixCatalogue bool `json:"can_fix_catalogue"`
 }
 
 // LegalDraftHeading is one structural heading of a draft.

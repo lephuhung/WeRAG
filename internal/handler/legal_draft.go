@@ -166,6 +166,10 @@ func (h *LegalDraftHandler) LegalDraftStructure(c *gin.Context) {
 // ApproveLegalDraftRequest names the public KB a reviewed draft goes to.
 type ApproveLegalDraftRequest struct {
 	KnowledgeBaseID string `json:"knowledge_base_id"`
+	// Identity settles a header (số hiệu, ngày ban hành) that disagrees with
+	// the catalogue: "fix_catalogue" corrects a feed row to the text, "keep"
+	// approves both as they are; empty when they agree.
+	Identity string `json:"identity"`
 }
 
 // ApproveLegalDraft godoc
@@ -188,7 +192,7 @@ func (h *LegalDraftHandler) ApproveLegalDraft(c *gin.Context) {
 		c.Error(errors.NewBadRequestError("invalid request").WithDetails(err.Error()))
 		return
 	}
-	res, err := h.svc.Approve(c.Request.Context(), c.Param("id"), req.KnowledgeBaseID)
+	res, err := h.svc.Approve(c.Request.Context(), c.Param("id"), req.KnowledgeBaseID, req.Identity)
 	if err != nil {
 		h.fail(c, err)
 		return
