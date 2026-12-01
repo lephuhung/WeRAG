@@ -134,6 +134,7 @@ export function GraphCanvas({
   renderDetails,
   onNodeClick,
   centreId,
+  fitZoomMax = 2,
 }: {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
@@ -150,6 +151,9 @@ export function GraphCanvas({
   /** A node pinned at the middle of the layout and drawn larger (the
    * document a map is drawn around); the first view centres on it. */
   centreId?: string;
+  /** The largest zoom the automatic fit may pick (1 = 100 %): a small
+   * graph is centred at this size instead of being blown up to fill. */
+  fitZoomMax?: number;
 }) {
   const { t } = useT();
   const [hovered, setHovered] = useState<string | null>(null);
@@ -183,6 +187,8 @@ export function GraphCanvas({
 
   const centreIdRef = useRef(centreId);
   centreIdRef.current = centreId;
+  const fitZoomMaxRef = useRef(fitZoomMax);
+  fitZoomMaxRef.current = fitZoomMax;
 
   const setView = useCallback((z: number, p: { x: number; y: number }) => {
     viewRef.current = { zoom: z, pan: p };
@@ -220,7 +226,7 @@ export function GraphCanvas({
     const padding = 40;
     const graphW = Math.max(maxX - minX, 1);
     const graphH = Math.max(maxY - minY, 1);
-    let z = Math.max(0.2, Math.min(2, Math.min((width - padding * 2) / graphW, (height - padding * 2) / graphH)));
+    let z = Math.max(0.2, Math.min(fitZoomMaxRef.current, Math.min((width - padding * 2) / graphW, (height - padding * 2) / graphH)));
     let cx = minX + graphW / 2;
     let cy = minY + graphH / 2;
     // A big network fitted whole is a cloud of dots: keep the bubbles

@@ -214,6 +214,7 @@ export function LegalMap({
         types={types}
         directed
         centreId={data?.focus.id}
+        fitZoomMax={1}
         loading={loading && !graph}
         error={error}
         emptyText={notFound ? t("lmap.notFound") : t("lmap.alone")}
