@@ -591,6 +591,7 @@ func legalListRequestsTool() mcp.Tool {
 			"source vbpl_no_text with request_count 0 means nobody asked yet: the nightly import queued a document in force "+
 			"vbpl.vn publishes no full text for, for an operator to add from thuvienphapluat.vn."),
 		mcp.WithString("status", mcp.Description("requested (default), fetched, reviewing, added, rejected, auto_ingest (the backend is adding it from vbpl.vn) or all")),
+		mcp.WithString("doc_type", mcp.Description("Only one document type, as the catalogue names it (Thông tư, Nghị định, Quyết định…); default any")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows, default 100, max 500")),
 	)
 }
@@ -634,7 +635,7 @@ func (s *Server) handleLegalListRequests(ctx context.Context, req mcp.CallToolRe
 		return mcp.NewToolResultError("status must be requested, fetched, reviewing, added, rejected, auto_ingest or all"), nil
 	}
 	limit := clampInt(req.GetInt("limit", defaultLegalRequestsLimit), 1, maxLegalRequestsLimit, defaultLegalRequestsLimit)
-	rows, total, err := s.legalRequests.List(ctx, status, 0, limit)
+	rows, total, err := s.legalRequests.List(ctx, status, req.GetString("doc_type", ""), 0, limit)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("listing failed", err), nil
 	}

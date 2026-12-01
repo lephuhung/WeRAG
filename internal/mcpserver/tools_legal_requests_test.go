@@ -16,12 +16,13 @@ import (
 
 type fakeLegalRequests struct {
 	interfaces.LegalRequestRepository
-	status string
-	limit  int
+	status  string
+	docType string
+	limit   int
 }
 
-func (f *fakeLegalRequests) List(_ context.Context, status string, _, limit int) ([]*types.LegalDocumentRequest, int64, error) {
-	f.status, f.limit = status, limit
+func (f *fakeLegalRequests) List(_ context.Context, status, docType string, _, limit int) ([]*types.LegalDocumentRequest, int64, error) {
+	f.status, f.docType, f.limit = status, docType, limit
 	at := time.Date(2026, 10, 18, 14, 5, 0, 0, time.UTC)
 	return []*types.LegalDocumentRequest{
 		{ID: "r1", LegalDocumentID: "155366", DocumentNumber: "53/2022/NĐ-CP", Title: "T", DocType: "Nghị định",

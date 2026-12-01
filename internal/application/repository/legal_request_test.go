@@ -28,7 +28,48 @@ func newLegalRequestRepo(t *testing.T) (*legalRequestRepository, *gorm.DB) {
 	if err := db.Exec(`CREATE TABLE knowledge_bases (id TEXT, name TEXT, owner_tenant_id INTEGER, deleted_at DATETIME)`).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := db.Exec(`CREATE TABLE legal_documents (id TEXT PRIMARY KEY, doc_type TEXT)`).Error; err != nil {
+		t.Fatal(err)
+	}
 	return &legalRequestRepository{db: db}, db
+}
+
+// TestLegalRequestListByDocType: the type is the catalogue row's when it has
+// one, else the request's own; the per-type counts follow the same rule.
+func TestLegalRequestListByDocType(t *testing.T) {
+	repo, db := newLegalRequestRepo(t)
+	ctx := context.Background()
+	now := time.Now()
+	db.Exec(`INSERT INTO legal_documents VALUES ('d1','Thông tư'),('d2',''),('d3','Nghị định')`)
+	for _, r := range [][]string{
+		{"a", "d1", "Quyết định", "requested"}, // catalogue wins
+		{"b", "d2", "Thông tư", "requested"},   // catalogue blank → own type
+		{"c", "", " Thông tư ", "requested"},   // not in catalogue
+		{"d", "d3", "", "requested"},
+		{"e", "", "", "requested"}, // untyped
+		{"f", "d1", "", "added"},
+	} {
+		if err := db.Exec(`INSERT INTO legal_document_requests
+			(id, number_key, legal_document_id, doc_type, status, request_count, first_requested_at, last_requested_at)
+			VALUES (?, ?, ?, ?, ?, 1, ?, ?)`, r[0], r[0], r[1], r[2], r[3], now, now).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows, total, err := repo.List(ctx, types.LegalRequestRequested, "Thông tư", 0, 10)
+	if err != nil || total != 3 || len(rows) != 3 {
+		t.Fatalf("Thông tư rows = %+v, total = %d, err = %v", rows, total, err)
+	}
+	if _, total, _ := repo.List(ctx, "", "Thông tư", 0, 10); total != 4 {
+		t.Fatalf("all statuses total = %d, want 4", total)
+	}
+	if _, total, _ := repo.List(ctx, types.LegalRequestRequested, "Quyết định", 0, 10); total != 0 {
+		t.Fatalf("the request's own type must not win over the catalogue's, total = %d", total)
+	}
+	counts, err := repo.CountByDocType(ctx, types.LegalRequestRequested)
+	want := []types.LegalRequestTypeCount{{DocType: "Thông tư", Count: 3}, {DocType: "Nghị định", Count: 1}}
+	if err != nil || len(counts) != len(want) || counts[0] != want[0] || counts[1] != want[1] {
+		t.Fatalf("type counts = %+v, err = %v", counts, err)
+	}
 }
 
 func TestLegalRequestRecordCountsSessionsOnce(t *testing.T) {
@@ -89,7 +130,7 @@ func TestLegalRequestRecordCountsSessionsOnce(t *testing.T) {
 	if err != nil || counts[types.LegalRequestRequested] != 2 || counts[types.LegalRequestRejected] != 0 {
 		t.Fatalf("counts = %v %v", counts, err)
 	}
-	rows, total, err := repo.List(ctx, types.LegalRequestRequested, 0, 10)
+	rows, total, err := repo.List(ctx, types.LegalRequestRequested, "", 0, 10)
 	if err != nil || total != 2 || len(rows) != 2 || rows[0].ID != first.ID {
 		t.Fatalf("list = %d %v (%v)", total, rows, err)
 	}
@@ -197,7 +238,7 @@ func TestLegalRequestListPutsPeopleFirst(t *testing.T) {
 		asked.LastRequestedAt.Add(time.Hour), asked.LastRequestedAt.Add(time.Hour)).Error; err != nil {
 		t.Fatal(err)
 	}
-	rows, total, err := repo.List(ctx, types.LegalRequestRequested, 0, 10)
+	rows, total, err := repo.List(ctx, types.LegalRequestRequested, "", 0, 10)
 	if err != nil || total != 2 || rows[0].ID != asked.ID || rows[1].ID != "auto" {
 		t.Fatalf("rows = %+v, total = %d, err = %v", rows, total, err)
 	}

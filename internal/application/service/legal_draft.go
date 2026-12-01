@@ -162,7 +162,7 @@ func (s *LegalDraftService) openRequestFor(ctx context.Context, docID string) st
 	if s.requests == nil {
 		return ""
 	}
-	if rows, _, err := s.requests.List(ctx, types.LegalRequestRequested, 0, 500); err == nil {
+	if rows, _, err := s.requests.List(ctx, types.LegalRequestRequested, "", 0, 500); err == nil {
 		for _, r := range rows {
 			if r.LegalDocumentID == docID {
 				return r.ID

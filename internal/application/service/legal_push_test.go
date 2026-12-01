@@ -100,7 +100,7 @@ func TestLegalPushLinks(t *testing.T) {
 	reqs, err := svc.requests.ListByNumberKey(ctx, "999/2026/nđ-cp")
 	require.NoError(t, err)
 	if len(reqs) == 0 { // number keys fold case differently: look it up by list
-		all, _, err := svc.requests.List(ctx, "", 0, 10)
+		all, _, err := svc.requests.List(ctx, "", "", 0, 10)
 		require.NoError(t, err)
 		reqs = all
 	}

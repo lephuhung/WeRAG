@@ -90,6 +90,12 @@ export interface LegalRequestCounts {
   rejected: number;
 }
 
+/** How many requests of the listed status have one document type. */
+export interface LegalRequestTypeCount {
+  doc_type: string;
+  count: number;
+}
+
 export interface LegalRequestDecision {
   action: "ingest" | "reject" | "added";
   knowledge_base_id?: string;
@@ -97,16 +103,25 @@ export interface LegalRequestDecision {
   note?: string;
 }
 
+/** docType keeps one document type (the catalogue row's, else the
+ * request's); type_counts holds the requests per type of the status. */
 export function listLegalRequests(params: {
   status?: LegalRequestFilter;
+  docType?: string;
   page?: number;
   pageSize?: number;
 }): Promise<{
   success: boolean;
-  data: { items: LegalRequestItem[]; total: number; counts: LegalRequestCounts };
+  data: {
+    items: LegalRequestItem[];
+    total: number;
+    counts: LegalRequestCounts;
+    type_counts?: LegalRequestTypeCount[];
+  };
 }> {
   const q = new URLSearchParams();
   if (params.status) q.set("status", params.status);
+  if (params.docType) q.set("doc_type", params.docType);
   if (params.page) q.set("page", String(params.page));
   if (params.pageSize) q.set("page_size", String(params.pageSize));
   const qs = q.toString();

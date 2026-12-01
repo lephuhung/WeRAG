@@ -86,26 +86,34 @@ func NewLegalRequestService(requests interfaces.LegalRequestRepository, catalog 
 }
 
 func (s *legalRequestService) List(
-	ctx context.Context, status string, offset, limit int,
-) ([]*types.LegalRequestItem, int64, map[string]int64, error) {
+	ctx context.Context, status, docType string, offset, limit int,
+) (*types.LegalRequestPage, error) {
 	switch status = strings.ToLower(strings.TrimSpace(status)); status {
 	case "all":
 		status = ""
 	case "", types.LegalRequestRequested, types.LegalRequestFetched, types.LegalRequestReviewing,
 		types.LegalRequestAdded, types.LegalRequestRejected, types.LegalRequestAutoIngest:
 	default:
-		return nil, 0, nil, apperrors.NewBadRequestError("status must be requested, fetched, reviewing, added, rejected, auto_ingest or all")
+		return nil, apperrors.NewBadRequestError("status must be requested, fetched, reviewing, added, rejected, auto_ingest or all")
 	}
-	rows, total, err := s.requests.List(ctx, status, offset, limit)
+	docType = strings.TrimSpace(docType)
+	rows, total, err := s.requests.List(ctx, status, docType, offset, limit)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, err
 	}
 	counts, err := s.requests.CountByStatus(ctx)
 	if err != nil {
-		return nil, 0, nil, err
+		return nil, err
+	}
+	typeCounts, err := s.requests.CountByDocType(ctx, status)
+	if err != nil {
+		return nil, err
 	}
 	items, err := s.items(ctx, rows)
-	return items, total, counts, err
+	if err != nil {
+		return nil, err
+	}
+	return &types.LegalRequestPage{Items: items, Total: total, Counts: counts, TypeCounts: typeCounts}, nil
 }
 
 // items adds the catalogue document and the suggested public KB to rows.
