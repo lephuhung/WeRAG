@@ -221,7 +221,7 @@ export function GraphCanvas({
       minX = Math.min(minX, n.x - n.radius);
       maxX = Math.max(maxX, n.x + n.radius);
       minY = Math.min(minY, n.y - n.radius);
-      maxY = Math.max(maxY, n.y + n.radius + 16); // room for the label
+      maxY = Math.max(maxY, n.y + n.radius); // labels sit inside the bubbles
     }
     const padding = 40;
     const graphW = Math.max(maxX - minX, 1);
@@ -242,9 +242,17 @@ export function GraphCanvas({
   }, [setView]);
 
   useEffect(() => {
+    const prev = sizeRef.current;
     sizeRef.current = size;
-    if (autoFitRef.current) fitView();
-  }, [size, fitView]);
+    if (autoFitRef.current) {
+      fitView();
+      return;
+    }
+    // The user's zoom and pan stay, but what was at the middle of the frame
+    // stays at the middle when it resizes (fullscreen on/off).
+    const { zoom: z, pan: p } = viewRef.current;
+    setView(z, { x: p.x + (size.width - prev.width) / 2, y: p.y + (size.height - prev.height) / 2 });
+  }, [size, fitView, setView]);
 
   useEffect(() => {
     // x/y left unset so d3 seeds a phyllotaxis spiral; ticking fills them in.
