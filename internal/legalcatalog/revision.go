@@ -29,5 +29,7 @@ package legalcatalog
 // text update request carries the crawl file hash it was queued for (queued
 // once per file), a replaced copy loses its links. 8: a list stub with
 // fetch_failed (a kept document the crawl failed to fetch for several runs)
-// is queued as no-full-text.
-const ImporterRevision = 8
+// is queued as no-full-text. 9: the run records which documents changed
+// validity (summary "validity": adjusted / fully expired, for the nightly
+// sync report).
+const ImporterRevision = 9

@@ -580,3 +580,63 @@ func TestTelegramLongAlertKeepsItsLink(t *testing.T) {
 	require.LessOrEqual(t, len([]rune(text)), telegram.MaxTextRunes)
 	require.True(t, strings.HasSuffix(text, `<a href="https://ai.example.vn/platform/admin">🔗 Xem chi tiết</a>`), text[len(text)-80:])
 }
+
+// createStore: a notice store whose Create inserts each key once.
+type createStore struct {
+	interfaces.UserNotificationRepository
+	keys map[string]bool
+}
+
+func (s *createStore) Create(_ context.Context, n *types.UserNotification) (bool, error) {
+	if s.keys[n.DedupeKey] {
+		return false, nil
+	}
+	s.keys[n.DedupeKey] = true
+	return true, nil
+}
+
+// The nightly sync report, written once per SuperAdmin and run, goes to
+// the bot once; a repeated write (already inserted) and a member's notice
+// do not.
+func TestTelegramRelaysNightlyReport(t *testing.T) {
+	e := newTelegramEnv(t)
+	ctx := context.Background()
+	e.link(t, 1001, "admin1")
+	store := NewTelegramDigestRelay(&createStore{keys: map[string]bool{}}, e.alerts)
+	for _, user := range []string{"admin1", "admin2", "admin1"} {
+		_, err := store.Create(ctx, &types.UserNotification{UserID: user, Kind: types.UserNotificationLegalSyncNightly,
+			Title: "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới", Body: "12/2026/TT-BTC – Quy định",
+			Link: LegalSyncNightlyLink, DedupeKey: "legal_sync_nightly:7:" + user})
+		require.NoError(t, err)
+	}
+	_, _ = store.Create(ctx, &types.UserNotification{UserID: "m", Kind: types.UserNotificationLegalRequestAdded,
+		Title: "x", DedupeKey: "legal_request_added:1:m"})
+	require.Eventually(t, func() bool { return len(e.messages(t)) == 1 }, 2*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	msgs := e.messages(t)
+	require.Len(t, msgs, 1)
+	require.Contains(t, msgs[0].Text, "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới")
+}
+
+// The nightly report goes to Telegram in its own HTML layout.
+func TestTelegramNightlyReportLayout(t *testing.T) {
+	e := newTelegramEnv(t)
+	ctx := context.Background()
+	e.link(t, 1001, "admin1")
+	store := NewTelegramDigestRelay(&createStore{keys: map[string]bool{}}, e.alerts)
+	payload, _ := json.Marshal(types.UserNotificationLegalSyncNightlyPayload{LegalSyncNightly: types.LegalSyncNightly{
+		RunID: 9, Status: types.LegalSyncOK, StartedAt: time.Date(2026, 12, 1, 19, 30, 0, 0, time.UTC),
+		NewDocuments: 1, Documents: []types.LegalSyncNightlyDocument{{DocumentNumber: "60/2026/TT-BNNMT", Title: "Thông tư A"}},
+		ValidityRecorded: true,
+	}})
+	_, err := store.Create(ctx, &types.UserNotification{UserID: "admin1", Kind: types.UserNotificationLegalSyncNightly,
+		Title: "Đồng bộ vbpl.vn đêm 02/12/2026: 1 văn bản mới", Body: "Mới (1): 60/2026/TT-BNNMT.",
+		Link: LegalSyncNightlyLink, Payload: types.JSON(payload), DedupeKey: "legal_sync_nightly:9:admin1"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(e.messages(t)) == 1 }, 2*time.Second, 10*time.Millisecond)
+	text := e.messages(t)[0].Text
+	require.True(t, strings.HasPrefix(text, "<b>📊 Đồng bộ vbpl.vn đêm 02/12/2026: 1 văn bản mới</b>\n"), text)
+	require.Contains(t, text, "<b>1. Văn bản mới cập nhật (1)</b>\n• <b>60/2026/TT-BNNMT</b> – Thông tư A")
+	require.Contains(t, text, "<b>2. Văn bản điều chỉnh hiệu lực (0)</b>\n• Không có")
+	require.NotContains(t, text, "Mới (1):", "the in-app body is not repeated")
+}

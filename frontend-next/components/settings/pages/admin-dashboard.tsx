@@ -1,6 +1,7 @@
 /* SystemAdmin dashboard — platform-wide counters on the /platform/admin
  * page: chat volume and answer ratings over the last 24h, documents per
- * platform-public knowledge base, the live ingest pipeline, task queues,
+ * platform-public knowledge base, the nightly vbpl.vn sync's new documents,
+ * the live ingest pipeline, task queues,
  * account totals, message heatmap and build info. The pipeline list polls
  * faster than the aggregate stats; both pause while the tab is hidden. */
 "use client";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/api/system";
 import { cacheHitRate, formatMicroVND, formatTokens } from "@/lib/api/usage";
 import { MessageHeatmap } from "@/components/system/message-heatmap";
+import { NightlySyncCard } from "@/components/system/nightly-sync-card";
 import { IconRefresh } from "@/components/icons";
 import { userErrorMessage } from "@/lib/user-error";
 
@@ -306,6 +308,8 @@ function AdminDashboardBody() {
           )}
         </div>
       </div>
+
+      <NightlySyncCard />
 
       <PipelineTable data={pipeline} now={now} />
 

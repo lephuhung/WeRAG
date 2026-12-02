@@ -77,6 +77,13 @@ const (
 	// digest per SuperAdmin like backup_alert, closed for everyone once
 	// every worker is healthy again.
 	UserNotificationLegalSyncAlert = "legal_sync_alert"
+	// UserNotificationLegalSyncNightly: the result of one nightly vbpl.vn
+	// sync, told to every SuperAdmin once per run whatever it brought
+	// (payload: UserNotificationLegalSyncNightlyPayload): the documents new
+	// in the catalogue, what went to the queues, the step a failed run
+	// stopped at. Not a digest: one notice per run (DedupeKey
+	// legal_sync_nightly:<run id>:<user id>).
+	UserNotificationLegalSyncNightly = "legal_sync_nightly"
 
 	// UserNotificationSearchIndexAlert: the BM25 index behind keyword
 	// retrieval has fragmented past its segment threshold and wants a
@@ -126,6 +133,13 @@ type UserNotificationSearchIndexAlertPayload struct {
 	Signature   string `json:"signature"`
 	// ResolvedAt: a later check found the index back under the threshold.
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+}
+
+// UserNotificationLegalSyncNightlyPayload is the payload of a
+// legal_sync_nightly notice: the run (LegalSyncNightly) and the new
+// documents it names (at most a few, NewDocuments counts them all).
+type UserNotificationLegalSyncNightlyPayload struct {
+	LegalSyncNightly
 }
 
 // UserNotificationLegalSyncAlertPayload is the payload of a

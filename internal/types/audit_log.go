@@ -22,6 +22,11 @@ const (
 	// Details: order_code, total_vnd, telegram_user_id, chat_id.
 	AuditActionOrderConfirmedTelegram AuditAction = "billing.order_confirmed_telegram"
 	AuditActionOrderCancelledTelegram AuditAction = "billing.order_cancelled_telegram"
+	// AuditActionImageRebuildTelegram fires when a SuperAdmin queues an
+	// image rebuild with the "Dựng lại image" button of a Telegram alert
+	// (same guard as the order buttons). Details: job_id, services,
+	// telegram_user_id, chat_id.
+	AuditActionImageRebuildTelegram AuditAction = "system.image_rebuild_telegram"
 	// AuditActionMemberRemoved fires when an Owner / Admin removes a
 	// tenant_members row. Distinct from MemberLeft so an audit reader
 	// can tell "kicked out" from "left voluntarily".

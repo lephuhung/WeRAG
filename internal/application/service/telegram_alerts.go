@@ -71,6 +71,9 @@ type TelegramAlerts struct {
 	// the buttons are not offered
 	orders interfaces.UsageBillingService
 	audit  interfaces.AuditLogService
+	// rebuilds serves the "Dựng lại image" button of the stale-image
+	// alerts (SetImageRebuilds); nil = no button
+	rebuilds *LegalSyncMonitor
 	// closeMu serialises CloseOrderButtons (rows of one digest)
 	closeMu sync.Mutex
 
@@ -108,7 +111,10 @@ type TelegramAlert struct {
 	// Title and Body make the text; Link is an app path ("/platform/…")
 	// made absolute with the frontend base URL.
 	Title, Body, Link string
-	Silent            bool
+	// BodyHTML, when set, is the body already in parse mode HTML (sent as
+	// is, in place of Body escaped): a kind with its own layout.
+	BodyHTML string
+	Silent   bool
 	// ChatIDs restricts the alert to these Telegram chats (test messages);
 	// nil = every active chat.
 	ChatIDs []int64
@@ -307,6 +313,16 @@ func (a *TelegramAlerts) render(alert TelegramAlert) string {
 	b.WriteString(telegramAlertIcon(alert))
 	b.WriteString(" ")
 	b.WriteString(strings.TrimSpace(alert.Title))
+	if html := strings.TrimSpace(alert.BodyHTML); html != "" {
+		text := "<b>" + telegram.EscapeHTML(b.String()) + "</b>\n" + html
+		link := ""
+		if alert.Link != "" {
+			if base := a.baseURL(); base != "" {
+				link = "\n\n" + telegram.Link(base+alert.Link, telegramLinkLabel)
+			}
+		}
+		return telegram.CutHTML(text, telegram.MaxTextRunes-len([]rune(link))) + link
+	}
 	if body := strings.TrimSpace(alert.Body); body != "" {
 		b.WriteString("\n")
 		b.WriteString(body)
@@ -318,6 +334,15 @@ func (a *TelegramAlerts) render(alert TelegramAlert) string {
 		}
 	}
 	return telegram.CutHTML(telegram.EscapeHTML(b.String()), telegram.MaxTextRunes-len([]rune(link))) + link
+}
+
+// telegramDigestHTML is the own HTML layout of a relayed notice's kind,
+// "" for the kinds sent as their title and body.
+func telegramDigestHTML(n types.UserNotification) string {
+	if n.Kind == types.UserNotificationLegalSyncNightly {
+		return legalSyncNightlyTelegramBody(n.Payload)
+	}
+	return ""
 }
 
 func telegramAlertIcon(alert TelegramAlert) string {
@@ -340,6 +365,8 @@ func telegramAlertIcon(alert TelegramAlert) string {
 			return "⚠️"
 		case "billing":
 			return "💳"
+		case "report":
+			return "📊"
 		}
 	}
 	return "📝"
@@ -440,7 +467,7 @@ func (a *TelegramAlerts) sendDigest(ctx context.Context, n types.UserNotificatio
 	day := a.now().In(types.UsageLocation()).Format("20060102")
 	if _, err := a.Enqueue(run, TelegramAlert{
 		Kind: n.Kind, Key: "digest:" + n.Kind + ":" + day + ":" + hex.EncodeToString(sum[:8]),
-		Title: n.Title, Body: n.Body, Link: n.Link, Buttons: a.digestButtons(n),
+		Title: n.Title, Body: n.Body, BodyHTML: telegramDigestHTML(n), Link: n.Link, Buttons: a.digestButtons(n),
 	}); err != nil {
 		logger.Warnf(run, "[TelegramAlerts] relaying the %s digest: %v", n.Kind, err)
 	}
@@ -593,6 +620,21 @@ func (r *telegramDigestRelay) UpsertOpenDigest(ctx context.Context, n *types.Use
 	}
 	inserted, err := r.UserNotificationRepository.UpsertOpenDigest(ctx, n, merge)
 	if err == nil && n != nil {
+		r.alerts.digest(ctx, fresh)
+	}
+	return inserted, err
+}
+
+// Create relays a SuperAdmin notice written once per event (the nightly
+// sync report) the first time it is written; a member's notice is a kind
+// the bot does not send.
+func (r *telegramDigestRelay) Create(ctx context.Context, n *types.UserNotification) (bool, error) {
+	var fresh types.UserNotification
+	if n != nil {
+		fresh = *n
+	}
+	inserted, err := r.UserNotificationRepository.Create(ctx, n)
+	if err == nil && inserted && n != nil {
 		r.alerts.digest(ctx, fresh)
 	}
 	return inserted, err

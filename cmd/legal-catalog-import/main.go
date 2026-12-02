@@ -318,6 +318,8 @@ func main() {
 			log.Fatalf("set pending values: %v", err)
 		}
 	}
+	// what the upsert changes of the catalogued rows' validity, before it does
+	validity.noteAll(fresh, catalogued)
 	if err := repo.UpsertDocuments(ctx, fresh); err != nil {
 		log.Fatalf("upsert documents: %v", err)
 	}

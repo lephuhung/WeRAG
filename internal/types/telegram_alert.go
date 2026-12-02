@@ -61,7 +61,7 @@ func TelegramOrderExpiringWithin(window time.Duration) time.Duration {
 // the settings page.
 type TelegramAlertKind struct {
 	Kind  string `json:"kind"`
-	Group string `json:"group"` // billing, review, incident
+	Group string `json:"group"` // billing, review, incident, report
 	// Label names the kind in Vietnamese (the resolution messages); the
 	// pages use their own dictionary.
 	Label string `json:"label"`
@@ -89,6 +89,7 @@ func TelegramAlertKinds() []TelegramAlertKind {
 		{Kind: UserNotificationBackupAlert, Group: "incident", Label: "sự cố sao lưu", Resolvable: true},
 		{Kind: UserNotificationLegalSyncAlert, Group: "incident", Label: "sự cố đồng bộ dữ liệu pháp luật", Resolvable: true},
 		{Kind: UserNotificationSearchIndexAlert, Group: "incident", Label: "sự cố chỉ mục tìm kiếm", Resolvable: true},
+		{Kind: UserNotificationLegalSyncNightly, Group: "report", Label: "kết quả đồng bộ văn bản hằng đêm"},
 	}
 }
 

@@ -146,6 +146,7 @@ func RegisterLegalSyncRoutes(r *gin.RouterGroup, h *handler.LegalSyncHandler, g 
 	{
 		sync.GET("/status", h.GetLegalSyncStatus)
 		sync.GET("/runs", h.ListLegalSyncRuns)
+		sync.GET("/nightly", h.ListLegalSyncNightly)
 		// the daily data check, now (a run of worker invariants)
 		sync.POST("/invariants/run", h.RunLegalInvariants)
 	}
@@ -154,4 +155,7 @@ func RegisterLegalSyncRoutes(r *gin.RouterGroup, h *handler.LegalSyncHandler, g 
 	g.apiKeyRoute(r, http.MethodPost, "/system/legal-sync/runs/:id/step", report, h.UpdateLegalSyncRun)
 	g.apiKeyRoute(r, http.MethodPost, "/system/legal-sync/runs/:id/heartbeat", report, h.HeartbeatLegalSyncRun)
 	g.apiKeyRoute(r, http.MethodPost, "/system/legal-sync/runs/:id/finish", report, h.FinishLegalSyncRun)
+	// the host's image rebuild runner (jobs queued from the Telegram alert)
+	g.apiKeyRoute(r, http.MethodPost, "/system/image-rebuilds/claim", report, h.ClaimImageRebuild)
+	g.apiKeyRoute(r, http.MethodPost, "/system/image-rebuilds/:id/finish", report, h.FinishImageRebuild)
 }

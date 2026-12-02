@@ -575,6 +575,11 @@ var registry = map[string]settingSpec{
 		Description: "Gửi thông báo trong ứng dụng cho SuperAdmin khi đồng bộ vbpl.vn, đồng bộ văn bản của Đảng hoặc worker tự nạp/xóa toàn văn " +
 			"hết hiệu lực gặp sự cố. Tắt khi cố ý dừng đồng bộ; tắt thì thông báo đang mở được đóng ở lần kiểm tra sau (10 phút).",
 	},
+	types.LegalSyncNightlyEnabledSettingKey: {
+		Type: "bool", EnvName: "", Default: true, Category: "legal",
+		Description: "Sau mỗi lần đồng bộ vbpl.vn ban đêm, gửi cho SuperAdmin kết quả đêm đó (số văn bản mới, danh sách, việc đưa vào hàng chờ) " +
+			"trong ứng dụng và qua bot Telegram cảnh báo. Có văn bản mới hay không đều gửi. Bảng điều khiển quản trị luôn hiện kết quả.",
+	},
 	types.LegalSyncAlertDisabledWorkersSettingKey: {
 		Type: "string", EnvName: "", Default: "", Category: "legal",
 		Description: "Tắt thông báo sự cố cho riêng một số nguồn thu thập dữ liệu pháp lý, cách nhau bằng dấu phẩy: " +

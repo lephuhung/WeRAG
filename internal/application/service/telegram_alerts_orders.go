@@ -98,6 +98,9 @@ func telegramOrderRow(code string) []telegram.Button {
 
 // digestButtons: the new-orders digest gets one row per order it names.
 func (a *TelegramAlerts) digestButtons(n types.UserNotification) [][]telegram.Button {
+	if n.Kind == types.UserNotificationLegalSyncAlert {
+		return a.rebuildButtons(n)
+	}
 	if n.Kind != types.UserNotificationPaymentOrderPending || a.orderService() == nil || len(n.Payload) == 0 {
 		return nil
 	}
@@ -180,15 +183,25 @@ func (a *TelegramAlerts) handleCallback(ctx context.Context, c *telegram.Client,
 	switch act {
 	case tgActConfirmAsk, tgActCancelAsk:
 		valid = telegramOrderCodeRe.MatchString(arg)
-	case tgActConfirm, tgActCancel, tgActDismiss:
+	case tgActConfirm, tgActCancel, tgActDismiss, tgActRebuild, tgActRebuildDismiss:
 		valid = telegramNonceRe.MatchString(arg)
+	case tgActRebuildAsk:
+		valid = arg == tgRebuildArg
 	}
 	if !valid {
 		answer("", false)
 		return
 	}
+	rebuild := act == tgActRebuildAsk || act == tgActRebuild || act == tgActRebuildDismiss
+	what, todo := "xử lý được đơn", "duyệt đơn"
 	orders := a.orderService()
-	if orders == nil {
+	if rebuild {
+		what, todo = "dựng lại được image", "dựng lại image"
+		if a.rebuildService() == nil {
+			answer("Bot chưa sẵn sàng dựng lại image.", true)
+			return
+		}
+	} else if orders == nil {
 		answer("Bot chưa sẵn sàng xử lý đơn hàng.", true)
 		return
 	}
@@ -203,17 +216,21 @@ func (a *TelegramAlerts) handleCallback(ctx context.Context, c *telegram.Client,
 		return
 	}
 	if admin == nil {
-		logger.Warnf(ctx, "[TelegramAlerts] order button %q refused: Telegram user %d in chat %d is not a linked SuperAdmin",
+		logger.Warnf(ctx, "[TelegramAlerts] button %q refused: Telegram user %d in chat %d is not a linked SuperAdmin",
 			act, q.From.ID, chatID)
 		if a.receivesOnly(ctx, q.From.ID) {
 			// a SuperAdmin's chat linked with an ordinary code: say how to fix it
-			answer("Telegram này đang liên kết bằng mã thường nên chỉ nhận tin. Để duyệt đơn: Quản trị hệ thống → Thông báo → Telegram → \"Liên kết Telegram của tôi\", rồi bấm Start lại với bot.", true)
+			answer("Telegram này đang liên kết bằng mã thường nên chỉ nhận tin. Để "+todo+": Quản trị hệ thống → Thông báo → Telegram → \"Liên kết Telegram của tôi\", rồi bấm Start lại với bot.", true)
 			return
 		}
-		answer("Chỉ SuperAdmin đã liên kết Telegram của chính mình (mã \"Liên kết Telegram của tôi\") mới xử lý được đơn.", true)
+		answer("Chỉ SuperAdmin đã liên kết Telegram của chính mình (mã \"Liên kết Telegram của tôi\") mới "+what+".", true)
 		return
 	}
 	name := telegramUserName(admin)
+	if rebuild {
+		a.handleRebuild(ctx, c, q, act, arg, admin, answer)
+		return
+	}
 	if act == tgActConfirmAsk || act == tgActCancelAsk {
 		a.askOrder(ctx, c, q, orders, act, arg, name, answer)
 		return

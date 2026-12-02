@@ -35,7 +35,7 @@ import { TechnicalDetails } from "@/components/technical-details";
 
 type Form = { enabled: boolean; muted: string[] };
 const emptyForm: Form = { enabled: false, muted: [] };
-const GROUPS: TelegramAlertGroup[] = ["billing", "review", "incident"];
+const GROUPS: TelegramAlertGroup[] = ["billing", "review", "incident", "report"];
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 export default function AdminTelegram() {

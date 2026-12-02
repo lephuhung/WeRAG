@@ -107,6 +107,37 @@ const BACKUP_NOTE_MAX = 120;
  * runs (absent: none recorded) and the source's. */
 export const KIND_LEGAL_SYNC_ALERT = "legal_sync_alert";
 
+/** SuperAdmins: the result of one nightly vbpl.vn sync, one notice per run
+ * whatever it brought (payload: { run_id, status, step, started_at, error?,
+ * new_documents, new_by_type, documents: [{ document_number, title }],
+ * queued_auto_ingest, queued_text_changed, validity_updated,
+ * relations_added, fetch_failed, … }; link: the admin dashboard). */
+export const KIND_LEGAL_SYNC_NIGHTLY = "legal_sync_nightly";
+
+/** What a legal_sync_nightly notice says, read from its payload. */
+export type LegalSyncNightlyNotice = {
+  /** the night's start (ISO) */
+  startedAt: string;
+  failed: boolean;
+  /** the step a failed run stopped at, "" if none */
+  step: string;
+  error: string;
+  newDocuments: number;
+  /** số hiệu (or a cut title) of the new documents the notice names */
+  documents: string[];
+  /** the run recorded its validity changes (false: the two below unknown) */
+  validityRecorded: boolean;
+  /** documents whose validity was adjusted / that became fully expired */
+  validityChanged: number;
+  expired: number;
+  changedDocuments: string[];
+  expiredDocuments: string[];
+  queuedAutoIngest: number;
+  queuedTextChanged: number;
+  relationsAdded: number;
+  fetchFailed: number;
+};
+
 /** The sign-in email of the account was changed, or moved back (payload:
  * email, reverted). Optional texts: a reader without them keeps the
  * stored (Vietnamese) text. */
@@ -326,6 +357,9 @@ export interface NotificationTexts {
    * ip "" when unknown, minutes = the lock length (security_login_locked).
    * Optional: without it the stored (Vietnamese) text is shown. */
   security?: (kind: SecurityKind, at: string, ip: string, minutes: number) => { title: string; body: string };
+  /** a legal_sync_nightly notice in the reader's language (optional:
+   * without it the stored Vietnamese text is shown) */
+  legalSyncNightly?: (r: LegalSyncNightlyNotice) => { title: string; body: string };
   /** an email_changed notice in the reader's language (optional) */
   emailChanged?: (email: string, reverted: boolean) => { title: string; body: string };
 }
@@ -485,6 +519,43 @@ function legalSyncWorkerText(w: LegalSyncWorkerAlert, texts: NotificationTexts):
   return s;
 }
 
+/** The notice of a legal_sync_nightly payload; null without its night. */
+function legalSyncNightlyNotice(n: Pick<NotificationLike, "payload">): LegalSyncNightlyNotice | null {
+  const p = n.payload;
+  const startedAt = typeof p?.started_at === "string" ? p.started_at : "";
+  if (!p || !startedAt) return null;
+  // số hiệu of a list's documents, a cut title when a document has none
+  const refs = (key: string) =>
+    (Array.isArray(p[key]) ? (p[key] as unknown[]) : []).flatMap((d) => {
+      if (!d || typeof d !== "object") return [];
+      const o = d as Record<string, unknown>;
+      const number = typeof o.document_number === "string" ? o.document_number.trim() : "";
+      const title = typeof o.title === "string" ? o.title.trim() : "";
+      return number ? [number] : title ? [cut(title, 40)] : [];
+    });
+  const count = (k: string) => payloadNumber(n, k);
+  const documents = refs("documents");
+  const changedDocuments = refs("changed_documents");
+  const expiredDocuments = refs("expired_documents");
+  return {
+    startedAt,
+    failed: p.status === "failed",
+    step: typeof p.step === "string" ? p.step : "",
+    error: typeof p.error === "string" ? p.error.trim() : "",
+    newDocuments: Math.max(count("new_documents"), documents.length),
+    documents,
+    validityRecorded: p.validity_recorded === true,
+    validityChanged: Math.max(count("validity_changed"), changedDocuments.length),
+    expired: Math.max(count("expired"), expiredDocuments.length),
+    changedDocuments,
+    expiredDocuments,
+    queuedAutoIngest: count("queued_auto_ingest"),
+    queuedTextChanged: count("queued_text_changed"),
+    relationsAdded: count("relations_added"),
+    fetchFailed: count("fetch_failed"),
+  };
+}
+
 /** The suggestions an abbreviation_pending digest names, newest first. */
 function abbreviationItems(n: Pick<NotificationLike, "payload">): { short: string; full: string; proper: boolean }[] {
   const raw = n.payload?.items;
@@ -561,6 +632,10 @@ export function notificationText(
     if (workers.length > 0) {
       return { title: texts.legalSyncAlertTitle(workers.length), body: workers.map((w) => legalSyncWorkerText(w, texts)).join("; ") };
     }
+  }
+  if (n.kind === KIND_LEGAL_SYNC_NIGHTLY && texts.legalSyncNightly) {
+    const r = legalSyncNightlyNotice(n);
+    if (r) return texts.legalSyncNightly(r);
   }
   if (n.kind === KIND_PACKAGE_EXPIRING || n.kind === KIND_PACKAGE_EXPIRED) {
     const plan = stripPlanWord(payloadString(n, "plan_name"), texts.planWord);

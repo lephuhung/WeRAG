@@ -27,7 +27,7 @@ func legalSyncTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	db, err := gorm.Open(sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&types.LegalSyncRun{}, &types.LegalDocumentRequest{}))
+	require.NoError(t, db.AutoMigrate(&types.LegalSyncRun{}, &types.LegalDocumentRequest{}, &types.ImageRebuildJob{}))
 	for _, stmt := range []string{
 		`CREATE TABLE knowledge_bases (id TEXT PRIMARY KEY, owner_tenant_id INTEGER, deleted_at DATETIME)`,
 		`CREATE TABLE knowledges (id TEXT PRIMARY KEY, knowledge_base_id TEXT, metadata TEXT, parse_status TEXT, deleted_at DATETIME)`,

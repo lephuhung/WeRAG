@@ -39,6 +39,9 @@ import {
   mergeFresh,
   toastKey,
   type NotificationLike,
+  type NotificationTexts,
+  type LegalSyncNightlyNotice,
+  KIND_LEGAL_SYNC_NIGHTLY,
 } from "./notifications.ts";
 
 const ORIGIN = "https://ai.example.vn";
@@ -744,5 +747,63 @@ describe("email_changed notices", () => {
     assert.deepEqual(notificationText(changed, withEmail), { title: "Email changed", body: "new@example.com" });
     const back = n("er", { kind: KIND_EMAIL_CHANGED, link: "", payload: { email: "old@example.com", reverted: true } });
     assert.equal(notificationText(back, withEmail).title, "Moved back");
+  });
+});
+
+describe("nightly sync report", () => {
+  const nightly = (payload: Record<string, unknown>): NotificationLike => ({
+    id: "n",
+    kind: KIND_LEGAL_SYNC_NIGHTLY,
+    title: "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới",
+    body: "stored",
+    link: "/platform/admin?section=dashboard",
+    tenant_id: 0,
+    created_at: "2026-12-02T03:00:00Z",
+    seen_at: null,
+    read_at: null,
+    payload,
+  });
+  const texts: NotificationTexts = {
+    ...textsVi,
+    legalSyncNightly: (r: LegalSyncNightlyNotice) => ({
+      title: `${r.failed ? "lỗi" : "ok"} ${r.newDocuments}`,
+      body: [
+        r.step,
+        r.error,
+        `mới ${r.documents.join(",")}`,
+        r.validityRecorded ? `đổi ${r.validityChanged}:${r.changedDocuments.join(",")}` : "chưa ghi",
+        r.validityRecorded ? `hết ${r.expired}:${r.expiredDocuments.join(",")}` : "",
+        `${r.queuedAutoIngest}/${r.relationsAdded}`,
+      ]
+        .filter(Boolean)
+        .join("|"),
+    }),
+  };
+
+  it("reads the night and its three lists from the payload", () => {
+    const n = nightly({
+      run_id: 7, status: "ok", step: "push", started_at: "2026-12-01T19:30:00Z", new_documents: 9,
+      documents: [{ document_number: "12/2026/TT-BTC", title: "Quy định thuế" }, { document_number: "", title: "Không số" }, {}],
+      validity_recorded: true, validity_changed: 4, expired: 1,
+      changed_documents: [{ document_number: "5/2021/TT-BTC" }], expired_documents: [{ document_number: "15/2019/TT-BTC" }],
+      queued_auto_ingest: 5, relations_added: 36,
+    });
+    assert.deepEqual(notificationText(n, texts), {
+      title: "ok 9",
+      body: "push|mới 12/2026/TT-BTC,Không số|đổi 4:5/2021/TT-BTC|hết 1:15/2019/TT-BTC|5/36",
+    });
+  });
+
+  it("names a failed run's step and error; an older run has no validity lists", () => {
+    const n = nightly({ status: "failed", step: "crawl", error: "HTTP 503", started_at: "2026-12-01T19:30:00Z", new_documents: 0 });
+    assert.deepEqual(notificationText(n, texts), { title: "lỗi 0", body: "crawl|HTTP 503|mới |chưa ghi|0/0" });
+  });
+
+  it("keeps the stored text without the reader's texts or the night", () => {
+    assert.deepEqual(notificationText(nightly({ started_at: "2026-12-01T19:30:00Z" }), textsVi), {
+      title: "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới",
+      body: "stored",
+    });
+    assert.deepEqual(notificationText(nightly({ new_documents: 3 }), texts).body, "stored");
   });
 });

@@ -528,7 +528,7 @@ export const TELEGRAM_SETTING_KEYS = {
   muted: "telegram_alerts.muted_kinds",
 } as const;
 
-export type TelegramAlertGroup = "billing" | "review" | "incident";
+export type TelegramAlertGroup = "billing" | "review" | "incident" | "report";
 
 export interface TelegramAlertKind {
   kind: string;
