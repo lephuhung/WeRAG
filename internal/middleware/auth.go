@@ -146,6 +146,12 @@ var tenantOptionalRoutes = []tenantOptionalRoute{
 	{scope: routeScopeIdentity, path: "/api/v1/auth/2fa/", prefix: true},
 	// The caller's own sign-in sessions (list, sign out one, the others).
 	{scope: routeScopeIdentity, path: "/api/v1/auth/sessions", prefix: true},
+	// Word add-in / extension browser sign-in (device-code): the signed-in
+	// user who approves on /word-login does so as an identity, not inside a
+	// workspace. Without this a tenantless account (no-org / personal) is
+	// refused with TENANT_REQUIRED and the page shows "code wrong or expired".
+	{scope: routeScopeIdentity, path: "/api/v1/auth/device/lookup", methods: []string{http.MethodGet}},
+	{scope: routeScopeIdentity, path: "/api/v1/auth/device/approve", methods: []string{http.MethodPost}},
 	// Own-data export, account deletion and email change (a Guest too).
 	{scope: routeScopeIdentity, path: "/api/v1/auth/me/export", methods: []string{http.MethodGet}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/me/delete", methods: []string{http.MethodPost}},
