@@ -20,6 +20,10 @@ import { ToastProvider } from "@/components/toast";
 import { ConfirmProvider } from "@/components/confirm-dialog";
 import { WorkContextPrompt } from "@/components/work-context-prompt";
 import { SessionActivityWatch } from "@/components/session-activity-watch";
+import { noIndexMetadata } from "@/lib/site-metadata";
+
+/* Signed-in pages: never in search results. */
+export const metadata = noIndexMetadata;
 
 export default function PlatformLayout({ children }: { children: React.ReactNode }) {
   return (

@@ -7,6 +7,7 @@ import { serverUiTheme } from "@/lib/server-ui-theme";
 
 import { GlobalUiTheme } from "@/components/global-ui-theme";
 import { I18nProvider } from "@/lib/i18n";
+import { rootMetadata } from "@/lib/site-metadata";
 
 const inter = Inter({
   subsets: ["latin", "vietnamese"],
@@ -49,17 +50,8 @@ const plexMono = IBM_Plex_Mono({
   preload: false,
 });
 
-export const metadata: Metadata = {
-  title: "weRAG — Trợ lý pháp luật",
-  description: "weRAG — Trợ lý pháp luật: tra cứu, hỏi đáp văn bản pháp luật và đối chiếu nguồn trích dẫn.",
-  icons: {
-    /* Both files are in public/ (copied from the app icon files) — the
-     * metadata points at assets that really exist, so the favicon never
-     * 404s on any page. */
-    icon: "/icon.svg",
-    apple: "/icon.png",
-  },
-};
+/* SEO + link-preview tags (og:*, twitter:*) live in lib/site-metadata.ts. */
+export const metadata: Metadata = rootMetadata;
 
 export const viewport: Viewport = {
   width: "device-width",
