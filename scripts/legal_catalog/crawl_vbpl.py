@@ -70,8 +70,11 @@ SITE = "https://vbpl.vn"
 LIST_PAGE = SITE + "/van-ban/trung-uong"
 LOCAL_PAGE = SITE + "/van-ban/dia-phuong"
 DETAIL_URL = "https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc/{}"
-# The portal's WAF answers 403 to non-browser user agents.
+# The portal's WAF answers 403 to non-browser user agents and, since
+# 2026-12-04, to a request without Accept-Language (every page, at once: the
+# whole night failed on the list page).
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+ACCEPT_LANGUAGE = "vi-VN,vi;q=0.9,en;q=0.8"
 # 403/429 mean "too fast": back off for long. Some documents answer 500 every
 # time, so server errors get only a few short retries before being skipped —
 # except on the catalogue list, where a 5xx is the portal's nightly outage
@@ -168,7 +171,7 @@ class Client:
     def fetch(self, url, data=None, headers=None, patient=False):
         """patient=True retries server errors as long as throttling (the
         request is essential, e.g. the list), else only a few times."""
-        hdrs = {"User-Agent": USER_AGENT, "Referer": SITE + "/"}
+        hdrs = {"User-Agent": USER_AGENT, "Accept-Language": ACCEPT_LANGUAGE, "Referer": SITE + "/"}
         hdrs.update(headers or {})
         for attempt in range(self.retries + 1):
             wait = self.last + self.delay - time.monotonic()
