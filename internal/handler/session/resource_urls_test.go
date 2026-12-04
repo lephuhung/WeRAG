@@ -229,7 +229,7 @@ func TestHandleAgentEventsForSSE_FlushesHeldContentOnStop(t *testing.T) {
 	c, recorder := newTestGinContext(t, "?resource_urls=public")
 
 	h.handleAgentEventsForSSE(
-		context.Background(), c, "sess1", "msg1", "req-1", nil, false, publicStreamRewriter())
+		context.Background(), c, "sess1", "msg1", "req-1", nil, false, publicStreamRewriter(), nil)
 
 	body := recorder.Body.String()
 	assert.Contains(t, body, `![fig](resource://xifDo7`, "the tail must not be swallowed")
