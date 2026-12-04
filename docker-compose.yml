@@ -567,6 +567,10 @@ services:
       - "12288"
       - --gpu-memory-utilization
       - "0.24"
+      # 2026-12-04: fixed 2 GiB KV (116k tokens measured, 9.5x a 12k request); utilization alone
+      # reserved ~535k tokens (~8 GB) and left no room for vllm-spell on this card.
+      - --kv-cache-memory
+      - "2147483648"
       - --max-num-seqs
       - "8"
       - --trust-remote-code
