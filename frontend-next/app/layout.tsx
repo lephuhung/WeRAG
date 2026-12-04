@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Newsreader, IBM_Plex_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
 import { UI_PREFERENCES_BOOT_SCRIPT } from "@/lib/ui-preferences";
-import { UI_THEME_ATTR } from "@/lib/ui-theme";
+import { DEFAULT_UI_THEME, UI_THEME_ATTR } from "@/lib/ui-theme";
 import { serverUiTheme } from "@/lib/server-ui-theme";
 
 import { GlobalUiTheme } from "@/components/global-ui-theme";
@@ -32,7 +32,7 @@ const displaySerif = Newsreader({
   preload: false,
 });
 
-/* Anthropic theme typeface. Anthropic Sans/Mono are proprietary; IBM Plex is
+/* Anthropic and White theme typeface. Anthropic Sans/Mono are proprietary; IBM Plex is
    the substitute with Vietnamese coverage, consumed via --ui-font-sans/mono in
    styles/theme-anthropic.css. */
 const plexSans = IBM_Plex_Sans({
@@ -63,7 +63,7 @@ export const viewport: Viewport = {
    Keep in sync with UI_THEME_STORAGE_KEY / UI_THEME_ATTR in lib/ui-theme.ts. */
 const UI_THEME_BOOT_SCRIPT =
   "try{var t=localStorage.getItem('weknora_ui_theme');" +
-  "if(t==='anthropic'){document.documentElement.setAttribute('data-theme','anthropic')}}catch(e){}";
+  "if(t==='anthropic'||t==='white'){document.documentElement.setAttribute('data-theme',t)}}catch(e){}";
 
 export default async function RootLayout({
   children,
@@ -75,7 +75,7 @@ export default async function RootLayout({
     <html
       lang="vi"
       suppressHydrationWarning
-      {...(theme === "anthropic" ? { [UI_THEME_ATTR]: theme } : {})}
+      {...(theme !== DEFAULT_UI_THEME ? { [UI_THEME_ATTR]: theme } : {})}
       className={`${inter.variable} ${displaySerif.variable} ${plexSans.variable} ${plexMono.variable}`}
     >
       <body>

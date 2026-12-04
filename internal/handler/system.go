@@ -2162,7 +2162,7 @@ func (h *SystemHandler) GetSystemParseDefaults(c *gin.Context) {
 
 // GetSystemUITheme godoc
 // @Summary      Get the platform-wide UI theme
-// @Description  Returns {"theme": "elevenlabs"|"anthropic"} via the 3-tier
+// @Description  Returns {"theme": "elevenlabs"|"anthropic"|"white"} via the 3-tier
 // @Description  system-setting resolver. Public (no auth) so the login page
 // @Description  and the Word add-in apply the same theme.
 // @Tags         Hệ thống

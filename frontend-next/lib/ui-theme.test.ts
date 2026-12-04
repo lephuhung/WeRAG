@@ -6,6 +6,7 @@ import { DEFAULT_UI_THEME, normalizeUiTheme } from "./ui-theme.ts";
 
 describe("normalizeUiTheme", () => {
   it("accepts anthropic", () => assert.equal(normalizeUiTheme("anthropic"), "anthropic"));
+  it("accepts white", () => assert.equal(normalizeUiTheme("white"), "white"));
   it("accepts elevenlabs", () => assert.equal(normalizeUiTheme("elevenlabs"), "elevenlabs"));
   it("falls back for unknown / null / undefined / non-string", () => {
     assert.equal(normalizeUiTheme("notion"), DEFAULT_UI_THEME);

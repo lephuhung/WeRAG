@@ -127,15 +127,16 @@ const chatWebSearchEnabledDefault = false
 // re-derive)".
 var registry = map[string]settingSpec{
 	// ui.theme is the platform-wide UI theme family. "elevenlabs" is the
-	// built-in design language; "anthropic" is the Anthropic-derived preset.
+	// built-in design language; "anthropic" is the Anthropic-derived preset;
+	// "white" is the same preset on neutral white surfaces.
 	// Read by GET /system/ui-theme; applied at <html data-theme>.
 	"ui.theme": {
 		Type:     "string",
 		EnvName:  "WEKNORA_UI_THEME",
 		Default:  "elevenlabs",
-		Enum:     []string{"elevenlabs", "anthropic"},
+		Enum:     []string{"elevenlabs", "anthropic", "white"},
 		Category: "appearance",
-		Description: "Giao diện cấp nền tảng. elevenlabs = ngôn ngữ thiết kế tích hợp; anthropic = preset kiểu Anthropic. " +
+		Description: "Giao diện cấp nền tảng. elevenlabs = ngôn ngữ thiết kế tích hợp; anthropic = preset kiểu Anthropic (nền kem ấm); white = cùng preset trên nền trắng trung tính. " +
 			"Có hiệu lực ngay với mọi người dùng sau khi thay đổi, không cần khởi động lại.",
 	},
 	// NOTE: file.max_size_mb is intentionally NOT registered. Although

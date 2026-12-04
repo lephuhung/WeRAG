@@ -2,13 +2,16 @@
  * and the Word add-in via scripts/shared-files.json.
  *
  * The value lives in the system setting `ui.theme`, read from the public
- * endpoint GET /api/v1/system/ui-theme. `data-theme` on <html> selects the
- * Anthropic CSS preset; absence means the built-in ElevenLabs theme.
+ * endpoint GET /api/v1/system/ui-theme. `data-theme` on <html> selects a
+ * CSS preset (styles/theme-*.css); absence means the built-in ElevenLabs
+ * theme. A new preset is added here, in the backend enum of `ui.theme`
+ * (system_setting.go) and in the boot script of app/layout.tsx.
  * Independent from the per-user light/dark `html.dark` class.
  *
  * No imports: the module must stay loadable by `node --test` (see the test). */
 
-export type UiTheme = "elevenlabs" | "anthropic";
+export const UI_THEMES = ["elevenlabs", "anthropic", "white"] as const;
+export type UiTheme = (typeof UI_THEMES)[number];
 
 export const UI_THEME_ATTR = "data-theme";
 export const UI_THEME_STORAGE_KEY = "weknora_ui_theme";
@@ -18,7 +21,7 @@ export const DEFAULT_UI_THEME: UiTheme = "elevenlabs";
 
 /** Coerce an arbitrary stored/API value to a known theme. */
 export function normalizeUiTheme(value: unknown): UiTheme {
-  return value === "anthropic" ? "anthropic" : DEFAULT_UI_THEME;
+  return (UI_THEMES as readonly unknown[]).includes(value) ? (value as UiTheme) : DEFAULT_UI_THEME;
 }
 
 /** Apply a theme to <html> and cache it for the next pre-paint boot. */

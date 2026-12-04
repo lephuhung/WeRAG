@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../styles/theme-anthropic.css";
+@import "../styles/theme-white.css"; /* neutral white preset */
 @import "../styles/font-scale.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
