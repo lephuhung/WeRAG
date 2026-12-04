@@ -313,8 +313,10 @@ func (h *LegalSyncHandler) FinishLegalSyncRun(c *gin.Context) {
 // ClaimImageRebuild godoc
 // @Summary      Take the next image rebuild (host runner)
 // @Description  For scripts/image-rebuild-runner.sh on the Docker host: hands
-// @Description  over the oldest image rebuild a SuperAdmin queued from the
-// @Description  Telegram alert (now running): {id, services}; 204 when none.
+// @Description  over the oldest job a SuperAdmin queued from the Telegram
+// @Description  alert (now running): {id, kind, services}; kind "rebuild"
+// @Description  (build and recreate the services) or "sync_run" (run the one
+// @Description  sync service's sync.sh once); 204 when none.
 // @Description  API key of the platform organization (ingest) or a human
 // @Description  SuperAdmin.
 // @Tags         Rà soát pháp lý
@@ -337,8 +339,12 @@ func (h *LegalSyncHandler) ClaimImageRebuild(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 		return
 	}
+	kind := job.Kind
+	if kind == "" {
+		kind = types.ImageRebuildKindRebuild
+	}
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
-		"id": job.ID, "services": strings.Split(job.Services, ","),
+		"id": job.ID, "kind": kind, "services": strings.Split(job.Services, ","),
 	}})
 }
 
@@ -353,7 +359,8 @@ type imageRebuildFinish struct {
 // FinishImageRebuild godoc
 // @Summary      Report an image rebuild's result (host runner)
 // @Description  JSON {status: ok|failed, commit, importer_revision, log}; the
-// @Description  log keeps its last 8 KB. The SuperAdmin who asked is told in
+// @Description  log keeps its last 8 KB (a sync_run job keeps no commit or
+// @Description  importer revision). The SuperAdmin who asked is told in
 // @Description  the Telegram chat. 404 when the job is not running.
 // @Tags         Rà soát pháp lý
 // @Accept       json

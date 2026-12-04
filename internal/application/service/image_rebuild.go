@@ -147,11 +147,12 @@ func imageCheckProblemServices(errText string) []string {
 
 // vbplRebuiltRevision is the importer revision of the newest successful
 // vbpl-sync rebuild finished after since (0 when none): the image the next
-// run will start with, so the alert stops before that run.
+// run will start with, so the alert stops before that run. Manual sync runs
+// (same table) built nothing and never count.
 func (m *LegalSyncMonitor) vbplRebuiltRevision(ctx context.Context, since time.Time) (int, error) {
 	var jobs []types.ImageRebuildJob
 	if err := m.db.WithContext(ctx).
-		Where("status = ? AND finished_at > ?", types.ImageRebuildOK, since).
+		Where("kind = ? AND status = ? AND finished_at > ?", types.ImageRebuildKindRebuild, types.ImageRebuildOK, since).
 		Order("finished_at DESC").Limit(20).Find(&jobs).Error; err != nil {
 		return 0, err
 	}
@@ -169,27 +170,38 @@ func (m *LegalSyncMonitor) vbplRebuiltRevision(ctx context.Context, since time.T
 // they can): a tracked sync of one of them is running.
 func (m *LegalSyncMonitor) ImageRebuildBlocked(ctx context.Context, services []string) (string, error) {
 	for _, s := range services {
-		worker, ok := imageRebuildWorkers[s]
-		if !ok {
-			continue
-		}
-		last, _, err := m.runs.Latest(ctx, worker)
+		run, err := m.liveSyncRun(ctx, s)
 		if err != nil {
 			return "", err
 		}
-		if last == nil || last.Status != types.LegalSyncRunning {
-			continue
-		}
-		beat := last.StartedAt
-		if last.HeartbeatAt != nil && last.HeartbeatAt.After(beat) {
-			beat = *last.HeartbeatAt
-		}
-		if m.now().Sub(beat) < legalSyncSilentAfter { // alive (a silent run is dead and gets closed)
+		if run != nil {
 			return fmt.Sprintf("%s đang chạy đồng bộ (bắt đầu %s): dựng lại sẽ dừng lượt đó. Hãy bấm lại khi đồng bộ xong.",
-				s, formatDateTimeVN(last.StartedAt)), nil
+				s, formatDateTimeVN(run.StartedAt)), nil
 		}
 	}
 	return "", nil
+}
+
+// liveSyncRun is the running, alive run of a sync service's worker (nil
+// when none, or when service runs no tracked sync): a silent run is dead
+// and gets closed, so it does not count.
+func (m *LegalSyncMonitor) liveSyncRun(ctx context.Context, service string) (*types.LegalSyncRun, error) {
+	worker, ok := imageRebuildWorkers[service]
+	if !ok {
+		return nil, nil
+	}
+	last, _, err := m.runs.Latest(ctx, worker)
+	if err != nil || last == nil || last.Status != types.LegalSyncRunning {
+		return nil, err
+	}
+	beat := last.StartedAt
+	if last.HeartbeatAt != nil && last.HeartbeatAt.After(beat) {
+		beat = *last.HeartbeatAt
+	}
+	if m.now().Sub(beat) < legalSyncSilentAfter {
+		return last, nil
+	}
+	return nil, nil
 }
 
 // ActiveImageRebuild is the job pending or running, nil when none. Jobs
@@ -208,14 +220,28 @@ func (m *LegalSyncMonitor) ActiveImageRebuild(ctx context.Context) (*types.Image
 	return &jobs[0], nil
 }
 
+// imageRebuildRunnerVI names what the runner does for a job of kind, for
+// the texts of jobs closed without its report.
+func imageRebuildRunnerVI(kind string) string {
+	if kind == types.ImageRebuildKindSyncRun {
+		return "trình chạy đồng bộ"
+	}
+	return "trình dựng"
+}
+
 func (m *LegalSyncMonitor) expireImageRebuilds(ctx context.Context) {
 	now := m.now()
 	for _, x := range []struct {
-		status, column, why string
-		after               time.Duration
+		status, column string
+		why            func(kind string) string
+		after          time.Duration
 	}{
-		{types.ImageRebuildPending, "created_at", "máy chủ không nhận việc trong 30 phút (chưa cài scripts/image-rebuild-runner.sh?)", imageRebuildPendingFor},
-		{types.ImageRebuildRunning, "started_at", "quá 3 giờ không báo kết quả (trình dựng bị dừng?)", imageRebuildRunningFor},
+		{types.ImageRebuildPending, "created_at", func(string) string {
+			return "máy chủ không nhận việc trong 30 phút (chưa cài scripts/image-rebuild-runner.sh?)"
+		}, imageRebuildPendingFor},
+		{types.ImageRebuildRunning, "started_at", func(kind string) string {
+			return "quá 3 giờ không báo kết quả (" + imageRebuildRunnerVI(kind) + " bị dừng?)"
+		}, imageRebuildRunningFor},
 	} {
 		var jobs []types.ImageRebuildJob
 		if err := m.db.WithContext(ctx).Where("status = ? AND "+x.column+" < ?", x.status, now.Add(-x.after)).
@@ -224,13 +250,14 @@ func (m *LegalSyncMonitor) expireImageRebuilds(ctx context.Context) {
 			return
 		}
 		for _, j := range jobs {
+			why := x.why(j.Kind)
 			res := m.db.WithContext(ctx).Model(&types.ImageRebuildJob{}).Where("id = ? AND status = ?", j.ID, x.status).
-				Updates(map[string]any{"status": types.ImageRebuildFailed, "finished_at": now, "log": x.why})
+				Updates(map[string]any{"status": types.ImageRebuildFailed, "finished_at": now, "log": why})
 			if res.Error != nil || res.RowsAffected == 0 {
 				continue
 			}
-			j.Status, j.FinishedAt, j.Log = types.ImageRebuildFailed, &now, x.why
-			logger.Warnf(ctx, "[ImageRebuild] job %d closed: %s", j.ID, x.why)
+			j.Status, j.FinishedAt, j.Log = types.ImageRebuildFailed, &now, why
+			logger.Warnf(ctx, "[ImageRebuild] job %d closed: %s", j.ID, why)
 			m.imageRebuildChanged(ctx, j)
 		}
 	}
@@ -241,7 +268,6 @@ func (m *LegalSyncMonitor) expireImageRebuilds(ctx context.Context) {
 // hold its lock and not claim.
 func (m *LegalSyncMonitor) closeOrphanedImageRebuilds(ctx context.Context) {
 	now := m.now()
-	const why = "trình dựng bị dừng giữa chừng (máy chủ khởi động lại hoặc tiến trình bị dừng)"
 	var jobs []types.ImageRebuildJob
 	if err := m.db.WithContext(ctx).Where("status = ? AND started_at < ?", types.ImageRebuildRunning,
 		now.Add(-imageRebuildClaimGrace)).Find(&jobs).Error; err != nil {
@@ -249,6 +275,7 @@ func (m *LegalSyncMonitor) closeOrphanedImageRebuilds(ctx context.Context) {
 		return
 	}
 	for _, j := range jobs {
+		why := imageRebuildRunnerVI(j.Kind) + " bị dừng giữa chừng (máy chủ khởi động lại hoặc tiến trình bị dừng)"
 		res := m.db.WithContext(ctx).Model(&types.ImageRebuildJob{}).Where("id = ? AND status = ?", j.ID, types.ImageRebuildRunning).
 			Updates(map[string]any{"status": types.ImageRebuildFailed, "finished_at": now, "log": why})
 		if res.Error != nil || res.RowsAffected == 0 {
@@ -273,6 +300,15 @@ func (m *LegalSyncMonitor) RequestImageRebuild(ctx context.Context, services []s
 			return nil, fmt.Errorf("%w: unknown service %q", ErrImageRebuildInput, s)
 		}
 	}
+	return m.queueImageRebuild(ctx, &types.ImageRebuildJob{
+		Kind: types.ImageRebuildKindRebuild, Services: strings.Join(services, ","),
+		RequestedBy: userID, RequestedVia: via, TelegramChatID: chatID, TelegramMessageID: messageID,
+	})
+}
+
+// queueImageRebuild stores job (either kind) as pending; one job at a time
+// (ErrImageRebuildBusy with the active job).
+func (m *LegalSyncMonitor) queueImageRebuild(ctx context.Context, job *types.ImageRebuildJob) (*types.ImageRebuildJob, error) {
 	active, err := m.ActiveImageRebuild(ctx)
 	if err != nil {
 		return nil, err
@@ -280,11 +316,7 @@ func (m *LegalSyncMonitor) RequestImageRebuild(ctx context.Context, services []s
 	if active != nil {
 		return active, ErrImageRebuildBusy
 	}
-	job := &types.ImageRebuildJob{
-		Services: strings.Join(services, ","), Status: types.ImageRebuildPending,
-		RequestedBy: userID, RequestedVia: via, TelegramChatID: chatID, TelegramMessageID: messageID,
-		CreatedAt: m.now(),
-	}
+	job.Status, job.CreatedAt = types.ImageRebuildPending, m.now()
 	if err := m.db.WithContext(ctx).Create(job).Error; err != nil {
 		// the partial unique index: a press at the same moment won
 		if active, _ := m.ActiveImageRebuild(ctx); active != nil {
@@ -292,12 +324,13 @@ func (m *LegalSyncMonitor) RequestImageRebuild(ctx context.Context, services []s
 		}
 		return nil, err
 	}
-	logger.Infof(ctx, "[ImageRebuild] job %d queued by %s via %s: %s", job.ID, userID, via, job.Services)
+	logger.Infof(ctx, "[ImageRebuild] %s job %d queued by %s via %s: %s", job.Kind, job.ID, job.RequestedBy,
+		job.RequestedVia, job.Services)
 	return job, nil
 }
 
-// ClaimImageRebuild hands the oldest pending job to the runner (running),
-// nil when there is none.
+// ClaimImageRebuild hands the oldest pending job (either kind: the runner
+// branches on Kind) to the runner (running), nil when there is none.
 func (m *LegalSyncMonitor) ClaimImageRebuild(ctx context.Context) (*types.ImageRebuildJob, error) {
 	m.expireImageRebuilds(ctx)
 	m.closeOrphanedImageRebuilds(ctx)
@@ -322,14 +355,15 @@ func (m *LegalSyncMonitor) ClaimImageRebuild(ctx context.Context) (*types.ImageR
 			continue // another runner took it
 		}
 		j.Status, j.StartedAt = types.ImageRebuildRunning, &now
-		logger.Infof(ctx, "[ImageRebuild] job %d claimed: %s", j.ID, j.Services)
+		logger.Infof(ctx, "[ImageRebuild] %s job %d claimed: %s", j.Kind, j.ID, j.Services)
 		m.imageRebuildChanged(ctx, j)
 		return &j, nil
 	}
 	return nil, nil
 }
 
-// FinishImageRebuild records the runner's result of a running job.
+// FinishImageRebuild records the runner's result of a running job (either
+// kind; a sync run keeps no commit or importer revision: it built nothing).
 func (m *LegalSyncMonitor) FinishImageRebuild(ctx context.Context, id int64, status, commit string,
 	importerRevision int, log string,
 ) (*types.ImageRebuildJob, error) {
@@ -356,6 +390,9 @@ func (m *LegalSyncMonitor) FinishImageRebuild(ctx context.Context, id int64, sta
 			}
 			return err
 		}
+		if job.Kind == types.ImageRebuildKindSyncRun {
+			commit, importerRevision = "", 0
+		}
 		now := m.now()
 		job.Status, job.FinishedAt, job.Commit, job.ImporterRevision, job.Log = status, &now, commit, importerRevision, log
 		return tx.Model(&types.ImageRebuildJob{}).Where("id = ?", id).Updates(map[string]any{
@@ -366,7 +403,7 @@ func (m *LegalSyncMonitor) FinishImageRebuild(ctx context.Context, id int64, sta
 	if err != nil {
 		return nil, err
 	}
-	logger.Infof(ctx, "[ImageRebuild] job %d %s (commit %s)", job.ID, status, commit)
+	logger.Infof(ctx, "[ImageRebuild] %s job %d %s (commit %s)", job.Kind, job.ID, status, commit)
 	m.imageRebuildChanged(ctx, job)
 	return &job, nil
 }

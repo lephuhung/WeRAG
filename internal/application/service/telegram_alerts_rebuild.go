@@ -24,7 +24,9 @@ import (
 // again at each press (the alert may be hours old). The host's runner
 // builds from HEAD (committed code only) and recreates the containers; the
 // question message follows the job (queued → building → done) and the
-// result is told as a reply, with "Thử lại" when it failed.
+// result is told as a reply, with "Thử lại" when it failed (and "Chạy lại
+// đồng bộ" when it rebuilt a sync whose last run failed or is stale,
+// telegram_alerts_sync_rerun.go).
 //
 // Callback data: "rb:go" asks, "rby:<nonce>" queues, "rbn:<nonce>"
 // dismisses.
@@ -244,8 +246,15 @@ func telegramServiceList(services string) string {
 	return strings.ReplaceAll(services, ",", ", ")
 }
 
+// telegramRebuildBusy tells the active job (either kind) a press waits for.
 func telegramRebuildBusy(j *types.ImageRebuildJob) string {
 	state := "đang chờ máy chủ nhận"
+	if j.Kind == types.ImageRebuildKindSyncRun {
+		if j.Status == types.ImageRebuildRunning {
+			state = "đang chạy"
+		}
+		return fmt.Sprintf("Lượt chạy lại #%d (%s) %s, hãy đợi nó xong.", j.ID, syncRerunNameInText(j.Services), state)
+	}
 	if j.Status == types.ImageRebuildRunning {
 		state = "đang dựng"
 	}
@@ -261,7 +270,8 @@ func telegramMinutes(from time.Time, to *time.Time) int {
 
 // imageRebuildChanged follows a job asked from Telegram in its chat: the
 // question shows the state; the end is told as a reply (it notifies), with
-// "Thử lại" after a failure.
+// "Thử lại" after a failure. A manual sync run (same jobs) is told by
+// syncRerunChanged.
 func (a *TelegramAlerts) imageRebuildChanged(ctx context.Context, job types.ImageRebuildJob) {
 	if job.TelegramChatID == 0 || job.TelegramMessageID == 0 || !a.active(ctx) {
 		return
@@ -269,6 +279,10 @@ func (a *TelegramAlerts) imageRebuildChanged(ctx context.Context, job types.Imag
 	ctx, cancel := context.WithTimeout(ctx, telegramSendTimeout)
 	defer cancel()
 	c := a.client(a.token(ctx))
+	if job.Kind == types.ImageRebuildKindSyncRun {
+		a.syncRerunChanged(ctx, c, job)
+		return
+	}
 	services := telegramServiceList(job.Services)
 	switch job.Status {
 	case types.ImageRebuildRunning:
@@ -304,6 +318,8 @@ func (a *TelegramAlerts) imageRebuildChanged(ctx context.Context, job types.Imag
 			body += fmt.Sprintf("\n⚠️ Mã nguồn đã commit (HEAD) có importer bản %d, backend đang chạy bản %d: "+
 				"vbpl-sync vẫn cũ. Hãy commit thay đổi rồi bấm dựng lại.", job.ImporterRevision, legalcatalog.ImporterRevision)
 		}
+		// a rebuilt sync whose last run failed: offer its run now
+		rows = a.syncRerunAfterRebuild(ctx, job)
 	} else {
 		head = fmt.Sprintf("❌ Lượt dựng lại #%d lỗi", job.ID)
 		body = fmt.Sprintf("❌ Dựng lại image %s lỗi sau %d phút%s.", services, mins, commit)

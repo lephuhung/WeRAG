@@ -15,6 +15,16 @@
 # which clears the alert when every image is current) and reports the result
 # with the log tail; the SuperAdmin is told in the Telegram chat.
 #
+# A job of kind sync_run (the "Chạy lại đồng bộ" button after a failed or
+# stale vbpl.vn / Đảng sync) builds nothing: it runs the one sync service's
+# /usr/local/bin/sync.sh once in its running container (docker exec, the
+# container's own environment; sync.sh records its run in legal_sync_runs
+# like a scheduled one) under WERAG_SYNC_RUN_TIMEOUT seconds (default 9000,
+# below the backend's 3-hour limit for a running job; timeout runs inside
+# the container so the sync itself is stopped, not only docker exec). The
+# job fails when sync.sh exits non-zero, times out, or skipped the run
+# ("skip: …": its lock is held by a scheduled run, exit 0 but nothing ran).
+#
 #   image-rebuild-runner.sh            claim one job and run it (silent when none)
 #
 # Credentials: WERAG_API (default http://127.0.0.1:18080/api/v1) and
@@ -32,6 +42,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 REPO=$(cd "$HERE/.." && pwd)
 PROJECT=spec-airag-refactor
 BUILD_TIMEOUT=${WERAG_REBUILD_TIMEOUT:-1800}
+SYNC_RUN_TIMEOUT=${WERAG_SYNC_RUN_TIMEOUT:-9000}
 LOCK=${WERAG_REBUILD_LOCK:-$HOME/.cache/werag-image-rebuild.lock}
 WT_ROOT=${WERAG_REBUILD_WT_ROOT:-$(dirname "$REPO")/WeRAG-wt}
 
@@ -84,6 +95,7 @@ case "$code" in
 esac
 job=$(jq -r '.data.id // empty' <<<"$resp")
 services=$(jq -r '.data.services[]? // empty' <<<"$resp")
+kind=$(jq -r '.data.kind // "rebuild"' <<<"$resp")
 if ! [[ "$job" =~ ^[0-9]+$ ]]; then
 	echo "image-rebuild-runner: unexpected claim answer: $resp" >&2
 	exit 2
@@ -181,16 +193,70 @@ main() {
 	return 0
 }
 
-if main; then
-	status=ok
-fi
-# a fresh check: clears the image alert when every image is current
-if [ "${WERAG_REBUILD_CHECK:-1}" = 0 ]; then
-	say "(bỏ qua kiểm tra lại image)"
-elif say "▶ kiểm tra lại image" && (cd "$REPO" && WERAG_IMAGE_CHECK_SCHEDULE="0 0 * * *" "$REPO/scripts/check-images.sh" --report >>"$log" 2>&1); then
-	say "✔ mọi image khớp mã nguồn"
-else
-	say "kiểm tra image còn báo lệch (xem trang Thu thập dữ liệu)"
-fi
+sync_run() { # one run of a sync container's sync.sh (kind sync_run)
+	say "Lượt chạy lại đồng bộ #$job: $(echo "$services" | paste -sd, -)"
+	if [ "$(wc -w <<<"$services")" -ne 1 ]; then
+		say "✖ lượt chạy lại phải có đúng một dịch vụ"
+		return 1
+	fi
+	local svc=$services container rc
+	case "$svc" in
+	vbpl-sync | dcs-sync) ;;
+	*)
+		say "✖ không phải dịch vụ đồng bộ (vbpl-sync, dcs-sync): $svc"
+		return 1
+		;;
+	esac
+	container=$("$HERE/image-sources.sh" container "$svc") || return 1
+	if [ -z "$container" ]; then
+		say "✖ không có tên container của $svc trong scripts/image-sources.sh"
+		return 1
+	fi
+	say "▶ chạy sync.sh trong $container (tối đa ${SYNC_RUN_TIMEOUT} giây)"
+	# the outer timeout only guards a docker client that hangs
+	timeout -k 60 "$((SYNC_RUN_TIMEOUT + 300))" "${docker_cmd[@]}" exec "$container" \
+		timeout -k 60 "$SYNC_RUN_TIMEOUT" /usr/local/bin/sync.sh >"$tmp/sync.out" 2>&1
+	rc=$?
+	cat "$tmp/sync.out" >>"$log"
+	case "$rc" in
+	0) ;;
+	124 | 137)
+		say "✖ sync.sh quá ${SYNC_RUN_TIMEOUT} giây, đã dừng"
+		return 1
+		;;
+	*)
+		say "✖ sync.sh lỗi (mã thoát $rc)"
+		return 1
+		;;
+	esac
+	# sync.sh exits 0 when it skips (its lock is held, another run is alive)
+	if grep -q 'sync: skip: ' "$tmp/sync.out"; then
+		say "✖ sync.sh bỏ qua, không chạy gì: $(grep -m 1 'sync: skip: ' "$tmp/sync.out" | sed 's/.*sync: skip: //')"
+		return 1
+	fi
+	return 0
+}
+
+case "$kind" in
+sync_run)
+	sync_run && status=ok
+	;;
+rebuild)
+	if main; then
+		status=ok
+	fi
+	# a fresh check: clears the image alert when every image is current
+	if [ "${WERAG_REBUILD_CHECK:-1}" = 0 ]; then
+		say "(bỏ qua kiểm tra lại image)"
+	elif say "▶ kiểm tra lại image" && (cd "$REPO" && WERAG_IMAGE_CHECK_SCHEDULE="0 0 * * *" "$REPO/scripts/check-images.sh" --report >>"$log" 2>&1); then
+		say "✔ mọi image khớp mã nguồn"
+	else
+		say "kiểm tra image còn báo lệch (xem trang Thu thập dữ liệu)"
+	fi
+	;;
+*)
+	say "✖ loại việc không biết: $kind"
+	;;
+esac
 [ "$status" = ok ] && say "✔ xong" || say "✖ lỗi"
 finish

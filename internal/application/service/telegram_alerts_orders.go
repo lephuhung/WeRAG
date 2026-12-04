@@ -96,10 +96,11 @@ func telegramOrderRow(code string) []telegram.Button {
 	}
 }
 
-// digestButtons: the new-orders digest gets one row per order it names.
+// digestButtons: the new-orders digest gets one row per order it names; a
+// sync alert the rebuild row and / or the re-run row, as they apply.
 func (a *TelegramAlerts) digestButtons(n types.UserNotification) [][]telegram.Button {
 	if n.Kind == types.UserNotificationLegalSyncAlert {
-		return a.rebuildButtons(n)
+		return append(a.rebuildButtons(n), a.syncRerunButtons(n)...)
 	}
 	if n.Kind != types.UserNotificationPaymentOrderPending || a.orderService() == nil || len(n.Payload) == 0 {
 		return nil
@@ -185,20 +186,28 @@ func (a *TelegramAlerts) handleCallback(ctx context.Context, c *telegram.Client,
 		valid = telegramOrderCodeRe.MatchString(arg)
 	case tgActConfirm, tgActCancel, tgActDismiss, tgActRebuild, tgActRebuildDismiss:
 		valid = telegramNonceRe.MatchString(arg)
-	case tgActRebuildAsk:
+	case tgActRebuildAsk, tgActSyncRerunAsk:
 		valid = arg == tgRebuildArg
+	case tgActSyncRerun:
+		valid = telegramSyncRerunArgRe.MatchString(arg)
+	case tgActSyncRerunDismiss:
+		valid = telegramNonceRe.MatchString(arg)
 	}
 	if !valid {
 		answer("", false)
 		return
 	}
 	rebuild := act == tgActRebuildAsk || act == tgActRebuild || act == tgActRebuildDismiss
+	rerun := act == tgActSyncRerunAsk || act == tgActSyncRerun || act == tgActSyncRerunDismiss
 	what, todo := "xử lý được đơn", "duyệt đơn"
 	orders := a.orderService()
-	if rebuild {
+	if rebuild || rerun {
 		what, todo = "dựng lại được image", "dựng lại image"
+		if rerun {
+			what, todo = "chạy lại được đồng bộ", "chạy lại đồng bộ"
+		}
 		if a.rebuildService() == nil {
-			answer("Bot chưa sẵn sàng dựng lại image.", true)
+			answer("Bot chưa sẵn sàng "+todo+".", true)
 			return
 		}
 	} else if orders == nil {
@@ -229,6 +238,10 @@ func (a *TelegramAlerts) handleCallback(ctx context.Context, c *telegram.Client,
 	name := telegramUserName(admin)
 	if rebuild {
 		a.handleRebuild(ctx, c, q, act, arg, admin, answer)
+		return
+	}
+	if rerun {
+		a.handleSyncRerun(ctx, c, q, act, arg, admin, answer)
 		return
 	}
 	if act == tgActConfirmAsk || act == tgActCancelAsk {

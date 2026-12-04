@@ -159,3 +159,45 @@ func TestLegalSyncHandlerRunInvariants(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.Contains(t, w.Body.String(), `"worker":"invariants"`)
 }
+
+// The runner branches on the claimed job's kind: an image rebuild or one
+// manual run of a sync.
+func TestClaimImageRebuildAnswersKind(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := legalSyncTestDB(t)
+	m := service.NewLegalSyncMonitor(db, repository.NewLegalSyncRunRepository(db), nil)
+	h := NewLegalSyncHandler(m)
+	r := gin.New()
+	r.Use(middleware.ErrorHandler())
+	r.Use(func(c *gin.Context) {
+		ctx := context.WithValue(c.Request.Context(), types.CallerContextKey,
+			types.Caller{TenantID: types.PlatformTenantID, UserID: "system-key"}.Normalize())
+		c.Request = c.Request.WithContext(types.WithTenantAPIKeyScope(ctx, types.TenantAPIKeyScope{KeyID: 1,
+			Capabilities: types.StringArray{string(types.APIKeyCapabilityIngest)}}))
+		c.Next()
+	})
+	r.POST("/claim", h.ClaimImageRebuild)
+	claim := func() map[string]any {
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/claim", nil))
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		var out struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &out))
+		return out.Data
+	}
+	ctx := context.Background()
+	job, err := m.RequestSyncRerun(ctx, "vbpl-sync", "admin1", "telegram", 1, 2)
+	require.NoError(t, err)
+	got := claim()
+	require.Equal(t, "sync_run", got["kind"])
+	require.Equal(t, []any{"vbpl-sync"}, got["services"])
+	_, err = m.FinishImageRebuild(ctx, job.ID, types.ImageRebuildOK, "", 0, "")
+	require.NoError(t, err)
+	_, err = m.RequestImageRebuild(ctx, []string{"frontend", "app"}, "admin1", "telegram", 1, 2)
+	require.NoError(t, err)
+	got = claim()
+	require.Equal(t, "rebuild", got["kind"])
+	require.Equal(t, []any{"frontend", "app"}, got["services"])
+}

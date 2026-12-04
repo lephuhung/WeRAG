@@ -39,6 +39,7 @@ func TestAuditAction_DotNamespaceConvention(t *testing.T) {
 		AuditActionSystemQueueTaskRunNow,
 		AuditActionSystemQueueTaskCancelled,
 		AuditActionSystemQueueArchivedPurged,
+		AuditActionSyncRerunTelegram,
 	}
 	for _, a := range all {
 		s := string(a)

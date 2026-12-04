@@ -27,6 +27,11 @@ const (
 	// (same guard as the order buttons). Details: job_id, services,
 	// telegram_user_id, chat_id.
 	AuditActionImageRebuildTelegram AuditAction = "system.image_rebuild_telegram"
+	// AuditActionSyncRerunTelegram fires when a SuperAdmin queues a manual
+	// run of a failed or stale sync with the "Chạy lại đồng bộ" button of
+	// a Telegram alert (same guard). Details: job_id, service,
+	// telegram_user_id, chat_id.
+	AuditActionSyncRerunTelegram AuditAction = "system.sync_rerun_telegram"
 	// AuditActionMemberRemoved fires when an Owner / Admin removes a
 	// tenant_members row. Distinct from MemberLeft so an audit reader
 	// can tell "kicked out" from "left voluntarily".
