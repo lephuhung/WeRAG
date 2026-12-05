@@ -38,6 +38,22 @@ export function cursorConfig(url: string, token?: string | null): string {
   );
 }
 
+/** Google Antigravity: mcp_config.json. Remote servers take `serverUrl`;
+ * we never emit `url`: only some Antigravity docs accept it. */
+export function antigravityConfig(url: string, token?: string | null): string {
+  return JSON.stringify(
+    { mcpServers: { [MCP_SERVER_NAME]: { serverUrl: url, headers: { Authorization: mcpBearer(token) } } } },
+    null,
+    2,
+  );
+}
+
+/** Antigravity with sign-in: no headers; it runs OAuth + PKCE itself
+ * (we support client metadata documents and dynamic registration). */
+export function antigravitySignInConfig(url: string): string {
+  return JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: { serverUrl: url } } }, null, 2);
+}
+
 /** VS Code: .vscode/mcp.json. */
 export function vscodeConfig(url: string, token?: string | null): string {
   return JSON.stringify(
@@ -84,6 +100,7 @@ const AGENT_PROMPT_TEXT: Record<
     installTitle: string;
     claudeCode: string;
     cursor: string;
+    antigravity: string;
     vscode: string;
     other: string;
     verifyTitle: string;
@@ -106,6 +123,12 @@ const AGENT_PROMPT_TEXT: Record<
     installTitle: "2. Install it, depending on the tool you are running in",
     claudeCode: "Claude Code: run this command:",
     cursor: "Cursor: merge this JSON into ~/.cursor/mcp.json, keeping any other servers already there:",
+    antigravity:
+      "Google Antigravity: merge this JSON into Antigravity's mcp_config.json, keeping any other servers already there. " +
+      "Find the file instead of guessing: use the one that already exists among ~/.gemini/config/mcp_config.json and " +
+      "~/.gemini/antigravity/mcp_config.json, or the path I get from Copy Config File Path. The field must be serverUrl, not url. " +
+      "A workspace file .agents/mcp_config.json belongs to the project and may be committed to git: tell me first and use the global file instead. " +
+      "After saving, reload the MCP servers or Antigravity so it reads the change:",
     vscode:
       "VS Code: merge this JSON into .vscode/mcp.json. That file belongs to the project and may be committed to git: " +
       "tell me first and suggest VS Code's user-level MCP configuration instead.",
@@ -135,6 +158,12 @@ const AGENT_PROMPT_TEXT: Record<
     installTitle: "2. Cài đặt, tùy công cụ bạn đang chạy trong đó",
     claudeCode: "Claude Code: chạy lệnh sau:",
     cursor: "Cursor: gộp đoạn JSON này vào ~/.cursor/mcp.json, giữ nguyên các máy chủ đã có:",
+    antigravity:
+      "Google Antigravity: gộp đoạn JSON này vào tệp mcp_config.json của Antigravity, giữ nguyên các máy chủ đã có. " +
+      "Hãy tìm tệp thay vì đoán: dùng tệp đã có trong hai đường dẫn ~/.gemini/config/mcp_config.json và " +
+      "~/.gemini/antigravity/mcp_config.json, hoặc đường dẫn tôi lấy được bằng nút Copy Config File Path. Trường phải là serverUrl, không phải url. " +
+      "Tệp .agents/mcp_config.json trong workspace thuộc dự án và có thể bị commit lên git: hãy báo tôi trước và dùng tệp toàn cục. " +
+      "Sau khi lưu, hãy tải lại các máy chủ MCP hoặc Antigravity để nó đọc thay đổi:",
     vscode:
       "VS Code: gộp đoạn JSON này vào .vscode/mcp.json. Tệp này thuộc dự án và có thể bị commit lên git: " +
       "hãy báo tôi trước và đề nghị dùng cấu hình MCP cấp người dùng của VS Code.",
@@ -181,6 +210,8 @@ export function agentConnectPrompt(opts: {
       fence(claudeCodeCommand(url, token), "sh"),
       `- ${s.cursor}`,
       fence(cursorConfig(url, token), "json"),
+      `- ${s.antigravity}`,
+      fence(antigravityConfig(url, token), "json"),
       `- ${s.vscode}`,
       fence(vscodeConfig(url, token), "json"),
       `- ${s.other}`,

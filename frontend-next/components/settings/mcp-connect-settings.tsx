@@ -34,6 +34,8 @@ import {
 import {
   MCP_TOKEN_EXPIRY_DAYS,
   agentConnectPrompt,
+  antigravityConfig,
+  antigravitySignInConfig,
   claudeCodeCommand,
   claudeCodeSignInCommand,
   cursorConfig,
@@ -57,7 +59,7 @@ import { Notice } from "@/components/settings/notice";
 import { SectionHeader } from "@/components/settings/section-header";
 import { TabStrip } from "@/components/settings/tab-strip";
 
-type ClientTab = "agent" | "claude-code" | "cursor" | "vscode" | "claude" | "chatgpt";
+type ClientTab = "agent" | "claude-code" | "cursor" | "antigravity" | "vscode" | "claude" | "chatgpt";
 type Method = "signin" | "token";
 
 const REASON_KEYS: Record<Exclude<MCPPackageReason, "ok">, LocaleKey> = {
@@ -201,7 +203,8 @@ export function MCPConnectSettings() {
     // each method lists its own clients; the token method opens on the
     // paste-to-agent message, sign-in has no token to paste
     if (m === "signin" && (tab === "agent" || tab === "cursor" || tab === "vscode")) setTab("claude-code");
-    if (m === "token" && (method !== "token" || tab === "chatgpt")) setTab("agent");
+    // Antigravity is in both methods, so it is kept
+    if (m === "token" && tab !== "antigravity" && (method !== "token" || tab === "chatgpt")) setTab("agent");
   };
 
   const copy = async (text: string) => {
@@ -217,7 +220,11 @@ export function MCPConnectSettings() {
       ? method === "signin"
         ? claudeCodeSignInCommand(url)
         : claudeCodeCommand(url, token)
-      : tab === "cursor"
+      : tab === "antigravity"
+        ? method === "signin"
+          ? antigravitySignInConfig(url)
+          : antigravityConfig(url, token)
+        : tab === "cursor"
         ? cursorConfig(url, token)
         : tab === "vscode"
           ? vscodeConfig(url, token)
@@ -533,6 +540,7 @@ export function MCPConnectSettings() {
               method === "signin"
                 ? [
                     { id: "claude-code", label: "Claude Code" },
+                    { id: "antigravity", label: "Antigravity" },
                     { id: "claude", label: t("mcpc.tabClaude") },
                     { id: "chatgpt", label: t("mcpc.tabChatGPT") },
                   ]
@@ -540,6 +548,7 @@ export function MCPConnectSettings() {
                     { id: "agent", label: t("mcpc.tabAgent") },
                     { id: "claude-code", label: "Claude Code" },
                     { id: "cursor", label: "Cursor" },
+                    { id: "antigravity", label: "Antigravity" },
                     { id: "vscode", label: "VS Code" },
                     { id: "claude", label: t("mcpc.tabClaude") },
                   ]
@@ -550,6 +559,12 @@ export function MCPConnectSettings() {
               {tab === "claude-code" ? (
                 <>
                   <p>{t("mcpc.signInClaudeCode")}</p>
+                  <CodeBlock text={snippet} onCopy={copy} copyLabel={t("common.copy")} />
+                </>
+              ) : tab === "antigravity" ? (
+                <>
+                  <p>{t("mcpc.signInAntigravity")}</p>
+                  <p className="caption text-muted">{t("mcpc.antigravityHint")}</p>
                   <CodeBlock text={snippet} onCopy={copy} copyLabel={t("common.copy")} />
                 </>
               ) : (
@@ -573,10 +588,14 @@ export function MCPConnectSettings() {
             </div>
           ) : (
             <div className="space-y-2">
-              {tab !== "claude-code" && (
-                <p className="caption text-muted">
-                  {t("mcpc.fileHint", { file: tab === "cursor" ? "~/.cursor/mcp.json" : ".vscode/mcp.json" })}
-                </p>
+              {tab === "antigravity" ? (
+                <p className="caption text-muted">{t("mcpc.antigravityHint")}</p>
+              ) : (
+                tab !== "claude-code" && (
+                  <p className="caption text-muted">
+                    {t("mcpc.fileHint", { file: tab === "cursor" ? "~/.cursor/mcp.json" : ".vscode/mcp.json" })}
+                  </p>
+                )
               )}
               <CodeBlock text={snippet} onCopy={copy} copyLabel={t("common.copy")} />
             </div>

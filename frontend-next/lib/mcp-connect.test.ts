@@ -6,6 +6,8 @@ import assert from "node:assert/strict";
 import {
   MCP_PERSONAL_TOOLS,
   agentConnectPrompt,
+  antigravityConfig,
+  antigravitySignInConfig,
   claudeCodeCommand,
   claudeCodeSignInCommand,
   cursorConfig,
@@ -48,6 +50,19 @@ describe("snippets", () => {
     });
   });
 
+  it("writes Antigravity's serverUrl, never url", () => {
+    const withToken = antigravityConfig(URL, "mcpu_abc");
+    assert.deepEqual(JSON.parse(withToken), {
+      mcpServers: { werag: { serverUrl: URL, headers: { Authorization: "Bearer mcpu_abc" } } },
+    });
+    assert.ok(!withToken.includes('"url"'));
+    const signIn = antigravitySignInConfig(URL);
+    assert.deepEqual(JSON.parse(signIn), { mcpServers: { werag: { serverUrl: URL } } });
+    assert.ok(!signIn.includes("headers"));
+    assert.ok(!signIn.includes("Bearer"));
+    assert.ok(!signIn.includes('"url"'));
+  });
+
   it("shows a stored token by its hint", () => {
     assert.equal(mcpTokenHint("mcpu_ab12"), "mcpu_ab12…");
   });
@@ -59,6 +74,7 @@ describe("agent message", () => {
   const commands = (token?: string | null) => [
     claudeCodeCommand(URL, token),
     cursorConfig(URL, token),
+    antigravityConfig(URL, token),
     vscodeConfig(URL, token),
     mcpCheckCommand(URL, token),
   ];
@@ -97,7 +113,7 @@ describe("agent message", () => {
     for (const token of [TOKEN, null]) {
       const en = fences(agentConnectPrompt({ url: URL, token, locale: "en", rules: RULES }));
       const vi = fences(agentConnectPrompt({ url: URL, token, locale: "vi", rules: RULES }));
-      assert.equal(en.length, 4);
+      assert.equal(en.length, 5);
       assert.deepEqual(vi, en);
     }
   });
