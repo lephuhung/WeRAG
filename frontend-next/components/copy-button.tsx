@@ -68,16 +68,22 @@ export function CopyButton({
   text,
   label,
   className = "btn btn-outline btn-sm",
+  tone = "plain",
   onResult,
 }: {
   text: string;
   label: string;
   className?: string;
+  /** "filled" for btn-primary: state colours on a filled background read
+   * worse than its own text colour, so there the icon + label carry it. */
+  tone?: "plain" | "filled";
   onResult?: (ok: boolean) => void;
 }) {
   const { t } = useT();
   const { copy, statusFor } = useCopyFeedback();
   const status = statusFor();
+  const stateColor =
+    tone === "filled" ? "" : status === "copied" ? "text-success" : status === "failed" ? "text-error" : "";
   const faces: { id: CopyStatus; node: ReactNode }[] = [
     { id: "idle", node: label },
     {
@@ -101,7 +107,7 @@ export function CopyButton({
     <>
       <button
         type="button"
-        className={`${className} ${status === "copied" ? "text-success" : status === "failed" ? "text-error" : ""}`}
+        className={`${className} ${stateColor}`}
         onClick={() => void copy(text).then((ok) => onResult?.(ok))}
       >
         <span className="inline-grid">

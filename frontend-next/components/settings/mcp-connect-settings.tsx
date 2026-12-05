@@ -353,7 +353,7 @@ export function MCPConnectSettings() {
                   className="input select-all font-mono text-xs"
                   onFocus={(e) => e.currentTarget.select()}
                 />
-                <CopyButton text={created.token} label={t("common.copy")} className="btn btn-primary btn-sm shrink-0" />
+                <CopyButton text={created.token} label={t("common.copy")} className="btn btn-primary btn-sm shrink-0" tone="filled" />
               </div>
               <p className="caption font-medium text-warning">{t("mcpc.newTokenOnce")}</p>
               <AgentPromptBlock text={agentPrompt(created.token)} />
@@ -637,6 +637,7 @@ function AgentPromptBlock({ text }: { text: string }) {
           text={text}
           label={t("mcpc.agentCopy")}
           className="btn btn-primary btn-sm"
+          tone="filled"
           onResult={(ok) => {
             if (!ok) setOpen(true);
           }}
