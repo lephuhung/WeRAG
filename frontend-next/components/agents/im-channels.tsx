@@ -12,7 +12,7 @@ import { SlidePanel, SlidePanelHeader } from "@/components/slide-panel";
 import { Modal } from "@/components/modal";
 import { Toggle } from "@/components/settings/toggle";
 import { Select } from "@/components/select";
-import { copyToClipboard } from "@/lib/clipboard";
+import { CopyButton } from "@/components/copy-button";
 import { IconClose } from "@/components/icons";
 import { useT } from "@/lib/i18n";
 import {
@@ -129,12 +129,11 @@ export function AgentIMChannels({ agentId, open, onClose, agentName }: {
                   <code className="caption min-w-0 flex-1 overflow-x-auto text-ink">
                     {`${window.location.origin}/api/v1/im/callback/${c.id}`}
                   </code>
-                  <button
+                  <CopyButton
+                    text={`${window.location.origin}/api/v1/im/callback/${c.id}`}
+                    label={t("integrations.copy")}
                     className="btn btn-tertiary btn-sm"
-                    onClick={() => void copyToClipboard(`${window.location.origin}/api/v1/im/callback/${c.id}`)}
-                  >
-                    {t("integrations.copy")}
-                  </button>
+                  />
                 </div>
               )}
             </div>

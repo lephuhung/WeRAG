@@ -13,7 +13,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/lib/api-client";
 import { useAuth, useTenantRole } from "@/lib/auth";
 import { useT, type LocaleKey } from "@/lib/i18n";
-import { copyToClipboard } from "@/lib/clipboard";
 import { formatDateTime } from "@/lib/datetime";
 import { userErrorMessage } from "@/lib/user-error";
 import { openBilling } from "@/lib/billing-intent";
@@ -47,6 +46,7 @@ import {
   type MCPPackageReason,
 } from "@/lib/mcp-connect";
 import { useConfirm } from "@/components/confirm-dialog";
+import { CopyButton } from "@/components/copy-button";
 import { useToast } from "@/components/toast";
 import { Select } from "@/components/select";
 import { IconRefresh } from "@/components/icons";
@@ -207,10 +207,6 @@ export function MCPConnectSettings() {
     if (m === "token" && tab !== "antigravity" && (method !== "token" || tab === "chatgpt")) setTab("agent");
   };
 
-  const copy = async (text: string) => {
-    if (await copyToClipboard(text)) toast.success(t("mcpc.copied"));
-  };
-
   // Built on render only: the real token never leaves component state.
   const agentPrompt = (tok: string | null) =>
     agentConnectPrompt({ url, token: tok, locale, rules: t("mcpc.rulesText") });
@@ -357,12 +353,10 @@ export function MCPConnectSettings() {
                   className="input select-all font-mono text-xs"
                   onFocus={(e) => e.currentTarget.select()}
                 />
-                <button type="button" className="btn btn-primary btn-sm shrink-0" onClick={() => void copy(created.token)}>
-                  {t("common.copy")}
-                </button>
+                <CopyButton text={created.token} label={t("common.copy")} className="btn btn-primary btn-sm shrink-0" />
               </div>
               <p className="caption font-medium text-warning">{t("mcpc.newTokenOnce")}</p>
-              <AgentPromptBlock text={agentPrompt(created.token)} onCopy={copy} />
+              <AgentPromptBlock text={agentPrompt(created.token)} />
               <button type="button" className="btn btn-tertiary btn-sm" onClick={() => setCreated(null)}>
                 {t("mcpc.newTokenHide")}
               </button>
@@ -559,32 +553,32 @@ export function MCPConnectSettings() {
               {tab === "claude-code" ? (
                 <>
                   <p>{t("mcpc.signInClaudeCode")}</p>
-                  <CodeBlock text={snippet} onCopy={copy} copyLabel={t("common.copy")} />
+                  <CodeBlock text={snippet} />
                 </>
               ) : tab === "antigravity" ? (
                 <>
                   <p>{t("mcpc.signInAntigravity")}</p>
                   <p className="caption text-muted">{t("mcpc.antigravityHint")}</p>
-                  <CodeBlock text={snippet} onCopy={copy} copyLabel={t("common.copy")} />
+                  <CodeBlock text={snippet} />
                 </>
               ) : (
                 <>
                   <p>{tab === "chatgpt" ? t("mcpc.signInChatGPT") : t("mcpc.signInClaude")}</p>
-                  <CopyRow label={t("mcpc.claudeUrl")} value={url} onCopy={copy} />
+                  <CopyRow label={t("mcpc.claudeUrl")} value={url} />
                 </>
               )}
             </div>
           ) : tab === "agent" ? (
             <div className="space-y-2 text-[14px] leading-relaxed text-body">
               <p>{t("mcpc.agentDesc")}</p>
-              <AgentPromptBlock text={agentPrompt(token)} onCopy={copy} />
+              <AgentPromptBlock text={agentPrompt(token)} />
             </div>
           ) : tab === "claude" ? (
             <div className="space-y-2 text-[14px] leading-relaxed text-body">
               <p>{t("mcpc.claudeSteps")}</p>
-              <CopyRow label={t("mcpc.claudeUrl")} value={url} onCopy={copy} />
-              <CopyRow label={t("mcpc.claudeHeaderName")} value="Authorization" onCopy={copy} />
-              <CopyRow label={t("mcpc.claudeHeaderValue")} value={mcpBearer(token)} onCopy={copy} />
+              <CopyRow label={t("mcpc.claudeUrl")} value={url} />
+              <CopyRow label={t("mcpc.claudeHeaderName")} value="Authorization" />
+              <CopyRow label={t("mcpc.claudeHeaderValue")} value={mcpBearer(token)} />
             </div>
           ) : (
             <div className="space-y-2">
@@ -597,7 +591,7 @@ export function MCPConnectSettings() {
                   </p>
                 )
               )}
-              <CodeBlock text={snippet} onCopy={copy} copyLabel={t("common.copy")} />
+              <CodeBlock text={snippet} />
             </div>
           )}
         </section>
@@ -605,51 +599,48 @@ export function MCPConnectSettings() {
         <section className="space-y-3">
           <h3 className="title-sm">{t("mcpc.rulesTitle")}</h3>
           <p className="caption text-muted">{t("mcpc.rulesDesc")}</p>
-          <CodeBlock text={t("mcpc.rulesText")} onCopy={copy} copyLabel={t("common.copy")} wrap />
+          <CodeBlock text={t("mcpc.rulesText")} wrap />
         </section>
       </div>
     </ConsolePage>
   );
 }
 
-function CodeBlock({
-  text,
-  onCopy,
-  copyLabel,
-  wrap = false,
-}: {
-  text: string;
-  onCopy: (s: string) => void;
-  copyLabel: string;
-  wrap?: boolean;
-}) {
+function CodeBlock({ text, wrap = false }: { text: string; wrap?: boolean }) {
+  const { t } = useT();
   return (
-    <div className="relative">
+    <div className="space-y-1.5">
+      <div className="flex justify-end">
+        <CopyButton text={text} label={t("common.copy")} />
+      </div>
       <pre
-        className={`rounded-md bg-surface-strong p-3 pr-20 font-mono text-[12px] leading-relaxed text-ink ${
+        className={`rounded-md bg-surface-strong p-3 font-mono text-[12px] leading-relaxed text-ink ${
           wrap ? "whitespace-pre-wrap break-words" : "overflow-x-auto"
         }`}
       >
         {text}
       </pre>
-      <button type="button" className="btn btn-outline btn-sm absolute right-2 top-2" onClick={() => onCopy(text)}>
-        {copyLabel}
-      </button>
     </div>
   );
 }
 
 /** The paste-to-agent message: one primary copy action, a warning, and the
  * text folded away until asked for. */
-function AgentPromptBlock({ text, onCopy }: { text: string; onCopy: (s: string) => void }) {
+function AgentPromptBlock({ text }: { text: string }) {
   const { t } = useT();
   const [open, setOpen] = useState(false);
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => onCopy(text)}>
-          {t("mcpc.agentCopy")}
-        </button>
+        {/* a failed copy opens the text so it can be selected by hand */}
+        <CopyButton
+          text={text}
+          label={t("mcpc.agentCopy")}
+          className="btn btn-primary btn-sm"
+          onResult={(ok) => {
+            if (!ok) setOpen(true);
+          }}
+        />
         <button
           type="button"
           className="btn btn-tertiary btn-sm"
@@ -660,12 +651,12 @@ function AgentPromptBlock({ text, onCopy }: { text: string; onCopy: (s: string) 
         </button>
       </div>
       <p className="caption text-warning">{t("mcpc.agentWarn")}</p>
-      {open && <CodeBlock text={text} onCopy={onCopy} copyLabel={t("common.copy")} wrap />}
+      {open && <CodeBlock text={text} wrap />}
     </div>
   );
 }
 
-function CopyRow({ label, value, onCopy }: { label: string; value: string; onCopy: (s: string) => void }) {
+function CopyRow({ label, value }: { label: string; value: string }) {
   const { t } = useT();
   return (
     <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
@@ -673,9 +664,7 @@ function CopyRow({ label, value, onCopy }: { label: string; value: string; onCop
       <code className="min-w-0 flex-1 break-all rounded-md bg-surface-strong px-2 py-1 font-mono text-[12px] text-ink">
         {value}
       </code>
-      <button type="button" className="btn btn-outline btn-sm shrink-0 self-start sm:self-auto" onClick={() => onCopy(value)}>
-        {t("common.copy")}
-      </button>
+      <CopyButton text={value} label={t("common.copy")} className="btn btn-outline btn-sm shrink-0 self-start sm:self-auto" />
     </div>
   );
 }

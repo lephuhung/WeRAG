@@ -19,13 +19,13 @@ import {
 } from "@/lib/api/tenants";
 import { useAuth } from "@/lib/auth";
 import { useT } from "@/lib/i18n";
-import { copyToClipboard } from "@/lib/clipboard";
 import { formatDate } from "@/lib/datetime";
 import { Notice } from "@/components/settings/notice";
 import { Loading } from "@/components/settings/loading";
 import { userErrorMessage } from "@/lib/user-error";
 import { useConfirm } from "@/components/confirm-dialog";
 import { useToast } from "@/components/toast";
+import { CopyButton } from "@/components/copy-button";
 
 const CAPABILITIES: { id: TenantAPIKeyCapability; labelEn: string; labelVi: string }[] = [
   { id: "retrieve", labelEn: "Retrieve", labelVi: "Truy xuất" },
@@ -195,12 +195,7 @@ export function ApiKeysSection() {
             {created.token ?? created.api_key}
           </code>
           <div className="mt-3 flex justify-end">
-            <button
-              className="btn btn-outline btn-sm"
-              onClick={() => void copyToClipboard(created.token ?? created.api_key)}
-            >
-              {t("integrations.copy")}
-            </button>
+            <CopyButton text={created.token ?? created.api_key} label={t("integrations.copy")} />
           </div>
         </Modal>
       )}

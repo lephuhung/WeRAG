@@ -6,10 +6,11 @@
  * FIELD_CONFIG labels, unmapped fields still render with a prettified key so
  * no returned attribute is silently dropped. */
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import {
   IconCalendar,
   IconCheck,
+  IconClose,
   IconCopy,
   IconDoc,
   IconExternal,
@@ -21,7 +22,7 @@ import {
   IconPulse,
   IconUser,
 } from "@/components/icons";
-import { copyToClipboard } from "@/lib/clipboard";
+import { CopyStatusAnnouncer, useCopyFeedback } from "@/components/copy-button";
 import { useT } from "@/lib/i18n";
 
 export type PeopleRecord = Record<string, unknown> & {
@@ -236,7 +237,8 @@ export function PeopleCard({
   isLoadingMore?: boolean;
 }) {
   const { t } = useT();
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  // per-card result keyed by groupKey; a failed copy must not show the check
+  const copyFeedback = useCopyFeedback();
   const merged = useMemo(() => mergePeople(people, t("ui.people.noName")), [people, t]);
 
   if (!people || people.length === 0) return null;
@@ -249,13 +251,12 @@ export function PeopleCard({
     for (const [key, vals] of person.fields) {
       lines.push(`- ${fieldLabel(key)}: ${vals.join(" · ")}`);
     }
-    void copyToClipboard(lines.join("\n"));
-    setCopiedKey(person.groupKey);
-    setTimeout(() => setCopiedKey(null), 2000);
+    void copyFeedback.copy(lines.join("\n"), person.groupKey);
   };
 
   return (
     <div className="my-3 space-y-2">
+      <CopyStatusAnnouncer status={copyFeedback.status} />
       {merged.map((person) => {
         const isMulti = person.sources.length > 1;
         return (
@@ -267,12 +268,19 @@ export function PeopleCard({
               type="button"
               onClick={() => handleCopyCard(person)}
               className={`btn btn-ghost btn-sm absolute right-3 top-3 p-1.5 ${
-                copiedKey === person.groupKey ? "text-success" : "text-muted hover:text-ink"
+                copyFeedback.statusFor(person.groupKey) === "copied"
+                  ? "text-success"
+                  : copyFeedback.statusFor(person.groupKey) === "failed"
+                    ? "text-error"
+                    : "text-muted hover:text-ink"
               }`}
               title={t("common.copy")}
+              aria-label={t("common.copy")}
             >
-              {copiedKey === person.groupKey ? (
+              {copyFeedback.statusFor(person.groupKey) === "copied" ? (
                 <IconCheck className="h-4 w-4" />
+              ) : copyFeedback.statusFor(person.groupKey) === "failed" ? (
+                <IconClose className="h-4 w-4" />
               ) : (
                 <IconCopy className="h-4 w-4" />
               )}
