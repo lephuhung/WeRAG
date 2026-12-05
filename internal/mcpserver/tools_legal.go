@@ -42,6 +42,8 @@ func legalCheckStatusTool() mcp.Tool {
 			"lists it in force. A document missing from the catalogue is unknown, not repealed."),
 		mcp.WithString("document_number", mcp.Description("Số ký hiệu, e.g. \"30/2020/NĐ-CP\"; \"30/2020\" also works")),
 		mcp.WithString("title", mcp.Description("Title words when no number is known, e.g. \"Luật Đất đai\"")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -57,6 +59,8 @@ func legalFindRelatedTool() mcp.Tool {
 			mcp.Enum("guidance", "amendments", "history", "basis")),
 		mcp.WithNumber("depth", mcp.Description("Hops to follow, 1-3 (default: the mode's maximum)")),
 		mcp.WithBoolean("include_expired", mcp.Description("Also list documents no longer in force (history always does)")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -66,6 +70,8 @@ func legalCatalogSearchTool() mcp.Tool {
 			"external_id on ingested documents), number, title, type, issuer, dates and status."),
 		mcp.WithString("q", mcp.Required(), mcp.Description("Number or title words")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows, default 10, max 30")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -78,6 +84,8 @@ func legalListIngestedTool() mcp.Tool {
 		mcp.WithString("knowledge_base_id", mcp.Description("Restrict to one public knowledge base")),
 		mcp.WithNumber("page", mcp.Description("1-based page when listing by knowledge base, default 1")),
 		mcp.WithNumber("page_size", mcp.Description("Rows per page, default 50, max 200")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -90,6 +98,8 @@ func legalExpiryAuditTool() mcp.Tool {
 			"before removal). Read-only: nothing is deleted."),
 		mcp.WithString("knowledge_base_id", mcp.Description("Restrict to one public knowledge base")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows per list, default 200, max 1000")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -98,6 +108,8 @@ func legalSyncStatusTool() mcp.Tool {
 		mcp.WithDescription("Report the state of the legal catalogue: latest source snapshot date, document "+
 			"counts by status, relation count, and how many documents the public legal knowledge bases hold. "+
 			"A snapshot older than two days means the nightly vbpl.vn sync is failing."),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -451,6 +463,8 @@ func legalListMissingTool() mcp.Tool {
 		mcp.WithString("issued_after", mcp.Description("Only documents issued after this date (YYYY-MM-DD), e.g. the last feed")),
 		mcp.WithBoolean("include_metadata_only", mcp.Description("Also list documents the catalogue knows from the portal list only")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows, default 100, max 500; newest first")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -593,6 +607,8 @@ func legalListRequestsTool() mcp.Tool {
 		mcp.WithString("status", mcp.Description("requested (default), fetched, reviewing, added, rejected, auto_ingest (the backend is adding it from vbpl.vn) or all")),
 		mcp.WithString("doc_type", mcp.Description("Only one document type, as the catalogue names it (Thông tư, Nghị định, Quyết định…); default any")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows, default 100, max 500")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 

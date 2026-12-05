@@ -135,6 +135,11 @@ func NewServer(
 	// The local fallback map only grows without periodic eviction; the server
 	// lives for the whole process so the cleanup goroutine never stops.
 	go s.limiter.StartCleanup(make(chan struct{}))
+	// One stateless server serves both surfaces, so the personal text is
+	// swapped in per request: the hook sees the HTTP request context and the
+	// result is serialised after it runs.
+	hooks := &server.Hooks{}
+	hooks.AddAfterInitialize(personalInstructionsHook)
 	s.mcp = server.NewMCPServer(
 		serverName,
 		serverVersion,
@@ -143,6 +148,7 @@ func NewServer(
 		server.WithToolFilter(s.filterTools),
 		server.WithToolHandlerMiddleware(s.guardTool),
 		server.WithInstructions(serverInstructions),
+		server.WithHooks(hooks),
 	)
 	s.mcp.AddTools(s.toolCatalog()...)
 	s.handler = server.NewStreamableHTTPServer(
@@ -171,6 +177,29 @@ const serverInstructions = "WeKnora knowledge server for one organization. Start
 	"legal_review_scan, legal_wiki_rebuild) feed the public legal knowledge bases from vbpl.vn and exist only on endpoints " +
 	"that enabled them; a document vbpl.vn has only as a scanned PDF goes through legal_fetch_draft (an OCR draft a " +
 	"SuperAdmin reviews), never straight into a knowledge base."
+
+// personalServerInstructions is what /mcp (personal or OAuth token) gets: the
+// organization text names ask, wiki and write tools a personal caller never sees.
+const personalServerInstructions = "WeKnora knowledge server, retrieval only: it returns passages and documents, " +
+	"your own model writes the answer. Start with list_knowledge_bases to see the knowledge bases you can read. " +
+	"Use search_knowledge for questions by meaning and grep_chunks for exact terms, numbers or codes; " +
+	"list_documents lists a knowledge base's documents and read_document reads one (pass query to get only the " +
+	"chunks containing a phrase). Legal tools read the platform catalogue of Vietnamese legal documents: " +
+	"legal_check_status tells whether a document is still in force, legal_find_related finds the documents that " +
+	"guide, amend or replace it, legal_catalog_search finds catalogue rows by số ký hiệu or title. " +
+	"When you answer, cite the document title and the Điều/khoản from the returned text. Each call is charged by " +
+	"the tokens of the data it returns, so prefer a precise search over reading whole documents."
+
+// personalInstructionsHook replaces the initialize instructions for personal
+// calls; organization endpoints keep serverInstructions.
+func personalInstructionsHook(ctx context.Context, _ any, _ *mcp.InitializeRequest, result *mcp.InitializeResult) {
+	if result == nil {
+		return
+	}
+	if tok, ok := types.MCPUserTokenFromContext(ctx); ok && tok != nil {
+		result.Instructions = personalServerInstructions
+	}
+}
 
 // SetLegalFeed wires the shared vbpl.vn ingest and the legal document
 // request queue.
