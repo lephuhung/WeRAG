@@ -76,7 +76,7 @@ func newRefundEnv(t *testing.T) *refundEnv {
 	}}}
 	now := time.Date(2026, 11, 20, 3, 0, 0, 0, time.UTC) // 10h00 VN
 	svc := NewUsageRefundService(repository.NewUsageRefundRepository(db), repository.NewUsageBillingRepository(db),
-		planRepo, &refundPlanSvc{repo: planRepo}, users, members, mailTenantRepo{}, notifs, audit, nil, nil).(*usageRefundService)
+		planRepo, &refundPlanSvc{repo: planRepo}, users, members, mailTenantRepo{}, notifs, audit, nil, nil, nil).(*usageRefundService)
 	svc.now = func() time.Time { return now }
 	return &refundEnv{db: db, svc: svc, audit: audit, now: now, notifs: notifs}
 }

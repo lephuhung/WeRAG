@@ -79,6 +79,7 @@ type RouterParams struct {
 	DocumentLabelHandler        *handler.DocumentLabelHandler `optional:"true"`
 	UsageBillingHandler         *handler.UsageBillingHandler
 	UsageRefundHandler          *handler.UsageRefundHandler   `optional:"true"`
+	ReferralHandler             *handler.ReferralHandler      `optional:"true"`
 	EmailHandler                *handler.EmailHandler         `optional:"true"`
 	TelegramAlertHandler        *handler.TelegramAlertHandler `optional:"true"`
 	EvaluationHandler           *handler.EvaluationHandler
@@ -240,6 +241,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 
 	// Read-only catalogue for anonymous visitors to the landing page.
 	RegisterPublicBillingRoutes(r, params.UsageBillingHandler)
+	RegisterPublicReferralRoutes(r, params.ReferralHandler)
 
 	// Middleware xác thực
 	r.Use(middleware.Auth(params.TenantService, params.UserService, params.TenantMemberService, params.TenantAPIKeyService, params.Config))
@@ -302,6 +304,7 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterDocumentLabelRoutes(v1, params.DocumentLabelHandler, rbacGuards)
 		RegisterBillingRoutes(v1, params.UsageBillingHandler, rbacGuards)
 		RegisterRefundRoutes(v1, params.UsageRefundHandler, rbacGuards)
+		RegisterReferralRoutes(v1, params.ReferralHandler, rbacGuards)
 		RegisterMyInvitationRoutes(v1, params.TenantInvitationHandler)
 		RegisterUserNotificationRoutes(v1, params.UserNotificationHandler)
 		RegisterAnswerQualityRoutes(v1, params.AnswerQualityHandler, rbacGuards)

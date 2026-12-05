@@ -121,6 +121,11 @@ var guestChatRoutes = []guestChatRoute{
 	{http.MethodGet, []string{"billing", "refunds", "*"}},
 	{http.MethodPost, []string{"billing", "refunds", "*", "messages"}},
 	{http.MethodPost, []string{"billing", "refunds", "*", "cancel"}},
+	// a Guest's own referral code and reward balance
+	{http.MethodGet, []string{"me", "referral"}},
+	{http.MethodGet, []string{"me", "referral", "ledger"}},
+	{http.MethodGet, []string{"me", "referral", "referees"}},
+	{http.MethodPost, []string{"me", "referral", "bind"}},
 }
 
 // guestChatReservedSessionSegs are /sessions/<x> words that name another

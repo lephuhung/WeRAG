@@ -616,6 +616,9 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 
 		// identity, sign-in, notices
 		{"user_notifications", "user_notifications", []string{"user_id"}, "DELETE FROM user_notifications WHERE user_id = ?", []any{userID}},
+		// the referral code stops working; bindings and the reward ledger
+		// stay (accounting), the name shown for them is the deleted one
+		{"referral_codes", "referral_codes", []string{"user_id"}, "DELETE FROM referral_codes WHERE user_id = ?", []any{userID}},
 		{"user_email_tokens", "user_email_tokens", []string{"user_id"}, "DELETE FROM user_email_tokens WHERE user_id = ?", []any{userID}},
 		{"auth_tokens", "auth_tokens", []string{"user_id"}, "DELETE FROM auth_tokens WHERE user_id = ?", []any{userID}},
 		{"mcp_oauth_tokens", "mcp_oauth_tokens", []string{"user_id"}, "DELETE FROM mcp_oauth_tokens WHERE user_id = ? OR user_id = ?", []any{userID, principal}},

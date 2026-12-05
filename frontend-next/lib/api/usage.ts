@@ -573,6 +573,8 @@ export interface UsageOrder {
   subtotal_vnd: number;
   promo_code: string;
   discount_vnd: number;
+  /** Paid from the buyer's referral reward balance (số dư thưởng). */
+  reward_vnd?: number;
   total_vnd: number;
   status: UsageOrderStatus;
   payment_method: string;
@@ -676,6 +678,8 @@ export interface UsageQuoteRequest {
   confirm_duplicate?: boolean;
   /** The buyer wants a VAT invoice with these details. */
   invoice?: InvoiceDetails;
+  /** Pay part of the order from the caller's referral reward balance. */
+  use_reward?: boolean;
 }
 
 /** Mirrors types.UsageCreditLine: unused paid days of the replaced package
@@ -727,6 +731,11 @@ export interface UsageQuote {
   promo_name: string;
   promo_error: string;
   discount_vnd: number;
+  /** Taken from the reward balance (use_reward), and the caller's spendable
+   * balance / the most this order may take from it. */
+  reward_vnd?: number;
+  reward_balance_vnd?: number;
+  reward_max_vnd?: number;
   total_vnd: number;
   kind?: UsageOrderKind;
   target_subscription_id?: string;
@@ -999,6 +1008,7 @@ export function billingErrorKey(reason: string | undefined): string | null {
     case "payment_received":
     case "plan_not_sold":
     case "plan_order_pending":
+    case "reward_insufficient":
     case "seats_none":
     case "seats_order_pending":
     case "subscription_changed":

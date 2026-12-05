@@ -89,6 +89,7 @@ function orderLines(o: UsageOrder | null): { lines: Line[]; totals: Line[] } {
   const totals: Line[] = [{ label: t("bill.subtotal"), amount: o.subtotal_vnd }];
   if (o.credit_vnd) totals.push({ label: t("bill.credit"), amount: o.credit_vnd, sign: "-" });
   if (o.discount_vnd > 0) totals.push({ label: `${t("bill.discount")}${o.promo_code ? ` (${o.promo_code})` : ""}`, amount: o.discount_vnd, sign: "-" });
+  if ((o.reward_vnd ?? 0) > 0) totals.push({ label: t("bill.rewardLine"), amount: o.reward_vnd ?? 0, sign: "-" });
   return { lines, totals };
 }
 

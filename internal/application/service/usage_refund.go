@@ -72,7 +72,10 @@ type usageRefundService struct {
 	audit         interfaces.AuditLogService
 	alerts        *TelegramAlerts
 	expiry        *PackageExpiryNotifier
-	now           func() time.Time
+	// referrals takes back the referral reward earned on refunded orders
+	// (nil = none).
+	referrals interfaces.ReferralLedger
+	now       func() time.Time
 }
 
 // NewUsageRefundService creates the service.
@@ -88,10 +91,12 @@ func NewUsageRefundService(
 	audit interfaces.AuditLogService,
 	alerts *TelegramAlerts,
 	expiry *PackageExpiryNotifier,
+	referrals interfaces.ReferralLedger,
 ) interfaces.UsageRefundService {
 	return &usageRefundService{
 		repo: repo, orders: orders, planRepo: planRepo, plans: plans, users: users, members: members,
-		tenants: tenants, notifications: notifications, audit: audit, alerts: alerts, expiry: expiry, now: time.Now,
+		tenants: tenants, notifications: notifications, audit: audit, alerts: alerts, expiry: expiry,
+		referrals: referrals, now: time.Now,
 	}
 }
 
@@ -820,6 +825,13 @@ func (s *usageRefundService) Approve(ctx context.Context, a types.UsageRefundAct
 			x.RefundID, x.RefundedAt = &refundID, &now
 			if err := s.orders.UpdateOrder(ctx, x); err != nil {
 				return err
+			}
+			// the referrer's reward on it goes back (the buyer's own spent
+			// reward is not refunded: refunds pay back transferred money)
+			if s.referrals != nil {
+				if err := s.referrals.ReverseForOrder(ctx, x); err != nil {
+					return err
+				}
 			}
 		}
 		r.Status = types.UsageRefundAwaitingPayoutInfo

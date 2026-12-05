@@ -123,6 +123,9 @@ type userService struct {
 	// security: login throttle, account audit rows and security notices
 	// (optional; nil-safe).
 	security *AuthSecurity
+	// referrals binds a sign-up to the referral code it came with
+	// (optional; never fails the registration).
+	referrals interfaces.ReferralService
 }
 
 // NewUserService creates a new user service instance
@@ -135,9 +138,11 @@ func NewUserService(
 	systemSettingSvc interfaces.SystemSettingService,
 	usagePlans interfaces.UsagePlanService,
 	security *AuthSecurity,
+	referrals interfaces.ReferralService,
 ) interfaces.UserService {
 	return &userService{
 		security:         security,
+		referrals:        referrals,
 		usagePlans:       usagePlans,
 		userRepo:         userRepo,
 		tokenRepo:        tokenRepo,
@@ -235,6 +240,9 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 			return nil, ErrUserEmailExists
 		}
 		logger.Infof(ctx, "Stale unverified account %s re-registered", stale.ID)
+		// the abandoned sign-up never had a referrer worth keeping; a code
+		// given now binds it unless it already has one
+		s.bindReferral(ctx, stale.ID, req.ReferralCode)
 		return stale, nil
 	}
 
@@ -285,9 +293,19 @@ func (s *userService) Register(ctx context.Context, req *types.RegisterRequest) 
 			logger.Warnf(ctx, "Failed to grant the sign-up package to user %s: %v", user.ID, err)
 		}
 	}
+	s.bindReferral(ctx, user.ID, req.ReferralCode)
 
 	logger.Info(ctx, "User registered successfully")
 	return user, nil
+}
+
+// bindReferral binds a new account to the referral code of its sign-up; an
+// unknown, own or disabled code is logged and ignored.
+func (s *userService) bindReferral(ctx context.Context, userID, code string) {
+	if s.referrals == nil || strings.TrimSpace(code) == "" {
+		return
+	}
+	s.referrals.BindAtSignup(ctx, userID, code)
 }
 
 // Login authenticates a user and returns tokens

@@ -19,6 +19,8 @@ import {
   KIND_SEARCH_INDEX_ALERT,
   KIND_PACKAGE_EXPIRING,
   KIND_PACKAGE_EXPIRED,
+  KIND_REFERRAL_REWARD,
+  REFERRAL_PAGE_LINK,
   type PackageNoticeState,
   SEARCH_INDEX_PATH,
   type BackupProblem,
@@ -805,5 +807,38 @@ describe("nightly sync report", () => {
       body: "stored",
     });
     assert.deepEqual(notificationText(nightly({ new_documents: 3 }), texts).body, "stored");
+  });
+});
+
+describe("referral_reward", () => {
+  const base = {
+    id: "r",
+    kind: KIND_REFERRAL_REWARD,
+    title: "Bạn nhận 4.900 đ thưởng giới thiệu",
+    body: "stored",
+    link: "",
+    tenant_id: 0,
+    created_at: "2026-12-05T03:00:00Z",
+    seen_at: null,
+    read_at: null,
+    payload: { amount_vnd: 4900, referee_name: "Ng***" } as Record<string, unknown>,
+  };
+  const texts: NotificationTexts = {
+    ...textsVi,
+    referralReward: (amount, name) => ({ title: `+${amount}`, body: name || "-" }),
+  };
+
+  it("words the amount and the masked referee", () => {
+    assert.deepEqual(notificationText(base, texts), { title: "+4900", body: "Ng***" });
+    // no amount: the stored words
+    assert.deepEqual(notificationText({ ...base, payload: {} }, texts), { title: base.title, body: "stored" });
+    // a reader without the texts keeps the stored words
+    assert.deepEqual(notificationText(base, textsVi), { title: base.title, body: "stored" });
+  });
+
+  it("opens the referral page, also without a link", () => {
+    const ctx = { origin: "https://example.test", currentTenantId: 7, memberships: [], isGuest: false };
+    assert.equal(resolveTarget(base, ctx).path, REFERRAL_PAGE_LINK);
+    assert.equal(resolveTarget({ ...base, link: `${REFERRAL_PAGE_LINK}?x=1` }, ctx).path, `${REFERRAL_PAGE_LINK}?x=1`);
   });
 });

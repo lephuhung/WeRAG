@@ -27,6 +27,8 @@ type registerByInviteRequest struct {
 	Password string `json:"password" binding:"required,min=6"`
 	// AcceptTerms is the consent checkbox of the sign-up form (required).
 	AcceptTerms bool `json:"accept_terms"`
+	// ReferralCode (optional): see types.RegisterRequest.
+	ReferralCode string `json:"referral_code" binding:"omitempty,max=32"`
 }
 
 // ErrTermsNotAccepted is the answer to a sign-up without the consent
@@ -199,6 +201,7 @@ func (h *AuthHandler) RegisterByInvite(c *gin.Context) {
 		Password:      req.Password,
 		AcceptTerms:   true,
 		EmailVerified: !verify,
+		ReferralCode:  req.ReferralCode,
 	})
 	if err != nil {
 		logger.Errorf(ctx, "register-by-invite: user create failed for %s: %v",

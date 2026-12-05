@@ -51,6 +51,7 @@ import { ApiError } from "@/lib/api-client";
 import { billingErrorRetryable, pendingPlanOrderCode } from "@/lib/billing-order";
 import { WebhookGuide } from "./admin-billing-webhook-guide";
 import { AdminRefunds } from "./admin-billing-refunds";
+import { AdminReferrals } from "./admin-referrals";
 import { adminOpenRefund, adminQuoteRefund } from "@/lib/api/billing-refund";
 import { refundableOrder } from "@/components/settings/billing-refunds";
 import { refundErrorText, refusalText } from "@/components/billing/refund-parts";
@@ -180,9 +181,12 @@ export default function AdminBilling() {
     window.addEventListener(NOTIFICATION_OPENED_EVENT, onOpen);
     return () => window.removeEventListener(NOTIFICATION_OPENED_EVENT, onOpen);
   }, []);
-  const [activeTab, setActiveTab] = useState<"orders" | "promos" | "refunds">(() => (tabParam === "refunds" ? "refunds" : "orders"));
+  // ?tab=refunds (a refund link) / ?tab=referrals open that tab
+  const [activeTab, setActiveTab] = useState<"orders" | "promos" | "refunds" | "referrals">(() =>
+    tabParam === "refunds" || tabParam === "referrals" ? tabParam : "orders",
+  );
   useEffect(() => {
-    if (tabParam === "refunds") setActiveTab("refunds");
+    if (tabParam === "refunds" || tabParam === "referrals") setActiveTab(tabParam);
   }, [tabParam, refundParam]);
   const [promoOpen, setPromoOpen] = useState(false);
   const [promoEditing, setPromoEditing] = useState<UsagePromoCode | null>(null);
@@ -538,11 +542,12 @@ export default function AdminBilling() {
       )}
 
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <TabStrip<"orders" | "promos" | "refunds">
+        <TabStrip<"orders" | "promos" | "refunds" | "referrals">
           tabs={[
             { id: "orders", label: t("badm.orders") },
             { id: "refunds", label: t("refund.adm.tab") },
             { id: "promos", label: t("badm.promos") },
+            { id: "referrals", label: t("refAdm.tab") },
           ]}
           value={activeTab}
           onChange={setActiveTab}
@@ -627,6 +632,7 @@ export default function AdminBilling() {
                 {orderWhat(o)}
                 {o.promo_code ? <span className="caption block text-muted">{o.promo_code} −{formatPriceVND(o.discount_vnd)}</span> : null}
                 {o.credit_vnd ? <span className="caption block text-muted">{t("bill.credit")} −{formatPriceVND(o.credit_vnd)}</span> : null}
+                {o.reward_vnd ? <span className="caption block text-muted">{t("bill.rewardLine")} −{formatPriceVND(o.reward_vnd)}</span> : null}
               </td>
               <td className="px-5 py-3.5 text-right align-middle tabular-nums text-ink">
                 {formatPriceVND(o.total_vnd)}
@@ -682,6 +688,7 @@ export default function AdminBilling() {
       )}
 
       {activeTab === "refunds" && <AdminRefunds focusId={refundParam} />}
+      {activeTab === "referrals" && <AdminReferrals />}
 
       {/* Promo codes */}
       {activeTab === "promos" && (

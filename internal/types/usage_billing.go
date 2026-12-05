@@ -138,13 +138,18 @@ type UsageOrder struct {
 	Months    int    `json:"months"`
 	// BillingTerm is month|quarter|year: the term price the plan line was
 	// charged at (UsagePlan.PriceForMonths); empty on add-on orders.
-	BillingTerm    string     `json:"billing_term"    gorm:"type:varchar(16)"`
-	UnitPriceVND   int64      `json:"unit_price_vnd"`
-	SubtotalVND    int64      `json:"subtotal_vnd"`
-	PromoCodeID    *string    `json:"promo_code_id"   gorm:"type:varchar(36)"`
-	PromoCode      string     `json:"promo_code"      gorm:"type:varchar(32)"`
-	DiscountVND    int64      `json:"discount_vnd"`
-	TotalVND       int64      `json:"total_vnd"`
+	BillingTerm  string  `json:"billing_term"    gorm:"type:varchar(16)"`
+	UnitPriceVND int64   `json:"unit_price_vnd"`
+	SubtotalVND  int64   `json:"subtotal_vnd"`
+	PromoCodeID  *string `json:"promo_code_id"   gorm:"type:varchar(36)"`
+	PromoCode    string  `json:"promo_code"      gorm:"type:varchar(32)"`
+	DiscountVND  int64   `json:"discount_vnd"`
+	TotalVND     int64   `json:"total_vnd"`
+	// RewardVND: the buyer's referral reward balance the order used, taken
+	// off after the plan-change credit and the promo code (TotalVND is what
+	// is left to transfer). Held by a "spend" ledger row while the order is
+	// pending or paid, released when it is cancelled or expires.
+	RewardVND      int64      `json:"reward_vnd"`
 	Status         string     `json:"status"          gorm:"type:varchar(16);default:'pending'"`
 	PaymentMethod  string     `json:"payment_method"  gorm:"type:varchar(32);default:'bank_transfer'"`
 	CreatedBy      string     `json:"created_by"      gorm:"type:varchar(36)"`
@@ -233,6 +238,13 @@ type UsageQuoteRequest struct {
 	// Invoice: the buyer wants a VAT invoice with these details (nil = no
 	// invoice; it can still be asked for later on the order).
 	Invoice *UsageInvoiceDetails `json:"invoice"`
+	// UseReward: pay part of the order with the caller's referral reward
+	// balance (up to referral.spend_max_percent of what is left to pay).
+	UseReward bool `json:"use_reward"`
+	// CallerUserID is the signed-in person asking (the quote shows their
+	// reward balance; an order spends it). Set by the handler / CreateOrder,
+	// never read from the body.
+	CallerUserID string `json:"-"`
 }
 
 // UsageQuote prices a request. PromoError is set (and no discount applied)
@@ -261,6 +273,13 @@ type UsageQuote struct {
 	PromoError   string `json:"promo_error"`
 	DiscountVND  int64  `json:"discount_vnd"`
 	TotalVND     int64  `json:"total_vnd"`
+	// Referral reward balance: RewardVND is what this quote takes off
+	// (use_reward), RewardBalanceVND the caller's spendable balance (always
+	// filled, 0 when none), RewardMaxVND the most this order may take
+	// (min(balance, referral.spend_max_percent of what is left to pay)).
+	RewardVND        int64 `json:"reward_vnd"`
+	RewardBalanceVND int64 `json:"reward_balance_vnd"`
+	RewardMaxVND     int64 `json:"reward_max_vnd"`
 	// Kind, TargetSubscriptionID: see UsageQuoteRequest/UsageOrder.
 	Kind                 string `json:"kind"`
 	TargetSubscriptionID string `json:"target_subscription_id,omitempty"`

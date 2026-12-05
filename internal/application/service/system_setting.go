@@ -607,6 +607,39 @@ var registry = map[string]settingSpec{
 		Description: "Đơn hàng chưa thanh toán tự hủy sau số phút này (5 đến 10080, tức 7 ngày; 0 = không tự hủy). " +
 			"Áp dụng cho đơn tạo sau khi đổi; đơn đang chờ giữ hạn cũ.",
 	},
+	// Referrals ("Giới thiệu", types/referral.go): the reward is a balance
+	// in VND that only pays the holder's own orders. Read per use.
+	types.ReferralEnabledSettingKey: {
+		Type: "bool", EnvName: "", Default: false, Category: "billing",
+		Description: "Bật chương trình giới thiệu: người dùng nhập mã/link giới thiệu và người giới thiệu nhận thưởng " +
+			"(hoa hồng) vào số dư thưởng khi đơn của người được giới thiệu được thanh toán. Tắt thì không gắn mã mới " +
+			"và không cộng thưởng mới; số dư thưởng đã có vẫn dùng được.",
+	},
+	types.ReferralRewardPercentSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultReferralRewardPercent), Category: "billing",
+		Description: "Phần trăm số tiền thực chuyển của đơn được cộng vào số dư thưởng của người giới thiệu (0 đến 100).",
+	},
+	types.ReferralRewardMaxVNDSettingKey: {
+		Type: "int", EnvName: "", Default: int64(0), Category: "billing",
+		Description: "Thưởng giới thiệu tối đa cho một đơn hàng, tính bằng đồng (0 = không giới hạn).",
+	},
+	types.ReferralFirstOrderOnlySettingKey: {
+		Type: "bool", EnvName: "", Default: true, Category: "billing",
+		Description: "Chỉ đơn hàng được thưởng đầu tiên của mỗi người được giới thiệu mới tạo thưởng cho người giới thiệu.",
+	},
+	types.ReferralWindowDaysSettingKey: {
+		Type: "int", EnvName: "", Default: int64(0), Category: "billing",
+		Description: "Chỉ đơn được thanh toán trong số ngày này kể từ khi gắn mã giới thiệu mới tạo thưởng (0 = không giới hạn; tối đa 3650).",
+	},
+	types.ReferralBindDaysSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultReferralBindDays), Category: "billing",
+		Description: "Tài khoản đã có được nhập mã giới thiệu trong số ngày này kể từ khi tạo tài khoản, " +
+			"nếu chưa có đơn nào được thanh toán (0 = không giới hạn; tối đa 3650).",
+	},
+	types.ReferralSpendMaxPercentSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultReferralSpendMaxPercent), Category: "billing",
+		Description: "Phần trăm tối đa của một đơn hàng được thanh toán bằng số dư thưởng (0 đến 100; 0 = không cho dùng).",
+	},
 	types.BillingContactSettingKey: {
 		Type: "string", EnvName: "", Default: "", Category: "billing",
 		Description: "Thông tin liên hệ hỗ trợ thanh toán hiển thị trên trang thanh toán.",
@@ -1933,6 +1966,21 @@ func validateRegistryEntry(key string, rawValue any) error {
 		ok := err == nil && json.Unmarshal(raw, &v) == nil
 		if ok && v != 0 && (v < 5 || v > 7*24*60) {
 			return errors.New("the payment window must be 0 (never expire) or 5 to 10080 minutes")
+		}
+	case types.ReferralRewardPercentSettingKey, types.ReferralSpendMaxPercentSettingKey,
+		types.ReferralRewardMaxVNDSettingKey, types.ReferralWindowDaysSettingKey, types.ReferralBindDaysSettingKey:
+		var v int64
+		raw, err := encodeForType("int", rawValue)
+		ok := err == nil && json.Unmarshal(raw, &v) == nil
+		hi := int64(100)
+		switch key {
+		case types.ReferralRewardMaxVNDSettingKey:
+			hi = 1_000_000_000
+		case types.ReferralWindowDaysSettingKey, types.ReferralBindDaysSettingKey:
+			hi = 3650
+		}
+		if !ok || v < 0 || v > hi {
+			return fmt.Errorf("the value must be 0 to %d", hi)
 		}
 	case types.TelegramAlertsBotTokenSettingKey:
 		// "" removes the token (bot off); anything else must look like a bot

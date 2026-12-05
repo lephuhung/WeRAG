@@ -242,6 +242,11 @@ export function BillingPage() {
   const [promo, setPromo] = useState("");
   const [quote, setQuote] = useState<UsageQuote | null>(null);
   const [quoteError, setQuoteError] = useState("");
+  // pay part of the order from the referral reward balance (số dư thưởng);
+  // quoteNonce re-prices after the balance changed under an order
+  const [useReward, setUseReward] = useState(false);
+  const [quoteNonce, setQuoteNonce] = useState(0);
+  const rewardPart = useReward ? { use_reward: true } : {};
   const [orders, setOrders] = useState<UsageOrder[]>([]);
   const [order, setOrder] = useState<UsageOrder | null>(null);
   // the paid order a refund is being asked for; refundsVersion reloads the list
@@ -457,6 +462,7 @@ export function BillingPage() {
         kind: "plan",
         addon_agent_ids: addonIds,
         ...(keepIds ? { keep_addon_agent_ids: keepIds } : {}),
+        ...(useReward ? { use_reward: true } : {}),
       })
         .then((q) => {
           if (!alive) return;
@@ -482,7 +488,7 @@ export function BillingPage() {
       alive = false;
       window.clearTimeout(timer);
     };
-  }, [scope, addonsScope, planId, plan, monthChoices, months, seats, seatsText, seatMode, promo, addonIds, keepIds, billingError]);
+  }, [scope, addonsScope, planId, plan, monthChoices, months, seats, seatsText, seatMode, promo, addonIds, keepIds, useReward, quoteNonce, billingError]);
 
   // Price the add-ons bought on the current subscription.
   useEffect(() => {
@@ -492,7 +498,7 @@ export function BillingPage() {
       return;
     }
     let alive = true;
-    quoteUsageOrder({ scope_type: scope, plan_id: "", months: 0, kind: "addon", addon_agent_ids: extraIds, promo_code: promo })
+    quoteUsageOrder({ scope_type: scope, plan_id: "", months: 0, kind: "addon", addon_agent_ids: extraIds, promo_code: promo, ...(useReward ? { use_reward: true } : {}) })
       .then((q) => {
         if (!alive) return;
         setExtraQuote(q);
@@ -506,7 +512,7 @@ export function BillingPage() {
     return () => {
       alive = false;
     };
-  }, [scope, extraIds, promo, billingError]);
+  }, [scope, extraIds, promo, useReward, quoteNonce, billingError]);
 
   // Price extra seats on the current seat package.
   const seatSubId = seatSub?.id ?? "";
@@ -517,7 +523,7 @@ export function BillingPage() {
       return;
     }
     let alive = true;
-    quoteUsageOrder({ scope_type: "tenant", plan_id: "", months: 0, kind: "seats", seats: addSeats, promo_code: promo })
+    quoteUsageOrder({ scope_type: "tenant", plan_id: "", months: 0, kind: "seats", seats: addSeats, promo_code: promo, ...(useReward ? { use_reward: true } : {}) })
       .then((q) => {
         if (!alive) return;
         setSeatsQuote(q);
@@ -531,7 +537,7 @@ export function BillingPage() {
     return () => {
       alive = false;
     };
-  }, [seatSubId, addSeats, promo, billingError]);
+  }, [seatSubId, addSeats, promo, useReward, quoteNonce, billingError]);
 
   // the no-seat banner: bring the add-seats box into view once it is there
   useEffect(() => {
@@ -565,6 +571,13 @@ export function BillingPage() {
     try {
       await fn();
     } catch (e) {
+      // the reward balance no longer covers what the quote took from it
+      // (spent on another order meanwhile): price again with what is left
+      if (errDetails(e)?.reason === "reward_insufficient") {
+        toast.error(t("bill.err.reward_insufficient"));
+        setQuoteNonce((n) => n + 1);
+        return;
+      }
       setError(billingError(e));
       // a conflict (409) stays a conflict: reloading the page does not help
       setErrorRetry(billingErrorRetryable(e instanceof ApiError ? e.status : undefined));
@@ -585,6 +598,7 @@ export function BillingPage() {
         addon_agent_ids: addonIds,
         ...(keepIds ? { keep_addon_agent_ids: keepIds } : {}),
         ...(invoicePart ?? {}),
+        ...rewardPart,
       };
       let o: UsageOrder;
       try {
@@ -609,7 +623,7 @@ export function BillingPage() {
 
   const placeAddonOrder = () =>
     run(async () => {
-      const o = await createUsageOrder({ scope_type: scope, plan_id: "", months: 0, kind: "addon", addon_agent_ids: extraIds, promo_code: promo, ...(invoicePart ?? {}) });
+      const o = await createUsageOrder({ scope_type: scope, plan_id: "", months: 0, kind: "addon", addon_agent_ids: extraIds, promo_code: promo, ...(invoicePart ?? {}), ...rewardPart });
       setOrder(o);
       setExtraIds([]);
       await load();
@@ -618,7 +632,7 @@ export function BillingPage() {
 
   const placeSeatsOrder = () =>
     run(async () => {
-      const o = await createUsageOrder({ scope_type: "tenant", plan_id: "", months: 0, kind: "seats", seats: addSeats, promo_code: promo, ...(invoicePart ?? {}) });
+      const o = await createUsageOrder({ scope_type: "tenant", plan_id: "", months: 0, kind: "seats", seats: addSeats, promo_code: promo, ...(invoicePart ?? {}), ...rewardPart });
       setOrder(o);
       setAddSeatsText(1);
       await load();
@@ -670,6 +684,26 @@ export function BillingPage() {
       </div>
       ),
     );
+
+  /* "Dùng số dư thưởng (còn 12.000 VNĐ)" under a quote, when the buyer has
+   * a reward balance; one choice for every quote on the page. */
+  const rewardChoice = (q: UsageQuote | null) =>
+    q && (q.reward_balance_vnd ?? 0) > 0 ? (
+      <label className="mt-3 flex cursor-pointer items-start gap-2.5 select-none text-[13.5px]">
+        <input type="checkbox" className="mt-0.5" checked={useReward} disabled={quoting} onChange={(e) => setUseReward(e.target.checked)} />
+        <span className="min-w-0 flex-1">
+          <span className="block text-ink">{t("bill.useReward", { amount: formatPriceVND(q.reward_balance_vnd ?? 0) })}</span>
+          {useReward && !!q.reward_max_vnd && (q.reward_max_vnd ?? 0) < (q.reward_balance_vnd ?? 0) && (
+            <span className="caption block text-muted">{t("bill.useRewardMax", { amount: formatPriceVND(q.reward_max_vnd ?? 0) })}</span>
+          )}
+        </span>
+      </label>
+    ) : null;
+  /* The breakdown line of what the reward balance pays. */
+  const rewardLine = (o: { reward_vnd?: number } | null) =>
+    o && (o.reward_vnd ?? 0) > 0 ? (
+      <div className="flex justify-between"><span className="text-muted">{t("bill.rewardLine")}</span><span className="tabular-nums">−{formatPriceVND(o.reward_vnd ?? 0)}</span></div>
+    ) : null;
 
   /* One part of a plan-change credit. */
   const creditLabel = (c: UsageCreditLine) => {
@@ -811,6 +845,7 @@ export function BillingPage() {
             {order.discount_vnd > 0 && (
               <div className="flex justify-between"><span className="text-muted">{t("bill.discount")} ({order.promo_code})</span><span className="tabular-nums">−{formatPriceVND(order.discount_vnd)}</span></div>
             )}
+            {rewardLine(order)}
             <div className="flex justify-between font-medium text-ink"><span>{t("bill.total")}</span><span className="tabular-nums">{formatPriceVND(order.total_vnd)}</span></div>
           </div>
           {pending && order.total_vnd <= 0 && (
@@ -1218,12 +1253,14 @@ export function BillingPage() {
                 <p className="caption text-warning">{t("bill.creditUnused", { amount: formatPriceVND(quote.credit_unused_vnd) })}</p>
               )}
               {quote.discount_vnd > 0 && <div className="flex justify-between"><span className="text-muted">{t("bill.discount")}</span><span className="tabular-nums">−{formatPriceVND(quote.discount_vnd)}</span></div>}
+              {rewardLine(quote)}
               <div className="flex justify-between text-[15px] font-medium text-ink"><span>{t("bill.total")}</span><span className="tabular-nums">{formatPriceVND(quote.total_vnd)}</span></div>
               {quote.subscription_ends_at && (
                 <p className="caption text-muted">{t("bill.newEnd", { date: formatLastDay(quote.subscription_ends_at) })}</p>
               )}
             </div>
           )}
+          {rewardChoice(quote)}
           {invoiceFields}
           <p className="caption mt-2 text-muted">{t("bill.renewHint")}</p>
           <div className="mt-3 flex justify-end">
@@ -1270,12 +1307,14 @@ export function BillingPage() {
               </div>
               {renderLines(seatsQuote.addons, "seats")}
               {seatsQuote.discount_vnd > 0 && <div className="flex justify-between"><span className="text-muted">{t("bill.discount")}</span><span className="tabular-nums">−{formatPriceVND(seatsQuote.discount_vnd)}</span></div>}
+              {rewardLine(seatsQuote)}
               <div className="flex justify-between text-[15px] font-medium text-ink"><span>{t("bill.total")}</span><span className="tabular-nums">{formatPriceVND(seatsQuote.total_vnd)}</span></div>
               <p className="caption text-muted">
                 {t("bill.addSeatsAfter", { n: (seatsQuote.current_seats ?? seatSub.seats) + seatsQuote.seats, date: formatLastDay(seatSub.ends_at) })}
               </p>
             </div>
           )}
+          {rewardChoice(seatsQuote)}
           {invoiceFields}
           <div className="mt-3 flex justify-end">
             <button
@@ -1348,9 +1387,11 @@ export function BillingPage() {
                 <div className="mt-3 space-y-1 border-t border-hairline pt-3 text-[14px]">
                   {renderLines(extraQuote.addons)}
                   {extraQuote.discount_vnd > 0 && <div className="flex justify-between"><span className="text-muted">{t("bill.discount")}</span><span className="tabular-nums">−{formatPriceVND(extraQuote.discount_vnd)}</span></div>}
+                  {rewardLine(extraQuote)}
                   <div className="flex justify-between text-[15px] font-medium text-ink"><span>{t("bill.total")}</span><span className="tabular-nums">{formatPriceVND(extraQuote.total_vnd)}</span></div>
                 </div>
               )}
+              {rewardChoice(extraQuote)}
               {invoiceFields}
               <div className="mt-3 flex justify-end">
                 <button type="button" className="btn btn-primary" disabled={!info?.enabled || !extraQuote || busy || invoicePart === null} onClick={() => void placeAddonOrder()}>

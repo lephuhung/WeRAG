@@ -256,6 +256,9 @@ type RegisterRequest struct {
 	// typed it, an OIDC provider vouched for it, or verification is off).
 	// Never read from the request body: the public sign-up decides it.
 	EmailVerified bool `json:"-"`
+	// ReferralCode (optional): the referral code of the link the person
+	// came by. An unknown, own or disabled code never fails the sign-up.
+	ReferralCode string `json:"referral_code" binding:"omitempty,max=32"`
 }
 
 // AdminCreateUserRequest is the payload for a SystemAdmin provisioning a

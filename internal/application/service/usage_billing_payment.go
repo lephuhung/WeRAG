@@ -405,8 +405,10 @@ func receivedAcrossSources(bySource map[string]int64) int64 {
 const billingLatePaymentGrace = 15 * time.Minute
 
 // reopenExpiredOrder puts an expired order back to pending, taking back
-// the promo use that expiry released. The promo is not re-checked for
-// activity or dates: the order was valid when the buyer committed to it.
+// the promo use and the reward balance that expiry released (refused when
+// the code has no use left or the balance no longer covers it). The promo
+// is not re-checked for activity or dates: the order was valid when the
+// buyer committed to it.
 func (s *usageBillingService) reopenExpiredOrder(ctx context.Context, o *types.UsageOrder) error {
 	if o.PromoCodeID != nil {
 		ok, err := s.repo.ReservePromoUse(ctx, *o.PromoCodeID)
@@ -416,6 +418,11 @@ func (s *usageBillingService) reopenExpiredOrder(ctx context.Context, o *types.U
 		if !ok {
 			return apperrors.NewConflictError("the order expired and its promo code has no use left").
 				WithDetails(map[string]string{"reason": "promo_exhausted"})
+		}
+	}
+	if o.RewardVND > 0 && s.referrals != nil {
+		if err := s.referrals.HoldForOrder(ctx, o); err != nil {
+			return err
 		}
 	}
 	o.Status = types.UsageOrderPending

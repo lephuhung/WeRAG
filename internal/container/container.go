@@ -131,6 +131,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewUsagePlanRepository))
 	must(container.Provide(repository.NewUsageBillingRepository))
 	must(container.Provide(repository.NewUsageRefundRepository))
+	must(container.Provide(repository.NewReferralRepository))
 	must(container.Provide(repository.NewMessageSuggestionRepository))
 	must(container.Provide(repository.NewModelRepository))
 	must(container.Provide(repository.NewUserRepository))
@@ -238,6 +239,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewInputGate))
 	must(container.Provide(service.NewUsagePlanService))
 	// Self-service purchase: promo codes, orders, bank-transfer settlement.
+	// Referrals: codes, bindings and the reward balance ledger the billing
+	// holds, releases and earns with the orders.
+	must(container.Provide(service.NewReferralService))
+	must(container.Provide(service.NewReferralLedger))
 	must(container.Provide(service.NewUsageBillingService))
 	// email notifications: SMTP from the email.* settings; new and paid
 	// orders are mailed by a decorator, expiry reminders by a ticker
@@ -636,6 +641,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewDocumentLabelHandler))
 	must(container.Provide(handler.NewUsageBillingHandler))
 	must(container.Provide(handler.NewUsageRefundHandler))
+	must(container.Provide(handler.NewReferralHandler))
 	must(container.Provide(handler.NewEmailHandler))
 	must(container.Provide(handler.NewTelegramAlertHandler))
 	must(container.Provide(handler.NewEvaluationHandler))

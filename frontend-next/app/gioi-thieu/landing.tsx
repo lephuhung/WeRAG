@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect } from "react";
+import { browserRefStorage, captureReferralFromSearch } from "@/lib/referral-ref";
 import { useT } from "@/lib/i18n";
 import { BrandLockup, BrandLogo } from "@/components/brand-logo";
 import { LandingAccount, useLandingViewer } from "./account";
@@ -17,6 +19,11 @@ export function Landing() {
   const visitor = viewer.status === "visitor";
   const gift = useSignupGift();
   const giftOffer = useGiftOffer(visitor ? gift : null);
+  // a referral link to the landing page (?ref=CODE): remembered for the
+  // sign-up a click (or a later visit) away
+  useEffect(() => {
+    captureReferralFromSearch(window.location.search, browserRefStorage());
+  }, []);
 
   const features = [
     {

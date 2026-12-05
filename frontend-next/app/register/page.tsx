@@ -14,6 +14,15 @@ import { registerErrorKey, userErrorMessage } from "@/lib/user-error";
 import { DEFAULT_POST_LOGIN_ROUTE, resolveOptionalNextPath } from "@/lib/safe-next";
 import { withNext } from "@/lib/plan-checkout";
 import { ACTIVATION_SENT_KEY, activationSentValue } from "@/lib/email-verify-banner";
+import {
+  browserRefStorage,
+  captureReferralFromSearch,
+  clearReferralCode,
+  normalizeReferralCode,
+  storedReferralCode,
+  tidyReferralInput,
+} from "@/lib/referral-ref";
+import { checkReferralCode } from "@/lib/api/referral";
 
 function RegisterForm() {
   const router = useRouter();
@@ -34,6 +43,32 @@ function RegisterForm() {
   const [tenantName, setTenantName] = useState<string | null>(null);
   const [inviteOnly, setInviteOnly] = useState(false);
   const [complexPassword, setComplexPassword] = useState(false);
+  /* Optional referral code: prefilled from ?ref= or the code remembered
+   * from an earlier visit (then shown open), otherwise behind a "Có mã
+   * giới thiệu?" button. A wrong code only gets a hint, it never blocks
+   * the sign-up (the server ignores an unknown one). */
+  const refParam = searchParams.get("ref") ?? "";
+  const [refCode, setRefCode] = useState("");
+  const [refOpen, setRefOpen] = useState(false);
+  const [refInvalid, setRefInvalid] = useState(false);
+  useEffect(() => {
+    const storage = browserRefStorage();
+    const code = captureReferralFromSearch(`?ref=${encodeURIComponent(refParam)}`, storage) || storedReferralCode(storage);
+    if (code) {
+      setRefCode(code);
+      setRefOpen(true);
+    }
+  }, [refParam]);
+  const checkRef = async () => {
+    const tidy = tidyReferralInput(refCode);
+    setRefCode(tidy);
+    if (!tidy) {
+      setRefInvalid(false);
+      return;
+    }
+    const code = normalizeReferralCode(tidy);
+    setRefInvalid(!code || !(await checkReferralCode(code)));
+  };
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   /* Self-serve sign-up with the activation mail: the account exists but
@@ -82,6 +117,8 @@ function RegisterForm() {
     setError(null);
     try {
       const path = token ? "/api/v1/auth/register-by-invite" : "/api/v1/auth/register";
+      const referral = normalizeReferralCode(refCode);
+      const extra = referral ? { referral_code: referral } : {};
       const res = await apiPost<{
         success: boolean;
         message?: string;
@@ -92,10 +129,12 @@ function RegisterForm() {
       }>(
         path,
         token
-          ? { token, username, email, password, accept_terms: acceptTerms }
-          : { username, email, password, accept_terms: acceptTerms },
+          ? { token, username, email, password, accept_terms: acceptTerms, ...extra }
+          : { username, email, password, accept_terms: acceptTerms, ...extra },
       );
       if (!res.success) throw new Error(res.message ?? t("auth.registerFailed"));
+      // the account exists: the remembered code has done its job
+      clearReferralCode(browserRefStorage());
       if (res.email_verification_required) {
         // The activation mail is out (or failed: the message says so);
         // signing in now would be refused until the link is opened.
@@ -321,6 +360,38 @@ function RegisterForm() {
               <p id="register-password-rule" className="caption mt-1.5 text-muted">
                 {t(complexPassword ? "auth.passwordRuleComplex" : "auth.passwordRule")}
               </p>
+            </div>
+            <div className="mb-5">
+              {refOpen ? (
+                <>
+                  <label htmlFor="register-referral" className="caption mb-1.5 block text-muted">
+                    {t("ref.signup.label")}
+                  </label>
+                  <input
+                    id="register-referral"
+                    className="input uppercase"
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={16}
+                    placeholder={t("ref.signup.placeholder")}
+                    aria-describedby="register-referral-hint"
+                    aria-invalid={refInvalid || undefined}
+                    value={refCode}
+                    onChange={(e) => {
+                      setRefCode(e.target.value);
+                      setRefInvalid(false);
+                    }}
+                    onBlur={() => void checkRef()}
+                  />
+                  <p id="register-referral-hint" className={`caption mt-1.5 ${refInvalid ? "text-warning" : "text-muted"}`}>
+                    {refInvalid ? t("ref.signup.invalid") : t("ref.signup.hint")}
+                  </p>
+                </>
+              ) : (
+                <button type="button" className="caption text-muted underline underline-offset-2 hover:text-ink" onClick={() => setRefOpen(true)}>
+                  {t("ref.signup.toggle")}
+                </button>
+              )}
             </div>
             <label className="mb-5 flex items-start gap-2.5">
               <input

@@ -7,6 +7,7 @@ import { useToast } from "@/components/toast";
 import { useAuth, useTenantRole } from "@/lib/auth";
 import { formatDate, formatDateTime, formatLastDay } from "@/lib/datetime";
 import { useT, type LocaleKey } from "@/lib/i18n";
+import { formatPriceVND } from "@/lib/api/usage";
 import {
   getUnreadNotificationCount,
   listNotifications,
@@ -142,6 +143,10 @@ export function NotificationBell() {
         reverted
           ? { title: t("notif.emailRevertedTitle"), body: t("notif.emailRevertedBody", { email }) }
           : { title: t("notif.emailChangedTitle"), body: t("notif.emailChangedBody", { email }) },
+      referralReward: (amount, name) => ({
+        title: t("notif.referralRewardTitle", { amount: formatPriceVND(amount) }),
+        body: name ? t("notif.referralRewardBody", { name }) : t("notif.referralRewardBodyAnon"),
+      }),
     }),
     [t, locale],
   );

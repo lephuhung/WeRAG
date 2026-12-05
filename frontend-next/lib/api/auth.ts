@@ -76,6 +76,8 @@ export interface RegisterRequest {
   password: string;
   /* consent to the terms and the privacy policy (required by the backend) */
   accept_terms: boolean;
+  /* optional referral code (an unknown one never fails the sign-up) */
+  referral_code?: string;
 }
 
 export interface RegisterResponse {
@@ -265,6 +267,7 @@ export interface RegisterByInviteRequest {
   username: string;
   password: string;
   accept_terms: boolean;
+  referral_code?: string;
 }
 
 export type CurrentUserResponse = {

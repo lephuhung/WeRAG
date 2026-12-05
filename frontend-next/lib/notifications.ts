@@ -142,6 +142,11 @@ export type LegalSyncNightlyNotice = {
  * email, reverted). Optional texts: a reader without them keeps the
  * stored (Vietnamese) text. */
 export const KIND_EMAIL_CHANGED = "email_changed";
+/** A referral reward (thưởng giới thiệu) was added to the person's reward
+ * balance (payload: amount_vnd, referee_name (masked), order_code; link:
+ * the referral page, which is also where a notice without a link goes). */
+export const KIND_REFERRAL_REWARD = "referral_reward";
+export const REFERRAL_PAGE_LINK = "/platform/system/workspace/referrals";
 /** The SuperAdmin page of the legal data workers. */
 export const LEGAL_SYNC_STATUS_PATH = "/platform/admin?section=legal-documents&view=sync";
 export const LEGAL_SYNC_WORKERS = [
@@ -362,6 +367,8 @@ export interface NotificationTexts {
   legalSyncNightly?: (r: LegalSyncNightlyNotice) => { title: string; body: string };
   /** an email_changed notice in the reader's language (optional) */
   emailChanged?: (email: string, reverted: boolean) => { title: string; body: string };
+  /** a referral_reward notice in the reader's language (optional) */
+  referralReward?: (amountVnd: number, refereeName: string) => { title: string; body: string };
 }
 
 /** Usable days of a package ending at endsAt (the Vietnam midnight after
@@ -669,6 +676,10 @@ export function notificationText(
       return { title: texts.legalAddedTitle(doc), body: docTitle && docTitle !== doc ? `${docTitle}. ${hint}` : hint };
     }
   }
+  if (n.kind === KIND_REFERRAL_REWARD && texts.referralReward) {
+    const amount = payloadNumber(n, "amount_vnd");
+    if (amount > 0) return texts.referralReward(amount, payloadString(n, "referee_name").trim());
+  }
   if (n.kind === KIND_EMAIL_CHANGED && texts.emailChanged) {
     const email = payloadString(n, "email").trim();
     if (email) return texts.emailChanged(email, n.payload?.reverted === true);
@@ -699,7 +710,7 @@ export function resolveTarget(
   n: NotificationLike,
   ctx: { origin: string; currentTenantId: number | null; memberships: MembershipLike[]; isGuest: boolean },
 ): { path: string; hint: NotificationHint; orgName: string } {
-  const path = safeAppLink(n.link, ctx.origin);
+  const path = safeAppLink(n.link || (n.kind === KIND_REFERRAL_REWARD ? REFERRAL_PAGE_LINK : ""), ctx.origin);
   const hint = defaultHint(n);
   if (!path) return { path: "", hint, orgName: "" };
   // a Tổ chức package of another organization than the one worked in: its

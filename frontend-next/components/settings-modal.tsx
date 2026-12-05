@@ -48,6 +48,7 @@ import { TenantMembers } from "@/components/settings/tenant-members";
 import { DocumentLabels } from "@/components/settings/document-labels";
 import { TenantUsage } from "@/components/settings/tenant-usage";
 import { BillingPage } from "@/components/settings/billing";
+import { IconGift, ReferralPage } from "@/components/settings/referrals";
 import { ApiKeysSection } from "@/components/settings/api-keys";
 import { BrowserConnectionSettings } from "@/components/settings/browser-connection-settings";
 import { EnvVarsSettings } from "@/components/settings/env-vars-settings";
@@ -141,6 +142,7 @@ const GROUPS: SettingsGroup[] = [
     items: [
       { key: "usage", labelKey: "settingsNav.usage", fallback: "Usage package", icon: IconIdCard, minRole: "guest", render: () => <TenantUsage />, route: `${W}/usage` },
       { key: "billing", labelKey: "settingsNav.billing", fallback: "Buy a package", icon: IconCreditCard, minRole: "guest", render: () => <BillingPage />, route: `${W}/billing` },
+      { key: "referrals", labelKey: "settingsNav.referrals", fallback: "Referrals", icon: IconGift, minRole: "guest", render: () => <ReferralPage />, route: `${W}/referrals` },
     ],
   },
   {
