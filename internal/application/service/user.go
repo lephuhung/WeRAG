@@ -126,6 +126,24 @@ type userService struct {
 	// referrals binds a sign-up to the referral code it came with
 	// (optional; never fails the registration).
 	referrals interfaces.ReferralService
+	// mcpTokens revokes the personal MCP tokens on a password change or
+	// reset (optional; SetMCPUserTokenRevoker). Logout never touches them.
+	mcpTokens interfaces.MCPUserTokenRevoker
+}
+
+// SetMCPUserTokenRevoker wires the personal MCP tokens revoked with the
+// sessions when the password changes.
+func (s *userService) SetMCPUserTokenRevoker(r interfaces.MCPUserTokenRevoker) { s.mcpTokens = r }
+
+// revokeMCPUserTokens is best effort: the password is saved by now, so a
+// failure is logged, not reported as a failed change.
+func (s *userService) revokeMCPUserTokens(ctx context.Context, userID string) {
+	if s.mcpTokens == nil {
+		return
+	}
+	if _, err := s.mcpTokens.RevokeAllForUser(ctx, userID); err != nil {
+		logger.Errorf(ctx, "[auth] password of %s changed but MCP tokens not revoked: %v", userID, err)
+	}
 }
 
 // NewUserService creates a new user service instance
@@ -912,6 +930,8 @@ func (s *userService) ChangePassword(ctx context.Context, userID, oldPassword, n
 	if _, err := s.tokenRepo.RevokeOtherSessions(ctx, userID, keep...); err != nil {
 		logger.Errorf(ctx, "[auth] password of %s changed but other sessions not revoked: %v", userID, err)
 	}
+	// An agent holding a personal token is another session the thief may own.
+	s.revokeMCPUserTokens(ctx, userID)
 	s.security.Audit(ctx, types.AuditActionAuthPasswordChanged, user, types.AuditOutcomeSuccess, nil)
 	s.security.Notify(ctx, user, types.UserNotificationPasswordChanged, 0)
 	return nil
@@ -944,6 +964,7 @@ func (s *userService) AdminResetPassword(ctx context.Context, userID, newPasswor
 	if err := s.tokenRepo.RevokeTokensByUserID(ctx, userID); err != nil {
 		return err
 	}
+	s.revokeMCPUserTokens(ctx, userID)
 	// the SuperAdmin handler audits system.user_password_reset; the owner
 	// is told in the app, and a sign-in lock of the address is lifted
 	s.security.ClearLoginFailures(ctx, user.Email)

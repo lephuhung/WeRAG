@@ -479,6 +479,11 @@ var registry = map[string]settingSpec{
 			"chưa được cấp chỗ hoặc hết hạn mức → từ chối (429). Quản trị hệ thống không bị chặn. Có hiệu lực ngay. " +
 			"Mặc định bật; chỉ tắt khi kiểm thử.",
 	},
+	types.MCPTokenMultiplierSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultMCPTokenMultiplier), Category: "chat",
+		Description: "Mỗi lần gọi MCP bằng token cá nhân bị tính số token dữ liệu trả về nhân với hệ số này " +
+			"(số nguyên 1 đến 10) vào hạn mức token của gói. Có hiệu lực từ lần gọi tiếp theo.",
+	},
 	// usage.signup_plan_id / usage.signup_plan_days: the personal package
 	// every new account receives (GrantSignupPlan, at registration).
 	types.UsageSignupPlanSettingKey: {
@@ -1956,6 +1961,13 @@ func validateRegistryEntry(key string, rawValue any) error {
 		}
 		if !ok || v < lo || v > hi {
 			return fmt.Errorf("the value must be %d to %d", lo, hi)
+		}
+	case types.MCPTokenMultiplierSettingKey:
+		var v int64
+		raw, err := encodeForType("int", rawValue)
+		ok := err == nil && json.Unmarshal(raw, &v) == nil
+		if !ok || v < types.MinMCPTokenMultiplier || v > types.MaxMCPTokenMultiplier {
+			return fmt.Errorf("the value must be %d to %d", types.MinMCPTokenMultiplier, types.MaxMCPTokenMultiplier)
 		}
 	case types.BillingOrderTTLMinutesSettingKey:
 		// a bank transfer needs a few minutes; a week is the most an order

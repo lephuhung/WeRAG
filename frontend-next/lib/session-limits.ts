@@ -53,6 +53,7 @@ export const PLAN_FEATURE_KEYS = [
   "context.history_tokens",
   "session.max_turns",
   "session.max_tokens",
+  "mcp.daily_tokens",
 ] as const;
 
 export type PlanFeatureKey = (typeof PLAN_FEATURE_KEYS)[number];

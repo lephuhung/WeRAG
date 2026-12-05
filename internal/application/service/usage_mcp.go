@@ -1,0 +1,88 @@
+package service
+
+import (
+	"context"
+	"fmt"
+
+	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
+	"github.com/Tencent/WeKnora/internal/types"
+)
+
+// MCPTokenMultiplier reads mcp.token_multiplier, clamped to its range so a
+// hand-edited row can neither waive nor inflate the charge.
+func (g *usageGuard) MCPTokenMultiplier(ctx context.Context) int64 {
+	m := int64(types.DefaultMCPTokenMultiplier)
+	if g.settings != nil {
+		m = g.settings.GetInt(ctx, types.MCPTokenMultiplierSettingKey, "", types.DefaultMCPTokenMultiplier)
+	}
+	return min(max(m, types.MinMCPTokenMultiplier), types.MaxMCPTokenMultiplier)
+}
+
+// CheckMCPCall is a pre-check: it reads the counters before the call and
+// the charge lands after it, so one call may overshoot what is left of a
+// quota (or of mcp.daily_tokens) by its own result. No question is
+// reserved: an MCP call is no chat turn and never saves a question.
+func (g *usageGuard) CheckMCPCall(ctx context.Context, tenantID uint64, userID string) (*types.UsageMCPGrant, error) {
+	grant := &types.UsageMCPGrant{Multiplier: g.MCPTokenMultiplier(ctx)}
+	if !g.Enforced(ctx) {
+		return grant, nil
+	}
+	ent, err := g.Entitlement(ctx, tenantID, userID)
+	if err != nil {
+		// as CheckTurn: a broken meter must not take the service down
+		logger.Warnf(ctx, "usage guard: entitlement lookup failed for MCP call of tenant %d user %s, letting it through: %v",
+			tenantID, userID, err)
+		return grant, nil
+	}
+	if err := usageDenial(ent, userID); err != nil {
+		return nil, err
+	}
+	// MCP is in every package; only the optional daily cap is MCP's own.
+	limit := ent.Features.MCPDailyTokens
+	if limit <= 0 {
+		return grant, nil
+	}
+	used, err := g.mcpChargedToday(ctx, tenantID, userID)
+	if err != nil {
+		logger.Warnf(ctx, "usage guard: MCP counters of user %s unavailable, letting the call through: %v", userID, err)
+		return grant, nil
+	}
+	if used >= limit {
+		return nil, apperrors.NewTooManyRequestsError(
+			fmt.Sprintf("daily MCP limit reached: %d tokens per day", limit)).
+			WithDetails(types.UsageDenial{
+				Reason: types.UsageDenialMCPDailyLimit, Metric: types.UsageMetricMCPChargedTokens,
+				Period: types.UsagePeriodDay, Limit: limit, Used: used,
+			})
+	}
+	return grant, nil
+}
+
+// mcpChargedToday reads the person's charged MCP tokens of today, from the
+// scope the meter writes them to (personCounterScope: "guest" in the
+// public portal, "user" elsewhere). The cap is per person whatever scope
+// the package's own limits are counted in.
+func (g *usageGuard) mcpChargedToday(ctx context.Context, tenantID uint64, userID string) (int64, error) {
+	day := types.UsagePeriodKeysAt(g.now()).Day
+	rows, err := g.counters.Get(ctx, personCounterScope(ctx, tenantID), userID, []string{day})
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if row.Metric == types.UsageMetricMCPChargedTokens && row.PeriodKey == day {
+			return row.Value, nil
+		}
+	}
+	return 0, nil
+}
+
+func (m *usageMeter) RecordMCPUsage(ctx context.Context, tenantID uint64, userID string, dataTokens, chargedTokens int64) {
+	// an empty result still counts as a call; zero deltas add no row
+	m.add(context.WithoutCancel(ctx), buildUsageIncrements(ctx, tenantID, userID, "", m.now(), map[string]int64{
+		types.UsageMetricTokens:           chargedTokens,
+		types.UsageMetricMCPChargedTokens: chargedTokens,
+		types.UsageMetricMCPDataTokens:    dataTokens,
+		types.UsageMetricMCPCalls:         1,
+	}))
+}

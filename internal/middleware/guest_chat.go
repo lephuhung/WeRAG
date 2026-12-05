@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -126,6 +127,16 @@ var guestChatRoutes = []guestChatRoute{
 	{http.MethodGet, []string{"me", "referral", "ledger"}},
 	{http.MethodGet, []string{"me", "referral", "referees"}},
 	{http.MethodPost, []string{"me", "referral", "bind"}},
+	// a Guest's own personal MCP tokens (public KBs only)
+	{http.MethodGet, []string{"me", "mcp-tokens"}},
+	{http.MethodPost, []string{"me", "mcp-tokens"}},
+	{http.MethodDelete, []string{"me", "mcp-tokens", "*"}},
+	// a Guest signs MCP apps in (OAuth consent) and manages them
+	{http.MethodPost, []string{"oauth", "authorize", "validate"}},
+	{http.MethodPost, []string{"oauth", "authorize", "approve"}},
+	{http.MethodPost, []string{"oauth", "authorize", "deny"}},
+	{http.MethodGet, []string{"me", "mcp-connections"}},
+	{http.MethodDelete, []string{"me", "mcp-connections", "*"}},
 }
 
 // guestChatReservedSessionSegs are /sessions/<x> words that name another
@@ -182,14 +193,26 @@ func matchGuestChatSegs(pattern, segs []string) bool {
 func isGuestUser(
 	ctx context.Context, user *types.User, memberService interfaces.TenantMemberService, tenantService interfaces.TenantService,
 ) bool {
+	guest, err := guestStatus(ctx, user, memberService, tenantService)
+	if err != nil {
+		logger.Warnf(ctx, "[auth] guest check of %s failed closed: %v", user.ID, err)
+		return false
+	}
+	return guest
+}
+
+// guestStatus is isGuestUser that reports a lookup failure as an error
+// instead of "not a Guest", for callers that must tell the two apart.
+func guestStatus(
+	ctx context.Context, user *types.User, memberService interfaces.TenantMemberService, tenantService interfaces.TenantService,
+) (bool, error) {
 	if user == nil || !user.IsActive || user.IsSystemAdmin || types.IsSyntheticUserID(user.ID) ||
 		memberService == nil || tenantService == nil {
-		return false
+		return false, nil
 	}
 	members, err := memberService.ListByUser(ctx, user.ID)
 	if err != nil {
-		logger.Warnf(ctx, "[auth] guest check: memberships of %s unavailable: %v", user.ID, err)
-		return false
+		return false, fmt.Errorf("memberships of %s: %w", user.ID, err)
 	}
 	ids := make([]uint64, 0, len(members))
 	for _, m := range members {
@@ -198,21 +221,20 @@ func isGuestUser(
 		}
 	}
 	if len(ids) == 0 {
-		return true
+		return true, nil
 	}
 	// Same rule as GET /auth/me: a membership of a deleted tenant does not
 	// count, so the UI and this check agree on who is a Guest.
 	tenants, err := tenantService.GetTenantsByIDs(ctx, ids)
 	if err != nil {
-		logger.Warnf(ctx, "[auth] guest check: tenants of %s unavailable: %v", user.ID, err)
-		return false
+		return false, fmt.Errorf("tenants of %s: %w", user.ID, err)
 	}
 	for _, m := range members {
 		if m != nil && types.CountsAsMembership(m, tenants[m.TenantID]) {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 // attachPublicPortalGuest places a Guest in the public portal for a guest
@@ -231,14 +253,21 @@ func attachPublicPortalGuest(c *gin.Context, tenantService interfaces.TenantServ
 	}
 	logger.Infof(ctx, "[auth] guest %s served %s %s in the public portal (tenant %d)",
 		user.ID, c.Request.Method, c.Request.URL.Path, portal.ID)
-	applyAuthSession(c, authSession{
+	applyAuthSession(c, publicPortalGuestSession(portal, user))
+	return true
+}
+
+// publicPortalGuestSession is the session of a Guest in the public portal:
+// the portal as tenant, no tenant role, no platform flags. Shared with the
+// personal MCP token auth so both build it the same way.
+func publicPortalGuestSession(portal *types.Tenant, user *types.User) authSession {
+	return authSession{
 		User:      user,
 		Principal: types.Principal{Type: types.PrincipalWebUser, ID: user.ID},
 		TenantID:  portal.ID,
 		Tenant:    portal,
 		Role:      "",
-	})
-	return true
+	}
 }
 
 // tryGuestChat serves a guest chat route in the public portal when the caller

@@ -1,0 +1,11 @@
+DROP INDEX IF EXISTS idx_mcp_connect_tokens_grant;
+DROP INDEX IF EXISTS idx_mcp_connect_tokens_token_hash;
+DROP TABLE IF EXISTS mcp_connect_tokens;
+DROP INDEX IF EXISTS idx_mcp_connect_grants_user;
+DROP TABLE IF EXISTS mcp_connect_grants;
+DROP INDEX IF EXISTS idx_mcp_connect_codes_user;
+DROP INDEX IF EXISTS idx_mcp_connect_codes_expires;
+DROP INDEX IF EXISTS idx_mcp_connect_codes_code_hash;
+DROP TABLE IF EXISTS mcp_connect_codes;
+DROP INDEX IF EXISTS idx_mcp_connect_clients_unused;
+DROP TABLE IF EXISTS mcp_connect_clients;

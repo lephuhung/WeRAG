@@ -27,9 +27,13 @@ type TenantResponse struct {
 	ChatHistoryConfig   *types.ChatHistoryConfig   `json:"chat_history_config,omitempty"`
 	RetrievalConfig     *types.RetrievalConfig     `json:"retrieval_config,omitempty"`
 	MemoryConfig        *types.MemoryConfig        `json:"memory_config,omitempty"`
-	CreatedAt           time.Time                  `json:"created_at"`
-	UpdatedAt           time.Time                  `json:"updated_at"`
-	DeletedAt           gorm.DeletedAt             `json:"deleted_at"`
+	// MCPMemberKBAccess: members' personal MCP tokens also reach this
+	// organization's knowledge bases. Not a secret: every member is shown
+	// what their agent can reach.
+	MCPMemberKBAccess bool           `json:"mcp_member_kb_access"`
+	CreatedAt         time.Time      `json:"created_at"`
+	UpdatedAt         time.Time      `json:"updated_at"`
+	DeletedAt         gorm.DeletedAt `json:"deleted_at"`
 }
 
 // NewTenantResponse converts a stored tenant into its HTTP response shape.
@@ -62,6 +66,7 @@ func NewTenantResponseWithRole(tenant *types.Tenant, role types.TenantRole) *Ten
 		ChatHistoryConfig: tenant.ChatHistoryConfig,
 		RetrievalConfig:   tenant.RetrievalConfig,
 		MemoryConfig:      tenant.MemoryConfig,
+		MCPMemberKBAccess: tenant.MCPMemberKBAccess,
 		CreatedAt:         tenant.CreatedAt,
 		UpdatedAt:         tenant.UpdatedAt,
 		DeletedAt:         tenant.DeletedAt,

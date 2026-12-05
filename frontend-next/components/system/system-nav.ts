@@ -195,6 +195,13 @@ export const SYSTEM_TABS: SystemTab[] = [
         labelKey: "settingsNav.groups.workspace",
         items: [
           {
+            key: "mcp-connect",
+            label: "Connect an agent (MCP)",
+            labelKey: "settingsNav.mcpConnect",
+            href: "/platform/system/extensions/mcp-connect",
+            minRole: "guest",
+          },
+          {
             key: "browserconnection",
             label: "Browser connection",
             labelKey: "systemNav.browserconnection",

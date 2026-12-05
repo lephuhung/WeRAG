@@ -144,6 +144,8 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// The authenticated MCP endpoint. Read only by the MCP tool handlers on
 	// the request context that authenticated it.
 	MCPEndpointContextKey: false,
+	// The personal MCP token of the call; same scope as the endpoint above.
+	MCPUserTokenContextKey: false,
 	// The passage the user highlighted in the document editor this turn.
 	// The agent run may be detached from the request; rewrite_paragraphs
 	// reads the selection inside it to edit only the highlighted passage,

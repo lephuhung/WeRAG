@@ -36,3 +36,45 @@ func TestParseUsagePlanFeatures(t *testing.T) {
 	_, err = ParseUsagePlanFeatures(JSON(`{"agent.turn_token_cap": true}`))
 	require.Error(t, err)
 }
+
+func TestParseUsagePlanFeaturesMCP(t *testing.T) {
+	f, err := ParseUsagePlanFeatures(JSON(`{"mcp.daily_tokens": 200000}`))
+	require.NoError(t, err)
+	require.Equal(t, UsagePlanFeatures{MCPDailyTokens: 200000}, f)
+
+	for _, raw := range []string{`{}`, `{"mcp.daily_tokens": 0}`, `{"mcp.daily_tokens": null}`} {
+		f, err = ParseUsagePlanFeatures(JSON(raw))
+		require.NoError(t, err, raw)
+		require.Zero(t, f.MCPDailyTokens, raw)
+	}
+
+	for _, raw := range []string{`{"mcp.daily_tokens": -5}`, `{"mcp.daily_tokens": 1.5}`, `{"mcp.daily_tokens": "1"}`} {
+		_, err = ParseUsagePlanFeatures(JSON(raw))
+		require.Error(t, err, raw)
+	}
+}
+
+// A plan stored while the retired per-plan MCP switch existed still parses:
+// the old key, whatever its value, is an unknown key and is ignored.
+func TestParseUsagePlanFeaturesIgnoresRetiredMCPSwitch(t *testing.T) {
+	for _, raw := range []string{`{"mcp.enabled": 1}`, `{"mcp.enabled": 0}`, `{"mcp.enabled": 2}`, `{"mcp.enabled": "yes"}`} {
+		f, err := ParseUsagePlanFeatures(JSON(raw))
+		require.NoError(t, err, raw)
+		require.True(t, f.IsZero(), raw)
+	}
+	f, err := ParseUsagePlanFeatures(JSON(`{"mcp.enabled": 1, "mcp.daily_tokens": 500}`))
+	require.NoError(t, err)
+	require.Equal(t, UsagePlanFeatures{MCPDailyTokens: 500}, f)
+}
+
+func TestUsagePeriodTotalsFoldMCP(t *testing.T) {
+	var a UsagePeriodTotals
+	a.AddMetric(UsageMetricMCPChargedTokens, 200)
+	a.AddMetric(UsageMetricMCPDataTokens, 100)
+	a.AddMetric(UsageMetricMCPCalls, 1)
+	require.Equal(t, UsagePeriodTotals{MCPChargedTokens: 200, MCPDataTokens: 100, MCPCalls: 1}, a)
+	b := a
+	b.Add(a)
+	require.Equal(t, int64(400), b.MCPChargedTokens)
+	require.Equal(t, a, b.MinusFloor(a))
+}

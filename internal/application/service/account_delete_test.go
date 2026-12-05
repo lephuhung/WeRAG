@@ -94,7 +94,7 @@ func newAccountDeleteFixture(t *testing.T) *accountDeleteFixture {
 		&types.Tenant{}, &types.User{}, &types.TenantMember{}, &types.AuthToken{}, &types.UserEmailToken{},
 		&types.Session{}, &types.Message{}, &types.UserNotification{}, &types.MemoryItem{},
 		&types.UsageOrder{}, &types.TenantInvitation{}, &types.UsageSeat{}, &types.TemporaryDocument{},
-		&types.KnowledgeBase{},
+		&types.KnowledgeBase{}, &types.MCPUserToken{},
 	))
 	// tables without a model here: the columns the purge reads
 	for _, ddl := range []string{
@@ -250,6 +250,8 @@ func TestAccountDeleteRemovesDataAnonymizesAndKeepsOrders(t *testing.T) {
 	require.NoError(t, f.db.Create(&types.TenantInvitation{TenantID: 10, InviteeUserID: "u1", Role: types.TenantRoleMember,
 		Status: types.TenantInvitationStatusPending, ExpiresAt: now.Add(time.Hour)}).Error)
 	require.NoError(t, f.db.Create(&types.UsageSeat{SubscriptionID: "sub1", UserID: "u1"}).Error)
+	require.NoError(t, f.db.Create(&types.MCPUserToken{ID: "mt1", UserID: "u1", TokenHash: "h1"}).Error)
+	require.NoError(t, f.db.Create(&types.MCPUserToken{ID: "mt2", UserID: "u2", TokenHash: "h2"}).Error)
 
 	res, err := f.svc.DeleteAccount(ctx, u.ID)
 	require.NoError(t, err)
@@ -267,6 +269,8 @@ func TestAccountDeleteRemovesDataAnonymizesAndKeepsOrders(t *testing.T) {
 	require.Zero(t, count(t, f.db, &types.TenantMember{}, "user_id = ?", "u1"))
 	require.Zero(t, count(t, f.db, &types.TenantInvitation{}, "invitee_user_id = ?", "u1"))
 	require.Zero(t, count(t, f.db, &types.UsageSeat{}, "user_id = ?", "u1"))
+	require.Zero(t, count(t, f.db, &types.MCPUserToken{}, "user_id = ?", "u1"))
+	require.Equal(t, int64(1), count(t, f.db, &types.MCPUserToken{}, "user_id = ?", "u2"))
 	require.Equal(t, int64(1), res.Removed["messages"])
 	require.Equal(t, int64(3), res.Removed["resource_bindings"], "bindings of the person's message, upload and workspace only")
 	require.Equal(t, int64(1), res.Removed["document_workspaces"])

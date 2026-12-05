@@ -18,6 +18,10 @@ func (g cappedGuard) Entitlement(context.Context, uint64, string) (*types.UsageE
 	return nil, nil
 }
 func (g cappedGuard) Enforced(context.Context) bool { return true }
+func (g cappedGuard) CheckMCPCall(context.Context, uint64, string) (*types.UsageMCPGrant, error) {
+	return &types.UsageMCPGrant{Multiplier: 1}, nil
+}
+func (g cappedGuard) MCPTokenMultiplier(context.Context) int64 { return 1 }
 func (g cappedGuard) PreviewSession(
 	context.Context, uint64, string, string, types.SessionCapMode,
 ) (*types.UsageSessionPreview, error) {

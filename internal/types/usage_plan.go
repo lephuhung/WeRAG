@@ -52,7 +52,23 @@ const (
 	UsageEnforceSettingKey = "usage.enforce"
 	// UsageEnforceDefault is usage.enforce when no SuperAdmin saved a value.
 	UsageEnforceDefault = true
+
+	// MCPTokenMultiplierSettingKey: a personal MCP call is charged its data
+	// tokens times this whole number (1 to 10), read per call so a change
+	// applies to the next one.
+	MCPTokenMultiplierSettingKey = "mcp.token_multiplier"
+	// DefaultMCPTokenMultiplier is mcp.token_multiplier when unset.
+	DefaultMCPTokenMultiplier = 2
+	// MinMCPTokenMultiplier / MaxMCPTokenMultiplier bound the setting.
+	MinMCPTokenMultiplier = 1
+	MaxMCPTokenMultiplier = 10
 )
+
+// UsageMCPGrant is what the guard lets a personal MCP call through with.
+type UsageMCPGrant struct {
+	// Multiplier is mcp.token_multiplier at the time of the check.
+	Multiplier int64
+}
 
 // UsageLimit caps one metric over one period. Limit <= 0 means unlimited.
 type UsageLimit struct {
@@ -337,6 +353,9 @@ const (
 	// session seeded with this one's summary carries on (POST
 	// /sessions/:id/continue).
 	UsageDenialSessionLimit = "session_limit"
+	// UsageDenialMCPDailyLimit: the person's charged MCP tokens today
+	// reached the plan's mcp.daily_tokens.
+	UsageDenialMCPDailyLimit = "mcp_daily_limit"
 
 	// UsagePeriodSession is the Period of a session_limit denial.
 	UsagePeriodSession = "session"

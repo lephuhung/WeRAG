@@ -112,6 +112,10 @@ type RouterParams struct {
 	MCPEndpointHandler          *handler.MCPEndpointHandler
 	MCPEndpointService          interfaces.MCPEndpointService
 	MCPServer                   *mcpserver.Server
+	MCPUserTokenService         interfaces.MCPUserTokenService
+	MCPUserTokenHandler         *handler.MCPUserTokenHandler
+	MCPConnectService           interfaces.MCPConnectService
+	MCPConnectHandler           *handler.MCPConnectHandler
 	RedisClient                 *redis.Client
 	WeKnoraCloudHandler         *handler.WeKnoraCloudHandler
 	WikiPageHandler             *handler.WikiPageHandler
@@ -163,7 +167,9 @@ func NewRouter(params RouterParams) *gin.Engine {
 			// Scripted clients that must stay out of long-term memory.
 			middleware.MemoryOptOutHeader,
 		},
-		ExposeHeaders:    []string{"Content-Length", "Content-Disposition", "Access-Control-Allow-Origin", "Mcp-Session-Id"},
+		// WWW-Authenticate: a browser MCP client reads the /mcp 401
+		// challenge to find the OAuth metadata.
+		ExposeHeaders:    []string{"Content-Length", "Content-Disposition", "Access-Control-Allow-Origin", "Mcp-Session-Id", "WWW-Authenticate"},
 		AllowCredentials: true,
 		MaxAge:           12 * time.Hour,
 	}))
@@ -220,6 +226,12 @@ func NewRouter(params RouterParams) *gin.Engine {
 	// Workspace MCP server surface (/mcp/:endpoint_id): bearer-token auth per
 	// endpoint, so it must precede the global Auth middleware.
 	RegisterMCPServerRoutes(r, params.MCPServer, params.MCPEndpointService, params.TenantService)
+	// Personal MCP tokens (/mcp): each call runs as the token's person.
+	RegisterMCPUserTokenServerRoutes(r, params.MCPServer, params.MCPUserTokenService, params.MCPConnectService,
+		params.UserService, params.TenantService, params.TenantMemberService)
+	// OAuth sign-in for /mcp: discovery, registration, token, revocation
+	// (public, rate-limited per IP).
+	RegisterMCPConnectPublicRoutes(r, params.MCPConnectHandler, params.RedisClient)
 
 	// Short-lived capability URLs for IM and other clients that cannot attach
 	// WeKnora authentication headers.
@@ -381,6 +393,8 @@ func NewRouter(params RouterParams) *gin.Engine {
 		RegisterIMChannelRoutes(v1, params.IMHandler, rbacGuards)
 		RegisterEmbedChannelRoutes(v1, params.EmbedChannelHandler, rbacGuards)
 		RegisterMCPEndpointRoutes(v1, params.MCPEndpointHandler, rbacGuards)
+		RegisterMCPUserTokenRoutes(v1, params.MCPUserTokenHandler, rbacGuards)
+		RegisterMCPConnectRoutes(v1, params.MCPConnectHandler, rbacGuards, params.RedisClient)
 		RegisterWeKnoraCloudRoutes(v1, params.WeKnoraCloudHandler, rbacGuards)
 		RegisterWikiPageRoutes(v1, params.WikiPageHandler, params.WikiCatalogueHandler, rbacGuards)
 		RegisterMemoryRoutes(v1, params.MemoryHandler, rbacGuards)

@@ -123,6 +123,10 @@ func (g *countingGuard) Entitlement(context.Context, uint64, string) (*types.Usa
 	return nil, nil
 }
 func (g *countingGuard) Enforced(context.Context) bool { return true }
+func (g *countingGuard) CheckMCPCall(context.Context, uint64, string) (*types.UsageMCPGrant, error) {
+	return &types.UsageMCPGrant{Multiplier: 1}, nil
+}
+func (g *countingGuard) MCPTokenMultiplier(context.Context) int64 { return 1 }
 func (g *countingGuard) PreviewSession(
 	context.Context, uint64, string, string, types.SessionCapMode,
 ) (*types.UsageSessionPreview, error) {

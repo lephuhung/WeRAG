@@ -17,3 +17,13 @@ test("capLines leads a Tổ chức plan with how its quota is shared", () => {
   assert.deepEqual(capLines(undefined, "pool", "tenant", t), ["pricing.capShared"]);
   assert.deepEqual(capLines({}, "pool", "user", t), []);
 });
+
+test("capLines names MCP only for a daily cap: MCP is in every plan", () => {
+  assert.deepEqual(capLines({ "mcp.daily_tokens": 200000 }, "pool", "user", t), ['pricing.capMCPDaily:{"n":"200.000"}']);
+  assert.deepEqual(capLines({}, "pool", "user", t), []);
+  assert.deepEqual(planCapsFromFeatures({ "mcp.daily_tokens": 5000 }), { "mcp.daily_tokens": 5000 });
+  // a plan stored with the retired switch: the key is not a cap
+  const stale = { "mcp.enabled": 1, "mcp.daily_tokens": 5000 };
+  assert.deepEqual(planCapsFromFeatures(stale), { "mcp.daily_tokens": 5000 });
+  assert.deepEqual(capLines(planCapsFromFeatures({ "mcp.enabled": 1 }), "pool", "user", t), []);
+});

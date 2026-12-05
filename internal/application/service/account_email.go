@@ -56,6 +56,14 @@ type AccountEmailService struct {
 	send func(ctx context.Context, cfg mailer.Config, c emailContent, to string) error
 	// security audits account events and notifies the owner (optional).
 	security *AuthSecurity
+	// mcpTokens revokes the personal MCP tokens on a reset (optional).
+	mcpTokens interfaces.MCPUserTokenRevoker
+}
+
+// UseMCPUserTokenRevoker sets where the personal MCP tokens are revoked
+// when a password is reset by mail.
+func (s *AccountEmailService) UseMCPUserTokenRevoker(r interfaces.MCPUserTokenRevoker) {
+	s.mcpTokens = r
 }
 
 // UseAuthSecurity sets where account events are audited and the owner is
@@ -315,6 +323,11 @@ func (s *AccountEmailService) ResetPassword(ctx context.Context, token, newPassw
 	if s.auth != nil {
 		if err := s.auth.RevokeTokensByUserID(ctx, user.ID); err != nil {
 			logger.Warnf(ctx, "[AccountEmail] revoke sessions of %s after reset: %v", user.ID, err)
+		}
+	}
+	if s.mcpTokens != nil {
+		if _, err := s.mcpTokens.RevokeAllForUser(ctx, user.ID); err != nil {
+			logger.Warnf(ctx, "[AccountEmail] revoke MCP tokens of %s after reset: %v", user.ID, err)
 		}
 	}
 	// the mailbox owner proved who they are: a sign-in lock is lifted

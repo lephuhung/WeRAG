@@ -247,6 +247,9 @@ func TestIsGuestChatAPI(t *testing.T) {
 		{http.MethodGet, "/api/v1/sessions/s1/sub-chats"},
 		{http.MethodPost, "/api/v1/sessions/s1/abbreviation-clarifications/r1/retry-suggestions"},
 		{http.MethodPost, "/api/v1/memory/items/i1/reject"},
+		{http.MethodGet, "/api/v1/me/mcp-tokens"},
+		{http.MethodPost, "/api/v1/me/mcp-tokens"},
+		{http.MethodDelete, "/api/v1/me/mcp-tokens/t1"},
 	}
 	no := []struct{ method, path string }{
 		{http.MethodDelete, "/api/v1/sessions/batch"},
@@ -261,6 +264,10 @@ func TestIsGuestChatAPI(t *testing.T) {
 		{http.MethodPost, "/api/v1/sessions/s1/messages/m1/export.docx"},
 		{http.MethodPost, "/api/v1/agent-chat"},
 		{http.MethodGet, "/api/v2/sessions"},
+		{http.MethodPut, "/api/v1/me/mcp-tokens/t1"},
+		{http.MethodGet, "/api/v1/me/mcp-tokens/t1"},
+		{http.MethodDelete, "/api/v1/me/mcp-tokens/"},
+		{http.MethodGet, "/api/v1/tenant/mcp-access"},
 	}
 	for _, c := range yes {
 		if !IsGuestChatAPI(c.path, c.method) {

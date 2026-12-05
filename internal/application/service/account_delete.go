@@ -621,6 +621,12 @@ func (s *AccountDeletionService) DeleteAccount(ctx context.Context, userID strin
 		{"referral_codes", "referral_codes", []string{"user_id"}, "DELETE FROM referral_codes WHERE user_id = ?", []any{userID}},
 		{"user_email_tokens", "user_email_tokens", []string{"user_id"}, "DELETE FROM user_email_tokens WHERE user_id = ?", []any{userID}},
 		{"auth_tokens", "auth_tokens", []string{"user_id"}, "DELETE FROM auth_tokens WHERE user_id = ?", []any{userID}},
+		{"mcp_user_tokens", "mcp_user_tokens", []string{"user_id"}, "DELETE FROM mcp_user_tokens WHERE user_id = ?", []any{userID}},
+		// OAuth-connected apps: tokens first (they hang off the grants)
+		{"mcp_connect_tokens", "mcp_connect_tokens", []string{"grant_id"},
+			"DELETE FROM mcp_connect_tokens WHERE grant_id IN (SELECT id FROM mcp_connect_grants WHERE user_id = ?)", []any{userID}},
+		{"mcp_connect_grants", "mcp_connect_grants", []string{"user_id"}, "DELETE FROM mcp_connect_grants WHERE user_id = ?", []any{userID}},
+		{"mcp_connect_codes", "mcp_connect_codes", []string{"user_id"}, "DELETE FROM mcp_connect_codes WHERE user_id = ?", []any{userID}},
 		{"mcp_oauth_tokens", "mcp_oauth_tokens", []string{"user_id"}, "DELETE FROM mcp_oauth_tokens WHERE user_id = ? OR user_id = ?", []any{userID, principal}},
 		{"tenant_user_env_vars", "tenant_user_env_vars", []string{"principal_type", "principal_id"},
 			"DELETE FROM tenant_user_env_vars WHERE principal_type = ? AND principal_id = ?", []any{types.PrincipalWebUser, userID}},

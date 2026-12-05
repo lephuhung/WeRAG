@@ -51,6 +51,7 @@ import { BillingPage } from "@/components/settings/billing";
 import { IconGift, ReferralPage } from "@/components/settings/referrals";
 import { ApiKeysSection } from "@/components/settings/api-keys";
 import { BrowserConnectionSettings } from "@/components/settings/browser-connection-settings";
+import { MCPConnectSettings } from "@/components/settings/mcp-connect-settings";
 import { EnvVarsSettings } from "@/components/settings/env-vars-settings";
 import { AbbreviationsSettings } from "@/components/settings/abbreviations-settings";
 import { SkillsSettings } from "@/components/settings/skills-settings";
@@ -65,6 +66,7 @@ import {
   IconChat,
   IconClose,
   IconCode,
+  IconExternal,
   IconGlobe,
   IconGraph,
   IconInfoCircle,
@@ -162,6 +164,8 @@ const GROUPS: SettingsGroup[] = [
     key: "extensions",
     labelKey: "systemNav.extensions",
     items: [
+      // every signed-in person, Guests included: their own MCP tokens
+      { key: "mcp-connect", labelKey: "settingsNav.mcpConnect", fallback: "Connect an agent (MCP)", icon: IconExternal, minRole: "guest", render: () => <MCPConnectSettings />, route: `${E}/mcp-connect` },
       { key: "browserconnection", labelKey: "systemNav.browserconnection", fallback: "Browser connection", icon: IconGlobe, render: () => <BrowserConnectionSettings />, route: `${E}/browserconnection` },
       { key: "envvars", labelKey: "settingsNav.envvars", fallback: "Environment variables", icon: IconCode, minRole: "system", render: () => <EnvVarsSettings />, route: `${E}/envvars` },
       { key: "abbreviations", labelKey: "settingsNav.abbreviations", fallback: "Abbreviations", icon: IconBook, render: () => <AbbreviationsSettings />, route: `${E}/abbreviations` },

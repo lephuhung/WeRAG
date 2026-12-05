@@ -322,6 +322,7 @@ const FEATURE_FIELDS: { key: PlanFeatureKey; label: LocaleKey; hint: LocaleKey }
   { key: "context.history_tokens", label: "usg.feat.historyTokens", hint: "usg.feat.historyTokensHint" },
   { key: "session.max_turns", label: "usg.feat.sessionMaxTurns", hint: "usg.feat.sessionMaxTurnsHint" },
   { key: "session.max_tokens", label: "usg.feat.sessionMaxTokens", hint: "usg.feat.sessionMaxTokensHint" },
+  { key: "mcp.daily_tokens", label: "usg.feat.mcpDailyTokens", hint: "usg.feat.mcpDailyTokensHint" },
 ];
 
 function FeaturesEditor({

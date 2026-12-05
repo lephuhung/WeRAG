@@ -96,6 +96,14 @@ type Tenant struct {
 	MemoryConfig *MemoryConfig `yaml:"memory_config" json:"memory_config" gorm:"type:jsonb"`
 	// API principal config: controls how X-API-Key requests map to terminal principals.
 	APIPrincipalConfig *APIPrincipalConfig `yaml:"api_principal_config" json:"-" gorm:"type:jsonb"`
+	// MCPMemberKBAccess lets members read this organization's knowledge
+	// bases through their personal MCP tokens (default off: public KBs
+	// only). Read-only for GORM (->): no generic tenant create, update or
+	// save may write it, since a struct loaded while it was on and saved
+	// after an Admin switched it off would write the stale true back and
+	// re-expose the organization's KBs. Only the MCP access setting writes
+	// it, through Table("tenants").
+	MCPMemberKBAccess bool `yaml:"mcp_member_kb_access" json:"mcp_member_kb_access" gorm:"->;column:mcp_member_kb_access;not null;default:false"`
 	// Creation time
 	CreatedAt time.Time `yaml:"created_at"          json:"created_at"`
 	// Last updated time

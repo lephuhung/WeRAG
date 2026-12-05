@@ -29,6 +29,7 @@ export default function robots(): MetadataRoute.Robots {
           "/revert-email",
           "/extension-login",
           "/word-login",
+          "/oauth/",
         ],
       },
     ],

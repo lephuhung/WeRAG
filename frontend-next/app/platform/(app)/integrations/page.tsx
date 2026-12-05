@@ -2,7 +2,7 @@
  * Settings section that configures it (the Vue landing pages and the weknora
  * CLI were removed in October 2026). A card the user may not open is hidden,
  * using the same role rule as the Settings modal. The tenant MCP-endpoint
- * API has no UI yet, so it has no card. */
+ * API has no UI yet; personal MCP tokens have theirs ("mcp-connect"). */
 "use client";
 
 import { useT } from "@/lib/i18n";
@@ -20,6 +20,7 @@ type Card = {
 };
 
 const CARDS: Card[] = [
+  { section: "mcp-connect", minRole: "guest", labelEn: "Connect an agent (MCP)", labelVi: "Kết nối agent (MCP)", descEn: "Let Claude Code, Cursor, VS Code or Claude look things up in your knowledge bases.", descVi: "Cho Claude Code, Cursor, VS Code hay Claude tra cứu kho tri thức của bạn." },
   { section: "browserconnection", minRole: "member", labelEn: "Chrome extension", labelVi: "Tiện ích Chrome", descEn: "Ask your knowledge bases from any page.", descVi: "Hỏi kho tri thức ngay trên mọi trang web." },
   { section: "skills", minRole: "system", labelEn: "Claw skills", labelVi: "Kỹ năng Claw", descEn: "Publish skills the agent sandbox can install.", descVi: "Công bố kỹ năng để sandbox cài đặt." },
   { section: "imchannels", minRole: "system", labelEn: "Instant messaging", labelVi: "Tin nhắn tức thời", descEn: "Bring the agent into IM channels.", descVi: "Đưa trợ lý vào các kênh tin nhắn." },

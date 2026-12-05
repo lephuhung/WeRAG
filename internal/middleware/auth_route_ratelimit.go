@@ -41,6 +41,16 @@ var (
 	AuthRefreshRateLimit = AuthRouteLimit{Name: "refresh", Max: 120, Window: time.Minute}
 	// An add-in polls every 3 s (20 a minute) while one person approves.
 	AuthDevicePollRateLimit = AuthRouteLimit{Name: "device_poll", Max: 120, Window: time.Minute}
+	// MCP sign-in (OAuth): a client registers once per connection, but
+	// hosted clients (Claude.ai, ChatGPT) register every user's connection
+	// from a few shared server addresses, so registration gets 120/hour
+	// (unused registrations are pruned after 7 days anyway); the
+	// token endpoint sees one exchange per sign-in plus one refresh an
+	// hour per connected app; the consent page a few calls per sign-in.
+	OAuthRegisterRateLimit  = AuthRouteLimit{Name: "oauth_register", Max: 120, Window: time.Hour}
+	OAuthTokenRateLimit     = AuthRouteLimit{Name: "oauth_token", Max: 60, Window: time.Minute}
+	OAuthRevokeRateLimit    = AuthRouteLimit{Name: "oauth_revoke", Max: 60, Window: time.Minute}
+	OAuthAuthorizeRateLimit = AuthRouteLimit{Name: "oauth_authorize", Max: 60, Window: time.Minute}
 )
 
 const authRouteRateKeyPrefix = "auth:ratelimit:"

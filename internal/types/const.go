@@ -92,6 +92,9 @@ const (
 	// request context of a call arriving on the organization MCP server surface.
 	// Declared here for the same reason as EmbedChannelContextKey.
 	MCPEndpointContextKey ContextKey = "MCPEndpoint"
+	// MCPUserTokenContextKey stores the authenticated *MCPUserToken of a call
+	// on the personal /mcp surface (who to meter: token, user, organization).
+	MCPUserTokenContextKey ContextKey = "MCPUserToken"
 	// LangfuseTraceContextKey carries the active Langfuse *Trace across the
 	// request lifecycle. Defined here (not inside the langfuse package) so
 	// that logger.CloneContext can preserve it without importing langfuse.

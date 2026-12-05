@@ -43,8 +43,10 @@ func (h *MeUsageHandler) Get(c *gin.Context) {
 		c.Error(apperrors.NewInternalServerError("Failed to load usage").WithDetails(err.Error()))
 		return
 	}
+	summary.MCPTokenMultiplier = types.DefaultMCPTokenMultiplier
 	if h.guard != nil {
 		summary.Enforced = h.guard.Enforced(ctx)
+		summary.MCPTokenMultiplier = h.guard.MCPTokenMultiplier(ctx)
 		ent, err := h.guard.Entitlement(ctx, tenantID, userID)
 		if err != nil {
 			c.Error(apperrors.NewInternalServerError("Failed to load usage package").WithDetails(err.Error()))

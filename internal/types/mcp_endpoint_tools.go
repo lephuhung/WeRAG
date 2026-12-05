@@ -128,6 +128,36 @@ func DefaultMCPEndpointTools() []string {
 	return out
 }
 
+// mcpPersonalTools is what a personal token (/mcp) may list and call: the
+// agent retrieves only — no ask (our LLM), no wiki, no writes, no legal
+// audit/feed tools.
+var mcpPersonalTools = []string{
+	MCPEndpointToolListKnowledgeBases,
+	MCPEndpointToolSearchKnowledge,
+	MCPEndpointToolGrepChunks,
+	MCPEndpointToolListDocuments,
+	MCPEndpointToolReadDocument,
+	MCPEndpointToolLegalCheckStatus,
+	MCPEndpointToolLegalFindRelated,
+	MCPEndpointToolLegalCatalogSearch,
+}
+
+// MCPPersonalTools returns a copy of the personal-token tool set.
+func MCPPersonalTools() []string {
+	return append([]string(nil), mcpPersonalTools...)
+}
+
+// IsMCPPersonalTool reports whether a personal token may use name.
+func IsMCPPersonalTool(name string) bool {
+	name = strings.TrimSpace(name)
+	for _, t := range mcpPersonalTools {
+		if t == name {
+			return true
+		}
+	}
+	return false
+}
+
 // LookupMCPEndpointTool returns the catalog entry for name.
 func LookupMCPEndpointTool(name string) (MCPEndpointToolDefinition, bool) {
 	name = strings.TrimSpace(name)

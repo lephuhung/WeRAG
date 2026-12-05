@@ -32,6 +32,12 @@ export interface UsagePeriodTotals {
    * only: it is the operator's spend, not the tenant's consumption.
    */
   cost_micro_vnd?: number;
+  /** Personal MCP calls (outside agents): the share of `tokens` they were
+   * charged (data × mcp_token_multiplier), the raw size of what they
+   * returned, and how many there were. */
+  mcp_charged_tokens?: number;
+  mcp_data_tokens?: number;
+  mcp_calls?: number;
 }
 
 /** Every workspace summed — mirrors types.UsageStats. */
@@ -84,6 +90,8 @@ export interface UsageEntitlement {
   not_started?: boolean;
   starts_at?: string | null;
   limits: UsageLimitStatus[];
+  /** The plan's known feature keys (per-turn/session caps, MCP daily cap). */
+  features?: PlanCaps;
   /** The Tổ chức package that lapsed while the caller's own package stands in. */
   lapsed_tenant?: { subscription_id: string; plan_id: string; plan_name: string; ends_at?: string | null; not_started?: boolean } | null;
 }
@@ -96,6 +104,8 @@ export interface UsageSummary {
   tenant?: UsageScopeSummary;
   enforced: boolean;
   entitlement?: UsageEntitlement | null;
+  /** mcp.token_multiplier: a personal MCP call is charged its data tokens × this. */
+  mcp_token_multiplier?: number;
 }
 
 /** GET /api/v1/me/usage */

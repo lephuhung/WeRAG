@@ -146,6 +146,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewCustomAgentRepository))
 	must(container.Provide(repository.NewEmbedChannelRepository))
 	must(container.Provide(repository.NewMCPEndpointRepository))
+	must(container.Provide(repository.NewMCPUserTokenRepository))
+	must(container.Provide(repository.NewMCPConnectRepository))
 	must(container.Provide(repository.NewUserResourceFavoriteRepository))
 	must(container.Provide(service.NewWebSearchStateService))
 	must(container.Provide(repository.NewWikiPageRepository))
@@ -353,6 +355,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewEmbedChannelService))
 	must(container.Provide(service.NewMCPEndpointService))
 	must(container.Provide(mcpserver.NewServer))
+	must(container.Provide(service.NewMCPUserTokenService))
+	must(container.Provide(service.NewMCPConnectService))
 
 	// Web search service (needed by AgentService)
 	logger.Debugf(ctx, "[Container] Registering web search registry and providers...")
@@ -730,6 +734,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewIMHandler))
 	must(container.Provide(handler.NewEmbedChannelHandler))
 	must(container.Provide(handler.NewMCPEndpointHandler))
+	must(container.Provide(handler.NewMCPUserTokenHandler))
+	must(container.Provide(handler.NewMCPConnectHandler))
 	must(container.Provide(handler.NewWeKnoraCloudHandler))
 	logger.Debugf(ctx, "[Container] HTTP handlers registered")
 
@@ -797,6 +803,24 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		feed.Reviews = reviews
 		mcpServer.SetLegalFeed(feed, requests)
 		mcpServer.SetLegalDrafts(drafts)
+	}))
+	// personal MCP tokens and OAuth-connected apps: last use on the MCP
+	// server; both revoked with the sessions on a password change/reset
+	// (never on logout) and their calls charged to the person's usage package
+	must(container.Invoke(func(srv *mcpserver.Server, tokens interfaces.MCPUserTokenService,
+		connect interfaces.MCPConnectService,
+		users interfaces.UserService, mail *service.AccountEmailService, meter interfaces.UsageMeter,
+	) {
+		srv.SetUserTokens(tokens)
+		srv.SetConnectGrants(connect)
+		srv.SetUsageMeter(meter)
+		revokers := service.MCPUserTokenRevokers{tokens, connect}
+		if u, ok := users.(interface {
+			SetMCPUserTokenRevoker(interfaces.MCPUserTokenRevoker)
+		}); ok {
+			u.SetMCPUserTokenRevoker(revokers)
+		}
+		mail.UseMCPUserTokenRevoker(revokers)
 	}))
 	// the SuperAdmins' review-queue digests; needs SessionService, so after
 	// the chat pipeline block like the legal wiring above
