@@ -4,10 +4,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  MCP_PERSONAL_TOOLS,
+  agentConnectPrompt,
   claudeCodeCommand,
   claudeCodeSignInCommand,
   cursorConfig,
   mcpBearer,
+  mcpCheckCommand,
   mcpEndpointURL,
   mcpPackageStatus,
   mcpTokenHint,
@@ -47,6 +50,56 @@ describe("snippets", () => {
 
   it("shows a stored token by its hint", () => {
     assert.equal(mcpTokenHint("mcpu_ab12"), "mcpu_ab12…");
+  });
+});
+
+describe("agent message", () => {
+  const RULES = "When you need information from WeRAG:\n- Start with list_knowledge_bases.";
+  const TOKEN = "mcpu_test_0123456789";
+  const commands = (token?: string | null) => [
+    claudeCodeCommand(URL, token),
+    cursorConfig(URL, token),
+    vscodeConfig(URL, token),
+    mcpCheckCommand(URL, token),
+  ];
+
+  it("lists the eight personal tools", () => {
+    assert.equal(MCP_PERSONAL_TOOLS.length, 8);
+  });
+
+  for (const locale of ["en", "vi"] as const) {
+    it(`carries the token, the client snippets and the checks (${locale})`, () => {
+      const p = agentConnectPrompt({ url: URL, token: TOKEN, locale, rules: RULES });
+      assert.ok(p.includes(URL));
+      assert.ok(p.includes(`Authorization: Bearer ${TOKEN}`));
+      assert.ok(p.includes("Streamable HTTP"));
+      for (const c of commands(TOKEN)) assert.ok(p.includes(c), c);
+      for (const name of MCP_PERSONAL_TOOLS) assert.ok(p.includes(name), name);
+      assert.ok(p.includes(MCP_PERSONAL_TOOLS.join(", ")));
+      assert.ok(p.includes(`'{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`));
+      assert.ok(p.includes("-H 'Accept: application/json, text/event-stream'"));
+      assert.ok(p.includes(RULES));
+      assert.ok(!p.includes("<token>"));
+    });
+
+    it(`keeps the placeholder without a token (${locale})`, () => {
+      for (const token of [null, undefined, ""]) {
+        const p = agentConnectPrompt({ url: URL, token, locale, rules: RULES });
+        assert.ok(p.includes("Bearer <token>"));
+        for (const c of commands(token)) assert.ok(p.includes(c), c);
+        assert.ok(!/Bearer (undefined|null)\b/.test(p));
+      }
+    });
+  }
+
+  it("writes the same commands in both locales", () => {
+    const fences = (p: string) => p.match(/```[a-z]*\n[\s\S]*?\n```/g) ?? [];
+    for (const token of [TOKEN, null]) {
+      const en = fences(agentConnectPrompt({ url: URL, token, locale: "en", rules: RULES }));
+      const vi = fences(agentConnectPrompt({ url: URL, token, locale: "vi", rules: RULES }));
+      assert.equal(en.length, 4);
+      assert.deepEqual(vi, en);
+    }
   });
 });
 

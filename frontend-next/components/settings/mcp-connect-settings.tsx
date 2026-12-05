@@ -33,6 +33,7 @@ import {
 } from "@/lib/api/mcp-connections";
 import {
   MCP_TOKEN_EXPIRY_DAYS,
+  agentConnectPrompt,
   claudeCodeCommand,
   claudeCodeSignInCommand,
   cursorConfig,
@@ -56,7 +57,7 @@ import { Notice } from "@/components/settings/notice";
 import { SectionHeader } from "@/components/settings/section-header";
 import { TabStrip } from "@/components/settings/tab-strip";
 
-type ClientTab = "claude-code" | "cursor" | "vscode" | "claude" | "chatgpt";
+type ClientTab = "agent" | "claude-code" | "cursor" | "vscode" | "claude" | "chatgpt";
 type Method = "signin" | "token";
 
 const REASON_KEYS: Record<Exclude<MCPPackageReason, "ok">, LocaleKey> = {
@@ -136,6 +137,9 @@ export function MCPConnectSettings() {
     try {
       const tok = await createMyMCPToken(trimmed, Number(expiry));
       setCreated(tok);
+      // show the paste-to-agent message for the token just made
+      setMethod("token");
+      setTab("agent");
       setName("");
       setTokens(await listMyMCPTokens());
     } catch (e) {
@@ -194,14 +198,19 @@ export function MCPConnectSettings() {
 
   const chooseMethod = (m: Method) => {
     setMethod(m);
-    // each method lists its own clients; keep the tab when both have it
-    if (m === "signin" && (tab === "cursor" || tab === "vscode")) setTab("claude-code");
-    if (m === "token" && tab === "chatgpt") setTab("claude-code");
+    // each method lists its own clients; the token method opens on the
+    // paste-to-agent message, sign-in has no token to paste
+    if (m === "signin" && (tab === "agent" || tab === "cursor" || tab === "vscode")) setTab("claude-code");
+    if (m === "token" && (method !== "token" || tab === "chatgpt")) setTab("agent");
   };
 
   const copy = async (text: string) => {
     if (await copyToClipboard(text)) toast.success(t("mcpc.copied"));
   };
+
+  // Built on render only: the real token never leaves component state.
+  const agentPrompt = (tok: string | null) =>
+    agentConnectPrompt({ url, token: tok, locale, rules: t("mcpc.rulesText") });
 
   const snippet =
     tab === "claude-code"
@@ -346,6 +355,7 @@ export function MCPConnectSettings() {
                 </button>
               </div>
               <p className="caption font-medium text-warning">{t("mcpc.newTokenOnce")}</p>
+              <AgentPromptBlock text={agentPrompt(created.token)} onCopy={copy} />
               <button type="button" className="btn btn-tertiary btn-sm" onClick={() => setCreated(null)}>
                 {t("mcpc.newTokenHide")}
               </button>
@@ -507,7 +517,13 @@ export function MCPConnectSettings() {
             ]}
           />
           <p className="caption text-muted">
-            {method === "signin" ? t("mcpc.signInPublic") : token ? t("mcpc.guideWithToken") : t("mcpc.guidePlaceholder")}
+            {method === "signin"
+              ? t("mcpc.signInPublic")
+              : token
+                ? t("mcpc.guideWithToken")
+                : tab === "agent"
+                  ? t("mcpc.agentPlaceholder")
+                  : t("mcpc.guidePlaceholder")}
           </p>
           <TabStrip<ClientTab>
             ariaLabel={t("mcpc.guideTitle")}
@@ -521,6 +537,7 @@ export function MCPConnectSettings() {
                     { id: "chatgpt", label: t("mcpc.tabChatGPT") },
                   ]
                 : [
+                    { id: "agent", label: t("mcpc.tabAgent") },
                     { id: "claude-code", label: "Claude Code" },
                     { id: "cursor", label: "Cursor" },
                     { id: "vscode", label: "VS Code" },
@@ -541,6 +558,11 @@ export function MCPConnectSettings() {
                   <CopyRow label={t("mcpc.claudeUrl")} value={url} onCopy={copy} />
                 </>
               )}
+            </div>
+          ) : tab === "agent" ? (
+            <div className="space-y-2 text-[14px] leading-relaxed text-body">
+              <p>{t("mcpc.agentDesc")}</p>
+              <AgentPromptBlock text={agentPrompt(token)} onCopy={copy} />
             </div>
           ) : tab === "claude" ? (
             <div className="space-y-2 text-[14px] leading-relaxed text-body">
@@ -594,6 +616,32 @@ function CodeBlock({
       <button type="button" className="btn btn-outline btn-sm absolute right-2 top-2" onClick={() => onCopy(text)}>
         {copyLabel}
       </button>
+    </div>
+  );
+}
+
+/** The paste-to-agent message: one primary copy action, a warning, and the
+ * text folded away until asked for. */
+function AgentPromptBlock({ text, onCopy }: { text: string; onCopy: (s: string) => void }) {
+  const { t } = useT();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className="btn btn-primary btn-sm" onClick={() => onCopy(text)}>
+          {t("mcpc.agentCopy")}
+        </button>
+        <button
+          type="button"
+          className="btn btn-tertiary btn-sm"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+        >
+          {open ? t("mcpc.agentHide") : t("mcpc.agentShow")}
+        </button>
+      </div>
+      <p className="caption text-warning">{t("mcpc.agentWarn")}</p>
+      {open && <CodeBlock text={text} onCopy={onCopy} copyLabel={t("common.copy")} wrap />}
     </div>
   );
 }
