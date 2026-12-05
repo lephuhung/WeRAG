@@ -257,7 +257,11 @@ function DraftCells({
             {d.title}
           </div>
         )}
-        {d.pdf_file_name && <div className="caption mt-0.5 truncate text-muted">{d.pdf_file_name}</div>}
+        {d.pdf_file_name && (
+          <div className="caption mt-0.5 line-clamp-1 break-all text-muted" title={d.pdf_file_name}>
+            {d.pdf_file_name}
+          </div>
+        )}
         {d.source_meta?.review_note && (
           <div className="caption mt-0.5 line-clamp-2 text-warning" title={d.source_meta.review_note}>
             {t("ldraft.review.feedNote", { note: d.source_meta.review_note })}

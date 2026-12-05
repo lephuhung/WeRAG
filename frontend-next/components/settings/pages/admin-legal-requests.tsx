@@ -368,7 +368,11 @@ function RequestCells({
             {title}
           </div>
         )}
-        {doc?.issuer && <div className="caption mt-0.5 truncate text-muted">{doc.issuer}</div>}
+        {doc?.issuer && (
+          <div className="caption mt-0.5 line-clamp-1 text-muted" title={doc.issuer}>
+            {doc.issuer}
+          </div>
+        )}
         {doc?.url && (
           <a
             href={doc.url}
