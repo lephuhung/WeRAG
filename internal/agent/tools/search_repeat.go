@@ -59,6 +59,36 @@ type searchHistory struct {
 	// pinned are the chunk ids kept for a named document this turn: a later
 	// search of the turn does not show them again.
 	pinned map[string]bool
+	// probed holds, by number key, whether this turn's probe search found
+	// the named document (probedMessageID is the turn it belongs to).
+	probed          map[string]bool
+	probedMessageID string
+}
+
+// probeVerdict returns what an earlier call of this turn's probe found for
+// a number key.
+func (h *searchHistory) probeVerdict(messageID, key string) (found, ok bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if messageID == "" || h.probedMessageID != messageID {
+		return false, false
+	}
+	found, ok = h.probed[key]
+	return found, ok
+}
+
+// markProbed records a probe verdict; a new message id starts over.
+func (h *searchHistory) markProbed(messageID, key string, found bool) {
+	if messageID == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.probedMessageID != messageID || h.probed == nil {
+		h.probedMessageID = messageID
+		h.probed = map[string]bool{}
+	}
+	h.probed[key] = found
 }
 
 // pinnedBefore reports which of ids an earlier call of this turn pinned.

@@ -171,8 +171,13 @@ func (s *Server) runSearchKnowledgeWithFilter(
 	tool := tools.NewSearchKnowledgeTool(
 		s.kbService, s.knowledgeService, s.chunkService, searchTargetsFor(kbs), nil, s.cfg,
 	).WithAbbreviationService(s.abbreviationService)
+	if s.legalCatalogService != nil {
+		tool.WithNamedLegalOnly(s.legalCatalogService)
+	}
 	if pattern != nil {
 		tool.WithPatternFilter(pattern)
+		// the numbers the pattern names, which the keyword terms split up
+		tool.WithNamedLegalSource(strings.ReplaceAll(pattern.String(), `\`, ""))
 	}
 	callArgs := map[string]any{
 		"query":              query,

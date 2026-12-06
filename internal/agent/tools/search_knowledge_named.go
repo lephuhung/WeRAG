@@ -44,7 +44,7 @@ type namedLegalDoc struct {
 
 // namedLegalMissing is a named document whose text the rows lack.
 type namedLegalMissing struct {
-	key, note string
+	key, number, note string
 }
 
 // namedLegalPlan is what the named numbers resolved to.
@@ -58,6 +58,10 @@ type namedLegalPlan struct {
 	notes     []string
 	missing   []namedLegalMissing
 	wholeOnly bool
+	// siblings counts, by number key, the catalogue documents the number
+	// resolved to: with more than one, a row bearing the number may be a
+	// sibling, so the number alone proves nothing about a missing one.
+	siblings map[string]int
 }
 
 func (p *namedLegalPlan) holds(knowledgeID string) bool {
@@ -140,7 +144,7 @@ func (t *SearchKnowledgeTool) planNamedLegal(
 			copyOf[c.Document.ID] = c
 		}
 	}
-	plan := &namedLegalPlan{wholeOnly: wholeOnly}
+	plan := &namedLegalPlan{wholeOnly: wholeOnly, siblings: map[string]int{}}
 	for _, n := range numbers {
 		key := vietnamese_legal.CatalogNumberKey(n)
 		docs := byKey[key]
@@ -164,22 +168,38 @@ func (t *SearchKnowledgeTool) planNamedLegal(
 		if len(live) > 0 {
 			docs = live
 		}
+		// counted before the type and in-force filters: an expired or other-type
+		// document bearing the number may be the row that bears it
+		plan.siblings[key] = distinctLegalDocuments(byKey[key])
 		switch {
 		case len(docs) == 0:
 			continue // not catalogued: the legal request gate speaks for it
 		case len(docs) > namedLegalMaxDocs:
 			plan.notes = append(plan.notes, fmt.Sprintf("- %s: danh mục có %d văn bản cùng số hiệu này; "+
-				"chưa xác định được văn bản nào (cần thêm loại văn bản, cơ quan ban hành hoặc năm).", n, len(docs)))
+				"chưa xác định được văn bản nào (cần thêm loại văn bản, cơ quan ban hành hoặc năm); "+
+				"chỉ dùng một kết quả mang số hiệu này khi cơ quan ban hành khớp câu hỏi, "+
+				"không suy ra nội dung từ văn bản khác.", n, len(docs)))
 			continue
+		}
+		var withCopy, noted []*types.LegalDocument
+		for _, d := range docs {
+			if copyOf[d.ID].KnowledgeID != "" {
+				withCopy = append(withCopy, d)
+			}
 		}
 		for _, d := range docs {
 			c := copyOf[d.ID]
+			if c.KnowledgeID == "" && (sameAsAnyLegalDocument(d, withCopy) || sameAsAnyLegalDocument(d, noted)) {
+				continue // another catalogue row of the same document is held or already noted
+			}
 			if c.KnowledgeID == "" {
-				reason := "kho đang tìm không có toàn văn văn bản này"
+				noted = append(noted, d)
+				reason := namedLegalOutOfScope
 				if strings.HasPrefix(strings.TrimSpace(d.Status), legalExpiredStatus) {
-					reason = "đã hết hiệu lực toàn bộ; toàn văn không còn được giữ trong kho"
+					reason = "đã hết hiệu lực toàn bộ; toàn văn không còn được giữ trong kho; " +
+						"không suy ra nội dung của nó từ văn bản khác"
 				}
-				plan.missing = append(plan.missing, namedLegalMissing{key: key, note: fmt.Sprintf("- %s (%s): %s.",
+				plan.missing = append(plan.missing, namedLegalMissing{key: key, number: d.DocumentNumber, note: fmt.Sprintf("- %s (%s): %s.",
 					legalDocLabel(d), legalOr(d.Status, "chưa rõ tình trạng"), reason)})
 				continue
 			}
@@ -213,6 +233,67 @@ func (t *SearchKnowledgeTool) planNamedLegal(
 		return nil
 	}
 	return plan
+}
+
+// sameLegalDocument reports whether two catalogue rows of one number are
+// the same document entered twice (a manual row beside the vbpl one, a
+// provisional feed row): same document type, the same issuer ignoring
+// case ("QUỐC HỘI" / "Quốc hội") and the same issue date. An empty issuer
+// does not tell them apart; a missing date does not either, but only
+// between rows of different sources (one source does not enter a document
+// twice, while it does list same-number documents of other years, as the
+// VBHN do). Differently spelled issuers count as two documents, which
+// keeps the note (the safe side).
+func sameLegalDocument(a, b *types.LegalDocument) bool {
+	if a == nil || b == nil || !strings.EqualFold(strings.TrimSpace(a.DocType), strings.TrimSpace(b.DocType)) {
+		return false
+	}
+	ia, ib := strings.TrimSpace(a.Issuer), strings.TrimSpace(b.Issuer)
+	if ia != "" && ib != "" && !strings.EqualFold(ia, ib) {
+		return false
+	}
+	if a.IssuedOn == nil || b.IssuedOn == nil {
+		return a.Source != b.Source
+	}
+	return a.IssuedOn.Format("2006-01-02") == b.IssuedOn.Format("2006-01-02")
+}
+
+func sameAsAnyLegalDocument(d *types.LegalDocument, others []*types.LegalDocument) bool {
+	for _, o := range others {
+		if o != nil && o.ID != d.ID && sameLegalDocument(d, o) {
+			return true
+		}
+	}
+	return false
+}
+
+// distinctLegalDocuments counts the documents among catalogue rows of one
+// number, rows of the same document (sameLegalDocument) counted once. Rows
+// with both an issuer and a date lead the groups, so a vaguer row joins a
+// group rather than gathering rows that differ from each other, whatever
+// order the catalogue returned them in.
+func distinctLegalDocuments(docs []*types.LegalDocument) int {
+	ordered := append([]*types.LegalDocument(nil), docs...)
+	sort.SliceStable(ordered, func(i, j int) bool { return legalRowDetail(ordered[i]) > legalRowDetail(ordered[j]) })
+	var groups []*types.LegalDocument
+	for _, d := range ordered {
+		if !sameAsAnyLegalDocument(d, groups) {
+			groups = append(groups, d)
+		}
+	}
+	return len(groups)
+}
+
+// legalRowDetail counts the identifying fields a catalogue row has.
+func legalRowDetail(d *types.LegalDocument) int {
+	n := 0
+	if d != nil && strings.TrimSpace(d.Issuer) != "" {
+		n++
+	}
+	if d != nil && d.IssuedOn != nil {
+		n++
+	}
+	return n
 }
 
 // capCandidates keeps a named document's best rows only, so its scoped
@@ -416,34 +497,182 @@ func namedChunkResult(c *types.Chunk, k *types.Knowledge) *types.SearchResult {
 	}
 }
 
-// namedLegalNote is the result note on named documents not kept. "Not
-// held" is said only when the search covered whole bases and no row carries
-// that number: a narrowed search, or a tenant's own copy without a
-// catalogue id, may hold the document all the same.
-func namedLegalNote(p *namedLegalPlan, rows []*searchResultWithMeta) string {
+// namedLegalOutOfScope is said of a catalogued document whose text none of
+// the searched bases holds: the caller may read only the catalogue entry.
+// It names no reason (another organization's base, or no text anywhere), so
+// it reveals nothing beyond the public catalogue.
+const namedLegalOutOfScope = "nội dung văn bản này chưa nằm trong phạm vi đang tra cứu, chỉ có thông tin danh mục; " +
+	"không suy ra nội dung của nó từ văn bản khác"
+
+// namedLegalHeadChunks is how many leading chunks of a returned document
+// are read for its số hiệu ("Số: 02/2026/NQ-HĐND" sits in the header), and
+// namedLegalHeadDocs how many returned documents are read so.
+const (
+	namedLegalHeadChunks = 2
+	namedLegalHeadDocs   = 8
+)
+
+// namedLegalProbeTopK bounds the rows of the probe search for a number.
+const namedLegalProbeTopK = 10
+
+// namedLegalProbe reports whether one search of the covered bases for a
+// named number finds that document (key is its number key); nil means no
+// probe.
+type namedLegalProbe func(key, number string) bool
+
+// namedLegalNote is the result note on the named numbers. Ambiguous ones
+// are always listed. A missing document is said to be outside the searched
+// scope only when the search covered whole bases, no pattern filter ran
+// (grep may have dropped the very document's rows) and no document found
+// is that document — first among the returned rows, then among the rows of
+// one probe search for its number (run only then). A found document is it
+// by its catalogue number (metadata doc_number) or, without one (a
+// tenant's own upload), by the "Số: …" line of its header; a row that
+// merely cites the number does not count, and when the number names more
+// than one catalogue document the number alone counts for none of them.
+func (t *SearchKnowledgeTool) namedLegalNote(
+	ctx context.Context, p *namedLegalPlan, rows []*searchResultWithMeta, probe namedLegalProbe,
+) string {
 	if p == nil {
 		return ""
 	}
-	lines := append([]string{}, p.notes...)
-	if p.wholeOnly {
-		inRows := map[string]bool{}
-		for _, r := range rows {
-			if r != nil && r.SearchResult != nil {
-				if n := r.Metadata["doc_number"]; n != "" {
-					inRows[vietnamese_legal.CatalogNumberKey(n)] = true
+	var missing []string
+	if p.wholeOnly && t.patternFilter == nil && len(p.missing) > 0 {
+		unsure := p.missing
+		if found := t.documentNumbersIn(ctx, rows); len(found) > 0 {
+			unsure = p.stillMissing(unsure, found)
+		}
+		if probe != nil {
+			probed := 0
+			var left []namedLegalMissing
+			for _, m := range unsure {
+				if probed < namedLegalMaxNumbers && p.siblings[m.key] <= 1 {
+					probed++
+					if probe(m.key, m.number) {
+						continue
+					}
 				}
+				left = append(left, m)
 			}
+			unsure = left
 		}
-		for _, m := range p.missing {
-			if !inRows[m.key] {
-				lines = append(lines, m.note)
+		for _, m := range unsure {
+			missing = append(missing, m.note)
+		}
+	}
+	var parts []string
+	if len(p.notes) > 0 {
+		parts = append(parts, "Số hiệu câu hỏi nêu trùng nhiều văn bản trong danh mục:\n"+strings.Join(p.notes, "\n"))
+	}
+	if len(missing) > 0 {
+		parts = append(parts, "Văn bản câu hỏi nêu đích danh nhưng không có trong kết quả:\n"+strings.Join(missing, "\n"))
+	}
+	return strings.Join(parts, "\n")
+}
+
+// stillMissing drops the missing documents whose number found holds,
+// unless the number names more than one catalogue document.
+func (p *namedLegalPlan) stillMissing(missing []namedLegalMissing, found map[string]bool) []namedLegalMissing {
+	var out []namedLegalMissing
+	for _, m := range missing {
+		if found[m.key] && p.siblings[m.key] <= 1 {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// documentNumbersIn returns the number keys of the documents among rows:
+// a row's catalogue number, else the "Số:" line of its document's header.
+func (t *SearchKnowledgeTool) documentNumbersIn(ctx context.Context, rows []*searchResultWithMeta) map[string]bool {
+	found := map[string]bool{}
+	var unlinked []*searchResultWithMeta
+	for _, r := range rows {
+		if r == nil || r.SearchResult == nil {
+			continue
+		}
+		if n := r.Metadata["doc_number"]; n != "" {
+			found[vietnamese_legal.CatalogNumberKey(n)] = true
+		} else {
+			unlinked = append(unlinked, r)
+		}
+	}
+	for _, text := range t.returnedDocumentHeads(ctx, unlinked) {
+		for _, n := range headerDocumentNumbers(text) {
+			found[vietnamese_legal.CatalogNumberKey(n)] = true
+		}
+	}
+	return found
+}
+
+// headerSoRe is the "Số:" label of a document header, before its own số
+// hiệu ("Số: 02/2026/NQ-HĐND"): with its colon, or — capitalised, alone at
+// a line start — when OCR lost the colon. "Nghị quyết số 02/2026/…" in a
+// sentence (a citation, even wrapped onto a new line) has neither.
+var headerSoRe = regexp.MustCompile(`(?:(?:^|[^\p{L}])(?i:số)\s*:|(?:^|\n)[ \t]*(?:Số|SỐ)\.?[ \t])`)
+
+// headerNumberSpaceRe is a space OCR or typing put around a separator of
+// a số hiệu ("02 /2026/NQ - HĐND"); spaces elsewhere are kept, so the
+// number still ends where the header text starts.
+var headerNumberSpaceRe = regexp.MustCompile(`\s*([/\-–—‐])\s*`)
+
+// headerDocumentNumbers returns the numbers written right after a "Số:"
+// label in text, look-alike letters (OCR "Ð") folded first.
+func headerDocumentNumbers(text string) []string {
+	text = vietnamese_legal.FoldNumberLookalikes(text)
+	var out []string
+	for _, loc := range headerSoRe.FindAllStringIndex(text, -1) {
+		rest := strings.TrimLeft(text[loc[1]:], " \t\r\n\u00a0*|")
+		if len(rest) > 64 {
+			rest = rest[:64]
+		}
+		rest = headerNumberSpaceRe.ReplaceAllString(rest, "$1")
+		if n := vietnamese_legal.FindDocumentNumbers(rest); len(n) > 0 && strings.HasPrefix(rest, n[0]) {
+			out = append(out, n[0])
+		}
+	}
+	return out
+}
+
+// returnedDocumentHeads returns the leading text chunks of the documents
+// among rows, at most namedLegalHeadDocs documents.
+func (t *SearchKnowledgeTool) returnedDocumentHeads(ctx context.Context, rows []*searchResultWithMeta) []string {
+	if t.chunkService == nil {
+		return nil
+	}
+	repo := t.chunkService.GetRepository()
+	if repo == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, r := range rows {
+		if r == nil || r.SearchResult == nil || r.KnowledgeID == "" || seen[r.KnowledgeID] {
+			continue
+		}
+		if len(seen) == namedLegalHeadDocs {
+			break
+		}
+		seen[r.KnowledgeID] = true
+		tenantID := t.searchTargets.GetTenantIDForKB(r.KnowledgeBaseID)
+		if tenantID == 0 {
+			continue
+		}
+		chunks, _, err := repo.ListPagedChunksByKnowledgeID(ctx, tenantID, r.KnowledgeID,
+			&types.Pagination{Page: 1, PageSize: namedLegalHeadChunks}, []types.ChunkType{types.ChunkTypeText},
+			nil, "", "", "asc", "", nil)
+		if err != nil {
+			logger.Warnf(ctx, "[Tool][SearchKnowledge] Head of %s for named numbers: %v", r.KnowledgeID, err)
+			continue
+		}
+		for _, c := range chunks {
+			if c != nil {
+				out = append(out, c.Content)
 			}
 		}
 	}
-	if len(lines) == 0 {
-		return ""
-	}
-	return "Văn bản câu hỏi nêu đích danh nhưng không có trong kết quả:\n" + strings.Join(lines, "\n")
+	return out
 }
 
 // namedSelfRefRe is "của Nghị định này": the document the text is about,
