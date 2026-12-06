@@ -32,8 +32,10 @@ type MCPUserToken struct {
 	OAuthGrantID string `json:"-" gorm:"-"`
 	// OwnerIsSystemAdmin is set (never stored) on every call from the
 	// current user row, before the session strips platform authority. It
-	// feeds the usage-package lookup only (the SuperAdmin package governs
-	// MCP as it governs chat); nothing may read it for access.
+	// feeds the usage-package lookup (the SuperAdmin package governs MCP as
+	// it governs chat) and lifts the members' MCP switch for the session
+	// organization's own KBs (mcpserver.personalOrgTenantID). It grants no
+	// platform authority: KBs are still resolved for the session's role.
 	OwnerIsSystemAdmin bool `json:"-" gorm:"-"`
 }
 

@@ -77,6 +77,7 @@ export function MCPConnectSettings() {
   const { t, locale } = useT();
   const auth = useAuth();
   const { isGuest, isTenantAdmin } = useTenantRole();
+  const isSystemAdmin = auth.user?.is_system_admin === true;
   const inModalNav = useInModalNav();
   const confirm = useConfirm();
   const toast = useToast();
@@ -326,9 +327,11 @@ export function MCPConnectSettings() {
             <p className="text-[14px] leading-relaxed text-body">
               {tenant.mcp_member_kb_access
                 ? t("mcpc.scopeOrgOn", { org: tenant.name ?? "" })
-                : isTenantAdmin
-                  ? t("mcpc.scopeOrgOffAdmin", { org: tenant.name ?? "" })
-                  : t("mcpc.scopeOrgOff", { org: tenant.name ?? "" })}
+                : isSystemAdmin
+                  ? t("mcpc.scopeOrgSuperAdmin", { org: tenant.name ?? "" })
+                  : isTenantAdmin
+                    ? t("mcpc.scopeOrgOffAdmin", { org: tenant.name ?? "" })
+                    : t("mcpc.scopeOrgOff", { org: tenant.name ?? "" })}
             </p>
           )}
         </section>

@@ -41,9 +41,9 @@ func (s *Server) allowedKnowledgeBases(ctx context.Context, ep *types.MCPEndpoin
 
 // personalKnowledgeBases is the scope of a personal token: what the person
 // may read on the web (the readable listing, each KB re-authorized through
-// access.ResolveKB), narrowed to platform-public KBs plus — only when the
-// organization switched on members' MCP access — KBs the token's
-// organization owns. KBs of other organizations (shared, published, ACL)
+// access.ResolveKB), narrowed to platform-public KBs plus — when the
+// organization switched on members' MCP access, or the token's owner is a
+// SuperAdmin — KBs the token's organization owns. KBs of other organizations (shared, published, ACL)
 // never qualify; a Guest (public portal) gets public KBs only.
 func (s *Server) personalKnowledgeBases(ctx context.Context) ([]*types.KnowledgeBase, error) {
 	listed, err := s.kbService.ListKnowledgeBases(ctx)
@@ -66,16 +66,28 @@ func (s *Server) personalKnowledgeBases(ctx context.Context) ([]*types.Knowledge
 
 // personalOrgTenantID is the organization whose own KBs a personal-token
 // call may reach: the session's organization when it switched the member
-// MCP access on, else 0. The tenant row is the one auth loaded for this call.
+// MCP access on, or when the token's owner is a SuperAdmin (who reads the
+// organization's KBs on the web, so the members' switch does not narrow
+// them), else 0. The tenant row is the one auth loaded for this call. Each
+// KB is still re-authorized for the session's own role (resolveKB), and
+// other organizations' KBs stay out (personalKBInScope).
 func personalOrgTenantID(ctx context.Context) uint64 {
 	tenant, ok := types.TenantInfoFromContext(ctx)
-	if !ok || tenant.IsHiddenTenant() || !tenant.MCPMemberKBAccess {
+	if !ok || tenant.IsHiddenTenant() {
+		return 0
+	}
+	if !tenant.MCPMemberKBAccess && !personalTokenOwnerIsSystemAdmin(ctx) {
 		return 0
 	}
 	if caller := types.CallerFromContext(ctx); caller.TenantID != tenant.ID || !caller.HasTenantRole() {
 		return 0
 	}
 	return tenant.ID
+}
+
+func personalTokenOwnerIsSystemAdmin(ctx context.Context) bool {
+	tok, ok := types.MCPUserTokenFromContext(ctx)
+	return ok && tok.OwnerIsSystemAdmin
 }
 
 func personalKBInScope(kb *types.KnowledgeBase, orgTenantID uint64) bool {

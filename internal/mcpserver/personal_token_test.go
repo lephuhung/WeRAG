@@ -103,7 +103,7 @@ func TestPersonalTokenKnowledgeBaseScope(t *testing.T) {
 		tenant *types.Tenant
 		role   types.TenantRole
 		want   []string
-		owner  bool // token owner is a SuperAdmin (billing input only)
+		owner  bool // token owner is a SuperAdmin
 	}{
 		{"member, switch off: public only", org(false), types.TenantRoleMember, []string{"kb-public"}, false},
 		{"member, switch on: public + readable org KBs", org(true), types.TenantRoleMember, []string{"kb-org", "kb-public"}, false},
@@ -111,10 +111,15 @@ func TestPersonalTokenKnowledgeBaseScope(t *testing.T) {
 			[]string{"kb-org", "kb-org-restricted", "kb-public"}, false},
 		{"admin, switch off: public only", org(false), types.TenantRoleAdmin, []string{"kb-public"}, false},
 		{"guest in the portal: public only", portal, "", []string{"kb-public"}, false},
-		// a SuperAdmin's token: the billing flag widens nothing
+		// a SuperAdmin's token reads its organization's KBs as on the web,
+		// whatever the members' switch says; still never other orgs' KBs
 		{"SuperAdmin owner, admin, switch on: as any admin", org(true), types.TenantRoleAdmin,
 			[]string{"kb-org", "kb-org-restricted", "kb-public"}, true},
-		{"SuperAdmin owner, admin, switch off: public only", org(false), types.TenantRoleAdmin, []string{"kb-public"}, true},
+		{"SuperAdmin owner, admin, switch off: org KBs too", org(false), types.TenantRoleAdmin,
+			[]string{"kb-org", "kb-org-restricted", "kb-public"}, true},
+		{"SuperAdmin owner, member role, switch off: what the role reads", org(false), types.TenantRoleMember,
+			[]string{"kb-org", "kb-public"}, true},
+		{"SuperAdmin owner in the portal: public only", portal, "", []string{"kb-public"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -175,6 +180,49 @@ func TestPersonalTokenRefusesOutOfScopeKBsOnEveryPath(t *testing.T) {
 	}
 	if _, err := srv.selectKnowledgeBases(ctx, ep, []string{"Nội bộ"}); err == nil {
 		t.Fatal("org KB by name must be refused while the switch is off")
+	}
+}
+
+// A SuperAdmin owner lifts only the members' switch: with it off, other
+// organizations' KBs stay refused on every path, and a session whose caller
+// is not a member of the tenant (mismatch or no role) gets no org KBs.
+func TestPersonalTokenSuperAdminOwnerStaysInOwnOrg(t *testing.T) {
+	srv := newPersonalScopeServer()
+	tenant := &types.Tenant{ID: personalOrgID, Name: "Org", Kind: types.TenantKindWorkspace}
+	superCtx := func(caller types.Caller) (context.Context, *types.MCPEndpoint) {
+		ctx, ep := personalCallContext(tenant, types.TenantRoleAdmin)
+		tok, _ := types.MCPUserTokenFromContext(ctx)
+		tok.OwnerIsSystemAdmin = true
+		return types.WithCaller(ctx, caller), ep
+	}
+
+	ctx, ep := superCtx(types.Caller{TenantID: personalOrgID, UserID: "u1", Role: types.TenantRoleAdmin})
+	for _, kbID := range []string{"kb-foreign-published", "kb-foreign-shared"} {
+		if _, err := srv.selectKnowledgeBases(ctx, ep, []string{kbID}); err == nil {
+			t.Errorf("select %s must be refused", kbID)
+		}
+		if _, _, err := srv.knowledgeInScope(ctx, ep, "doc-"+kbID); err == nil {
+			t.Errorf("read_document on %s must be refused", kbID)
+		}
+	}
+	if _, kb, err := srv.knowledgeInScope(ctx, ep, "doc-kb-org"); err != nil || kb.ID != "kb-org" {
+		t.Errorf("read_document on the own org KB = %v", err)
+	}
+
+	for name, caller := range map[string]types.Caller{
+		"caller in another tenant": {TenantID: personalOtherID, UserID: "u1", Role: types.TenantRoleAdmin},
+		"caller without a role":    {TenantID: personalOrgID, UserID: "u1"},
+	} {
+		ctx, ep := superCtx(caller)
+		kbs, err := srv.allowedKnowledgeBases(ctx, ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range knowledgeBaseIDs(kbs) {
+			if strings.HasPrefix(id, "kb-org") {
+				t.Errorf("%s: org KB %s must stay out", name, id)
+			}
+		}
 	}
 }
 

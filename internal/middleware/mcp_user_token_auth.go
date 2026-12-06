@@ -90,8 +90,10 @@ func MCPPersonalAuth(
 			mcpPersonalUnauthorized(c, connect, "invalid_token", "unauthorized: "+errMCPTokenUserInactive.Error())
 			return
 		}
-		// Billing input only, from the row just read (a lost role counts at
-		// once); a copy, so a cached token value is never changed.
+		// From the row just read (a lost role counts at once); a copy, so a
+		// cached token value is never changed. Read by billing and by the
+		// personal KB scope (the members' MCP switch does not narrow a
+		// SuperAdmin's own organization); it grants no platform authority.
 		billed := *tok
 		billed.OwnerIsSystemAdmin = user.IsSystemAdmin
 		tok = &billed
@@ -161,7 +163,9 @@ func mcpPersonalUnauthorized(c *gin.Context, connect interfaces.MCPConnectServic
 // The session is always a human one (web principal, real user, no API-key
 // scope) so DecideKB treats the caller as the person, but SystemAdmin and
 // LegalUploader are always false and the user copy carries no platform
-// flags: a SuperAdmin's token is as narrow as anyone's.
+// flags: a SuperAdmin's token resolves KBs with its membership role like
+// anyone's (only the members' MCP switch is lifted for its own
+// organization, see mcpserver.personalOrgTenantID).
 func resolveMCPUserTokenSession(
 	ctx context.Context,
 	tenants interfaces.TenantService,
