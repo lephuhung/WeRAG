@@ -125,6 +125,9 @@ func (s *Server) handleLegalCheckStatus(ctx context.Context, req mcp.CallToolReq
 		"title":           strings.TrimSpace(req.GetString("title", "")),
 	})
 	res, execErr := tools.NewCheckLegalStatusTool(s.legalCatalogService).Execute(ctx, args)
+	if res != nil && res.Success {
+		res.Data = s.compactLegalToolData(ctx, res.Data)
+	}
 	return toolResultFromAgentTool(res, execErr), nil
 }
 
@@ -143,6 +146,9 @@ func (s *Server) handleLegalFindRelated(ctx context.Context, req mcp.CallToolReq
 	}
 	args, _ := json.Marshal(callArgs)
 	res, execErr := tools.NewFindRelatedLegalDocumentsTool(s.legalCatalogService).Execute(ctx, args)
+	if res != nil && res.Success {
+		res.Data = s.compactLegalToolData(ctx, res.Data)
+	}
 	return toolResultFromAgentTool(res, execErr), nil
 }
 
