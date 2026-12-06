@@ -23,9 +23,14 @@ func (g *usageGuard) MCPTokenMultiplier(ctx context.Context) int64 {
 // the charge lands after it, so one call may overshoot what is left of a
 // quota (or of mcp.daily_tokens) by its own result. No question is
 // reserved: an MCP call is no chat turn and never saves a question.
+//
+// A SuperAdmin's call is as free as their chat turn (CheckTurn's exemption),
+// although the personal session carries no SystemAdmin flag: see
+// mcpUsageLookupContext.
 func (g *usageGuard) CheckMCPCall(ctx context.Context, tenantID uint64, userID string) (*types.UsageMCPGrant, error) {
+	ctx = mcpUsageLookupContext(ctx)
 	grant := &types.UsageMCPGrant{Multiplier: g.MCPTokenMultiplier(ctx)}
-	if !g.Enforced(ctx) {
+	if !g.Enforced(ctx) || types.IsSystemAdminFromContext(ctx) {
 		return grant, nil
 	}
 	ent, err := g.Entitlement(ctx, tenantID, userID)
@@ -57,6 +62,20 @@ func (g *usageGuard) CheckMCPCall(ctx context.Context, tenantID uint64, userID s
 			})
 	}
 	return grant, nil
+}
+
+// mcpUsageLookupContext is the context the usage-package lookup of a
+// personal MCP call runs in: SystemAdmin set iff the token's owner is a
+// SuperAdmin now (MCPUserToken.OwnerIsSystemAdmin, read from the user row on
+// every call). The personal session strips platform authority so that no
+// tool or knowledge-base check widens; billing must still see the role, or
+// a SuperAdmin falls to their organization's package. Private to the guard:
+// the derived context never reaches a tool handler.
+func mcpUsageLookupContext(ctx context.Context) context.Context {
+	if tok, ok := types.MCPUserTokenFromContext(ctx); ok && tok.OwnerIsSystemAdmin {
+		return context.WithValue(ctx, types.SystemAdminContextKey, true)
+	}
+	return ctx
 }
 
 // mcpChargedToday reads the person's charged MCP tokens of today, from the

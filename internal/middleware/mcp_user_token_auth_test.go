@@ -530,3 +530,63 @@ func TestMCPPersonalAuthOrgUnavailable(t *testing.T) {
 		t.Fatalf("oauth token = %d %+v %q", code, body, www)
 	}
 }
+
+// The token carries the owner's SuperAdmin role for billing, read from the
+// current user row on every call (both credential kinds), while the session
+// keeps no platform authority. The stored token value is never changed.
+func TestMCPPersonalAuthOwnerSystemAdminForBillingOnly(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	stored := &types.MCPUserToken{ID: "t-sa", UserID: "sa", TenantID: 7}
+	tokens := &fakeMCPUserTokens{tokens: map[string]*types.MCPUserToken{"mcpu_sa": stored}}
+	connect := &fakeMCPConnect{grants: map[string]*types.MCPConnectGrant{
+		"mcpa_sa": {ID: "g-sa", UserID: "sa", TenantID: 7, ClientName: "Claude"},
+	}}
+	users := &fakeMCPUsers{users: map[string]*types.User{"sa": {ID: "sa", IsActive: true, IsSystemAdmin: true}}}
+	members := newFakeMemberService()
+	members.seedActive("sa", 7, types.TenantRoleAdmin)
+	type echo struct {
+		Owner, SessionSA, ExplicitSA, UserRowSA bool
+		Role                                    string
+	}
+	r := gin.New()
+	r.POST("/mcp", MCPPersonalAuth(tokens, connect, users, mcpTokenTenants(), members), func(c *gin.Context) {
+		ctx := c.Request.Context()
+		caller := types.CallerFromContext(ctx)
+		out := echo{Role: string(caller.Role)}
+		if tok, ok := types.MCPUserTokenFromContext(ctx); ok {
+			out.Owner = tok.OwnerIsSystemAdmin
+		}
+		out.SessionSA = types.IsSystemAdminFromContext(ctx)
+		out.ExplicitSA = access.IsExplicitHumanSuperAdmin(ctx, caller)
+		if u, ok := ctx.Value(types.UserContextKey).(*types.User); ok && u != nil {
+			out.UserRowSA = u.IsSystemAdmin
+		}
+		c.JSON(http.StatusOK, out)
+	})
+	call := func(token string) echo {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s: code %d %s", token, w.Code, w.Body.String())
+		}
+		var out echo
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return out
+	}
+	for _, token := range []string{"mcpu_sa", "mcpa_sa"} {
+		users.users["sa"].IsSystemAdmin = true
+		got := call(token)
+		if !got.Owner || got.SessionSA || got.ExplicitSA || got.UserRowSA || got.Role != string(types.TenantRoleAdmin) {
+			t.Fatalf("%s as SuperAdmin = %+v", token, got)
+		}
+		users.users["sa"].IsSystemAdmin = false
+		if got := call(token); got.Owner || got.SessionSA {
+			t.Fatalf("%s after losing the role = %+v", token, got)
+		}
+	}
+	if stored.OwnerIsSystemAdmin {
+		t.Fatal("the stored token value was changed")
+	}
+}

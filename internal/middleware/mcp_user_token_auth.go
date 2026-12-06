@@ -90,6 +90,11 @@ func MCPPersonalAuth(
 			mcpPersonalUnauthorized(c, connect, "invalid_token", "unauthorized: "+errMCPTokenUserInactive.Error())
 			return
 		}
+		// Billing input only, from the row just read (a lost role counts at
+		// once); a copy, so a cached token value is never changed.
+		billed := *tok
+		billed.OwnerIsSystemAdmin = user.IsSystemAdmin
+		tok = &billed
 		session, err := resolveMCPUserTokenSession(ctx, tenants, members, tok, user)
 		if err != nil {
 			switch {

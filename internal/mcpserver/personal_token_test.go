@@ -103,18 +103,26 @@ func TestPersonalTokenKnowledgeBaseScope(t *testing.T) {
 		tenant *types.Tenant
 		role   types.TenantRole
 		want   []string
+		owner  bool // token owner is a SuperAdmin (billing input only)
 	}{
-		{"member, switch off: public only", org(false), types.TenantRoleMember, []string{"kb-public"}},
-		{"member, switch on: public + readable org KBs", org(true), types.TenantRoleMember, []string{"kb-org", "kb-public"}},
+		{"member, switch off: public only", org(false), types.TenantRoleMember, []string{"kb-public"}, false},
+		{"member, switch on: public + readable org KBs", org(true), types.TenantRoleMember, []string{"kb-org", "kb-public"}, false},
 		{"admin, switch on: restricted org KB too (readable on the web)", org(true), types.TenantRoleAdmin,
-			[]string{"kb-org", "kb-org-restricted", "kb-public"}},
-		{"admin, switch off: public only", org(false), types.TenantRoleAdmin, []string{"kb-public"}},
-		{"guest in the portal: public only", portal, "", []string{"kb-public"}},
+			[]string{"kb-org", "kb-org-restricted", "kb-public"}, false},
+		{"admin, switch off: public only", org(false), types.TenantRoleAdmin, []string{"kb-public"}, false},
+		{"guest in the portal: public only", portal, "", []string{"kb-public"}, false},
+		// a SuperAdmin's token: the billing flag widens nothing
+		{"SuperAdmin owner, admin, switch on: as any admin", org(true), types.TenantRoleAdmin,
+			[]string{"kb-org", "kb-org-restricted", "kb-public"}, true},
+		{"SuperAdmin owner, admin, switch off: public only", org(false), types.TenantRoleAdmin, []string{"kb-public"}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			srv := newPersonalScopeServer()
 			ctx, ep := personalCallContext(tc.tenant, tc.role)
+			if tok, ok := types.MCPUserTokenFromContext(ctx); ok {
+				tok.OwnerIsSystemAdmin = tc.owner
+			}
 			kbs, err := srv.allowedKnowledgeBases(ctx, ep)
 			if err != nil {
 				t.Fatal(err)

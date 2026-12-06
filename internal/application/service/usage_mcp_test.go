@@ -295,3 +295,57 @@ func TestMCPTokenMultiplierValidation(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, int64(2), def.Default)
 }
+
+// A SuperAdmin in an organization whose package ended: their personal MCP
+// session has no SystemAdmin flag, yet the call is governed like their chat
+// turn (exempt, SuperAdmin package), and only while the role holds.
+func TestCheckMCPCallSuperAdminLikeChat(t *testing.T) {
+	ended := guardNow.Add(-24 * time.Hour)
+	saPlan := &types.UsagePlan{ID: "plan-sa", Code: types.UsageSystemAdminPlanCode, Name: "SuperAdmin", Mode: "pool"}
+	plans := &fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{
+		"tenant/10003": {ID: "sub-t", Mode: "pool", Status: "active", StartsAt: guardNow.Add(-48 * time.Hour),
+			EndsAt: &ended, Plan: poolPlan()},
+		"user/sa": {ID: "sub-sa", PlanID: saPlan.ID, Mode: "pool", Status: "active",
+			StartsAt: guardNow.Add(-48 * time.Hour), Plan: saPlan},
+	}}
+	g := mcpGuard(plans, &countingRepo{}, &mcpSettings{on: true})
+	personal := func(userID string, owner bool) context.Context {
+		return context.WithValue(context.Background(), types.MCPUserTokenContextKey,
+			&types.MCPUserToken{ID: "tok", UserID: userID, TenantID: 10003, OwnerIsSystemAdmin: owner})
+	}
+
+	// the chat turn of the same SuperAdmin on the web
+	web := context.WithValue(context.Background(), types.SystemAdminContextKey, true)
+	require.NoError(t, checkTurn(g, web, 10003, "sa"))
+
+	ctx := personal("sa", true)
+	require.False(t, types.IsSystemAdminFromContext(ctx), "the session itself stays without platform authority")
+	grant, err := g.CheckMCPCall(ctx, 10003, "sa")
+	require.NoError(t, err)
+	require.Equal(t, int64(types.DefaultMCPTokenMultiplier), grant.Multiplier)
+	ent, err := g.Entitlement(mcpUsageLookupContext(ctx), 10003, "sa")
+	require.NoError(t, err)
+	require.Equal(t, "plan-sa", ent.PlanID)
+	require.False(t, ent.Expired)
+
+	// role lost: the SuperAdmin package no longer applies, the org's ended one does
+	_, err = g.CheckMCPCall(personal("sa", false), 10003, "sa")
+	require.Equal(t, types.UsageDenialExpired, mcpDenial(t, err).Reason)
+	require.Contains(t, err.Error(), "the usage package has expired")
+
+	// a plain member of the same organization, no own package: unchanged
+	_, err = g.CheckMCPCall(personal("u1", false), 10003, "u1")
+	require.Equal(t, types.UsageDenialExpired, mcpDenial(t, err).Reason)
+	require.Contains(t, err.Error(), "the usage package has expired")
+}
+
+// The lookup context is local to the guard: the caller's context keeps no
+// SystemAdmin flag, and a context without a personal token is unchanged.
+func TestMCPUsageLookupContextIsLocal(t *testing.T) {
+	ctx := context.WithValue(context.Background(), types.MCPUserTokenContextKey,
+		&types.MCPUserToken{ID: "tok", UserID: "sa", OwnerIsSystemAdmin: true})
+	require.True(t, types.IsSystemAdminFromContext(mcpUsageLookupContext(ctx)))
+	require.False(t, types.IsSystemAdminFromContext(ctx))
+	plain := context.Background()
+	require.Equal(t, plain, mcpUsageLookupContext(plain))
+}

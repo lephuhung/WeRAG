@@ -240,3 +240,23 @@ func TestVietnameseTextCountsNearProviderTokens(t *testing.T) {
 		t.Fatal("short text counted as 0")
 	}
 }
+
+// The tool handler of a SuperAdmin's personal call runs without platform
+// authority: the SuperAdmin role reaches the usage lookup only.
+func TestPersonalCallOfSuperAdminHandlerHasNoAuthority(t *testing.T) {
+	s := chargedServer(&mcpCheckGuard{multiplier: 2}, &mcpRecordingMeter{})
+	ctx, _ := personalCallContext(&types.Tenant{ID: personalOrgID}, types.TenantRoleAdmin)
+	tok, _ := types.MCPUserTokenFromContext(ctx)
+	tok.OwnerIsSystemAdmin = true
+	sawSA := true
+	next := func(c context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		sawSA = types.IsSystemAdminFromContext(c)
+		return mcp.NewToolResultText("ok"), nil
+	}
+	if _, err := s.runCharged(ctx, searchCall(), next); err != nil {
+		t.Fatal(err)
+	}
+	if sawSA {
+		t.Fatal("tool handler saw SystemAdmin")
+	}
+}

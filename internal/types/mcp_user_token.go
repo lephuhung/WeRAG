@@ -30,6 +30,11 @@ type MCPUserToken struct {
 	// OAuthGrantID is set (never stored) when the call came in with an
 	// OAuth access token: the value then stands for that grant.
 	OAuthGrantID string `json:"-" gorm:"-"`
+	// OwnerIsSystemAdmin is set (never stored) on every call from the
+	// current user row, before the session strips platform authority. It
+	// feeds the usage-package lookup only (the SuperAdmin package governs
+	// MCP as it governs chat); nothing may read it for access.
+	OwnerIsSystemAdmin bool `json:"-" gorm:"-"`
 }
 
 // TableName returns the storage table.
