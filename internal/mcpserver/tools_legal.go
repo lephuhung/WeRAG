@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -158,9 +159,10 @@ func (s *Server) handleLegalCatalogSearch(ctx context.Context, req mcp.CallToolR
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("catalogue search failed", err), nil
 	}
+	sourceURLs := s.legalSourceURLs(ctx, docs)
 	rows := make([]map[string]any, 0, len(docs))
 	for _, d := range docs {
-		rows = append(rows, legalDocRow(d))
+		rows = append(rows, legalDocRow(d, sourceURLs[d.ID]))
 	}
 	text := fmt.Sprintf("%d catalogue document(s) match %q.", len(rows), q)
 	return mcp.NewToolResultStructured(map[string]any{"query": q, "documents": rows}, text), nil
@@ -393,12 +395,54 @@ func (s *Server) handleLegalSyncStatus(ctx context.Context, req mcp.CallToolRequ
 	}, text), nil
 }
 
+// legalSourceURLs maps the non-vbpl.vn rows among docs to the source page
+// their ingested copy recorded (knowledge metadata source_url). Their ids
+// are not vbpl.vn ids, so a vbpl.vn link built from one is a dead page.
+func (s *Server) legalSourceURLs(ctx context.Context, docs []*types.LegalDocument) map[string]string {
+	out := map[string]string{}
+	var ids []string
+	for _, d := range docs {
+		if d != nil && d.Source != types.LegalDocumentSourceVBPL {
+			ids = append(ids, d.ID)
+		}
+	}
+	if len(ids) == 0 || s.db == nil || s.db.Dialector.Name() != "postgres" {
+		return out
+	}
+	var rows []struct {
+		ID  string
+		URL string
+	}
+	if err := s.db.WithContext(ctx).Raw(`SELECT DISTINCT ON (l.legal_document_id)
+		l.legal_document_id AS id, k.metadata->>'source_url' AS url
+		FROM legal_document_links l
+		JOIN knowledges k ON k.id = l.knowledge_id AND k.deleted_at IS NULL
+		WHERE l.legal_document_id IN ? AND COALESCE(k.metadata->>'source_url', '') <> ''
+		ORDER BY l.legal_document_id, k.updated_at DESC`, ids).Scan(&rows).Error; err != nil {
+		logger.Warnf(ctx, "legal source urls: %v", err)
+		return out
+	}
+	for _, r := range rows {
+		out[r.ID] = r.URL
+	}
+	return out
+}
+
+// legalDocURL is the page to open for a catalogue row: vbpl.vn for its own
+// rows, else the source page of the ingested copy ("" when none is known).
+func legalDocURL(d *types.LegalDocument, sourceURL string) string {
+	if d.Source == types.LegalDocumentSourceVBPL {
+		return "https://vbpl.vn/van-ban/chi-tiet/" + d.ID
+	}
+	return sourceURL
+}
+
 // legalDocRow is the compact JSON form of a catalogue row for clients.
-func legalDocRow(d *types.LegalDocument) map[string]any {
+func legalDocRow(d *types.LegalDocument, sourceURL string) map[string]any {
 	if d == nil {
 		return nil
 	}
-	return map[string]any{
+	row := map[string]any{
 		"id":              d.ID,
 		"source":          d.Source,
 		"document_number": d.DocumentNumber,
@@ -411,8 +455,11 @@ func legalDocRow(d *types.LegalDocument) map[string]any {
 		"expired_on":      legalDate(d.ExpiredOn),
 		"status":          d.Status,
 		"snapshot":        legalDate(d.SourceUpdatedAt),
-		"url":             "https://vbpl.vn/van-ban/chi-tiet/" + d.ID,
 	}
+	if u := legalDocURL(d, sourceURL); u != "" {
+		row["url"] = u
+	}
+	return row
 }
 
 func legalDate(t *time.Time) string {

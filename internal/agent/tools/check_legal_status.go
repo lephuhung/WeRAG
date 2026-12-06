@@ -95,7 +95,11 @@ func (t *CheckLegalStatusTool) Execute(ctx context.Context, args json.RawMessage
 					docs = append(docs, rep.Document)
 				}
 			}
-			if card := LegalCandidatesFromDocs(types.UserQueryFromContext(ctx), input.DocumentNumber, docs); card != nil {
+			card := LegalCandidatesFromDocs(types.UserQueryFromContext(ctx), input.DocumentNumber, docs)
+			if strings.TrimSpace(input.DocumentNumber) == "" {
+				card = LegalCandidatesFromTitle(types.UserQueryFromContext(ctx), input.Title, docs)
+			}
+			if card != nil {
 				for k, v := range card.Data() {
 					data[k] = v
 				}
