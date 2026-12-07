@@ -146,18 +146,20 @@ Chi tiết trong docstring `scripts/legal_catalog/crawl_vbpl.py`; tóm tắt:
 
 | Việc | Cách gọi |
 |---|---|
-| Liệt kê | `POST https://vbpl.vn/van-ban/trung-uong`, header `Next-Action: <list id>`, `Accept: text/x-component`, body `[{"pageNumber":1,"pageSize":500,"sortBy":"issueDate","sortDirection":"desc","agencyLevel":"TRUNG_UONG"}]`; đọc dòng RSC `1:` → `{total, items[]}` |
+| Liệt kê | `POST https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc/all`, JSON body `{"pageNumber":1,"pageSize":100,"sortBy":"issueDate","sortDirection":"desc","agencyLevel":"TRUNG_UONG"}` → `data.{total, items[]}`; tối đa 100 dòng/trang, `total` bị chặn ở 10000 nên lật trang tới khi gặp trang thiếu. Dòng danh sách không có `effFrom/effTo/updatedDate`: crawler giữ giá trị đã lưu |
+| Văn bản gần đây | `GET …/qtdc/public/doc/latest?pageNumber=N&pageSize=100` → văn bản ~6 tháng gần nhất, có `effFrom`, `updatedDate` (dùng làm mốc phát hiện sửa đổi) |
 | Chi tiết + toàn văn | `GET https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc/{id}` → `data.{docNum,title,docType,issueDate,effFrom,effTo,effStatus,documentIssues,documentFields,documentContent.content,documentRelatedList}` |
-| Quan hệ | server action "diagram", body `["<id>"]` → `documentNamesByType` (văn bản này tác động văn bản khác) / `documentNamesBySource` (văn bản khác tác động nó), mã quan hệ 1–18 (bảng `RELATION_LABELS`) |
+| Quan hệ | `GET https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc/{id}/diagram` → `documentNamesByType` (văn bản này tác động văn bản khác) / `documentNamesBySource` (văn bản khác tác động nó), mã quan hệ 1–18 (bảng `RELATION_LABELS`) |
 | Tệp phụ lục, bản gốc PDF | `GET https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc/minio/buckets/vbpl/{docID}/{fileName}/download` — `fileName` phải path-escape (có tên chứa dấu cách: `VanBanGoc_TT __TT_BTC.pdf`); trả `application/octet-stream`. Bản gốc của văn bản nằm ở `data.documentContentFileName` của chi tiết (`VanBanGoc_….pdf`) |
 
 Ràng buộc bắt buộc:
 
 - Phải gửi `User-Agent` của trình duyệt (WAF trả 403 nếu không).
 - Tốc độ ≤ 2 yêu cầu/giây (`--delay 0.5`); 403/429 = quá nhanh, lùi lâu.
-- Id server action **đổi sau mỗi lần portal deploy**; crawler tự dò lại từ
-  `_next/static/chunks/7325-*.js`. Nếu dò thất bại, truyền tay
-  `--list-action/--diagram-action`.
+- Từ 2026-12-07 trang `vbpl.vn` chặn mọi yêu cầu tự động bằng trang
+  "xác minh trình duyệt" của WAF: crawler **không còn gọi vbpl.vn** (trước
+  đó liệt kê và quan hệ đi qua Next.js server action, id đổi mỗi lần deploy),
+  mọi dữ liệu lấy từ gateway JSON ở trên.
 - Một số văn bản trả 500 vĩnh viễn: bỏ qua sau 2 lần thử, **giữ metadata cũ**.
 - Tuyệt đối không gọi `ws.vbpl.vn/vbqppl.asmx` (SOAP cũ, dữ liệu lỗi thời,
   lộ phương thức ghi `Update*`).

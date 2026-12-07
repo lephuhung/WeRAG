@@ -24,22 +24,37 @@ TEXT = "<p>" + "Điều 1. Nội dung. " * 20 + "</p>"
 
 class FakeClient:
     """Answers the detail of each id from docs: {id: (status, content)};
-    an id whose value is an exception raises it."""
+    an id whose value is an exception raises it. The diagram is empty."""
 
     def __init__(self, docs):
         self.docs = docs
 
-    def fetch(self, url, headers=None, **_):
+    def gateway(self, url, body=None, **_):
+        if url.endswith("/diagram"):
+            return {"documentNamesByType": {}, "documentNamesBySource": {}}
         doc_id = url.rsplit("/", 1)[1]
         if isinstance(self.docs[doc_id], Exception):
             raise self.docs[doc_id]
         status, content = self.docs[doc_id]
-        return json.dumps({"success": True, "data": {
-            "id": doc_id, "title": doc_id, "effStatus": {"name": status},
-            "documentContent": {"content": content}}})
+        return {"id": doc_id, "title": doc_id, "effStatus": {"name": status},
+                "documentContent": {"content": content}}
 
-    def action(self, action_id, args, **_):
-        return "diagram"
+
+class FakeListClient:
+    """Serves the gateway list from rows (pages of `size`) and /latest from
+    recent rows; records the list bodies asked."""
+
+    def __init__(self, rows, recent=(), size=2):
+        self.rows, self.recent, self.size, self.bodies = rows, list(recent), size, []
+
+    def gateway(self, url, body=None, **_):
+        if body is None:  # /latest?pageNumber=N&pageSize=M
+            page = int(url.split("pageNumber=")[1].split("&")[0])
+            n = crawl.GATEWAY_PAGE_MAX
+            return {"total": len(self.recent), "items": self.recent[(page - 1) * n:page * n]}
+        self.bodies.append(body)
+        start = (body["pageNumber"] - 1) * self.size
+        return {"total": min(len(self.rows), 10000), "items": self.rows[start:start + self.size]}
 
 
 class CrawlRemovalTest(unittest.TestCase):
@@ -49,11 +64,6 @@ class CrawlRemovalTest(unittest.TestCase):
         os.makedirs(self.html)
         self.db = sqlite3.connect(os.path.join(self.dir, "state.sqlite"))
         self.db.executescript(crawl.SCHEMA)
-        self.orig_rsc = crawl.rsc_object
-        crawl.rsc_object = lambda text, key: {}
-
-    def tearDown(self):
-        crawl.rsc_object = self.orig_rsc
 
     def args(self, **kw):
         a = argparse.Namespace(out_dir=self.dir, refetch_all=False, limit=0,
@@ -79,7 +89,7 @@ class CrawlRemovalTest(unittest.TestCase):
 
     def run_crawl(self, docs, **kw):
         with redirect_stdout(io.StringIO()) as out:
-            res = crawl.crawl_documents(FakeClient(docs), self.db, "act", self.args(**kw))
+            res = crawl.crawl_documents(FakeClient(docs), self.db, self.args(**kw))
         return res, out.getvalue()
 
     def test_empty_text_of_a_document_in_force_keeps_the_stored_one(self):
@@ -141,11 +151,6 @@ class FetchFailedTest(unittest.TestCase):
         self.dir = tempfile.mkdtemp()
         os.makedirs(os.path.join(self.dir, "html"))
         self.db = crawl.open_state(sqlite3.connect(os.path.join(self.dir, "state.sqlite")))
-        self.orig_rsc = crawl.rsc_object
-        crawl.rsc_object = lambda text, key: {}
-
-    def tearDown(self):
-        crawl.rsc_object = self.orig_rsc
 
     def args(self, **kw):
         a = argparse.Namespace(out_dir=self.dir, refetch_all=False, limit=0, max_expired_removals=None,
@@ -165,7 +170,7 @@ class FetchFailedTest(unittest.TestCase):
 
     def crawl(self, docs):
         with redirect_stdout(io.StringIO()):
-            return crawl.crawl_documents(FakeClient(docs), self.db, "act", self.args())
+            return crawl.crawl_documents(FakeClient(docs), self.db, self.args())
 
     def export(self, **kw):
         with redirect_stdout(io.StringIO()):
@@ -233,14 +238,86 @@ class FetchFailedTest(unittest.TestCase):
         self.assertEqual(res["exported_fetch_failed"], 1)
 
 
+class CrawlListTest(unittest.TestCase):
+    def setUp(self):
+        self.db = crawl.open_state(sqlite3.connect(":memory:"))
+
+    def args(self, **kw):
+        a = argparse.Namespace(page_size=2, province=[], min_year=2010, all_central=True)
+        for k, v in kw.items():
+            setattr(a, k, v)
+        return a
+
+    def row(self, doc_id):
+        return json.loads(self.db.execute("SELECT list_item FROM docs WHERE id=?", (doc_id,)).fetchone()[0])
+
+    def sig(self, doc_id):
+        return self.db.execute("SELECT list_sig FROM docs WHERE id=?", (doc_id,)).fetchone()[0]
+
+    def test_paging_runs_past_the_capped_total_until_a_short_page(self):
+        rows = [{"id": str(i), "docNum": f"{i}/2020/NĐ-CP", "issueDate": "2020-01-01T00:00:00"} for i in range(5)]
+        client = FakeListClient(rows, size=2)
+        client.gateway = (lambda orig: lambda url, body=None, **kw: dict(orig(url, body, **kw), total=2)
+                          if body else orig(url, body, **kw))(client.gateway)
+        with redirect_stdout(io.StringIO()):
+            crawl.crawl_list(client, self.db, self.args())
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM docs").fetchone()[0], 5)
+        self.assertEqual([b["pageNumber"] for b in client.bodies], [1, 2, 3])
+
+    def test_a_row_keeps_the_stored_fields_it_lacks_so_the_signature_holds(self):
+        old = {"id": "a", "docNum": "1/2020/NĐ-CP", "title": "T", "effStatus": {"name": "Còn hiệu lực"},
+               "issueDate": "2020-01-01T00:00:00", "effFrom": "2020-02-01T00:00:00", "effTo": None,
+               "updatedDate": "2024-05-01T10:00:00", "docAbs": "x"}
+        sig = crawl.list_signature(old)
+        with self.db:
+            self.db.execute("INSERT INTO docs (id, list_sig, list_item, kept, fetched_sig) VALUES ('a', ?, ?, 1, ?)",
+                            (sig, json.dumps(old), sig))
+        new = {k: old[k] for k in ("id", "docNum", "title", "issueDate")}
+        new["effStatus"] = {"id": "", "code": "", "name": "Còn hiệu lực"}
+        with redirect_stdout(io.StringIO()):
+            crawl.crawl_list(FakeListClient([new, {"id": "b", "docNum": "2"}]), self.db, self.args())
+        self.assertEqual(self.sig("a"), sig, "unchanged document is not refetched")
+        self.assertEqual(self.row("a")["docAbs"], "x")
+        self.assertEqual(self.row("b").get("updatedDate"), None)
+
+    def test_recent_update_date_wins(self):
+        old = {"id": "a", "docNum": "1", "updatedDate": "2026-01-01T00:00:00", "effFrom": None}
+        with self.db:
+            self.db.execute("INSERT INTO docs (id, list_sig, list_item, kept, fetched_sig) VALUES ('a', 's', ?, 1, 's')",
+                            (json.dumps(old),))
+        recent = [{"id": "a", "docNum": "1", "updatedDate": "2026-12-06T08:00:00", "effFrom": "2026-12-10T00:00:00"}]
+        with redirect_stdout(io.StringIO()):
+            crawl.crawl_list(FakeListClient([{"id": "a", "docNum": "1"}], recent), self.db, self.args())
+        self.assertEqual(self.row("a")["updatedDate"], "2026-12-06T08:00:00")
+        self.assertEqual(self.row("a")["effFrom"], "2026-12-10T00:00:00")
+
+    def test_a_failing_recent_list_is_not_fatal(self):
+        client = FakeListClient([{"id": "a", "docNum": "1"}])
+        orig = client.gateway
+
+        def gateway(url, body=None, **kw):
+            if body is None:
+                raise ValueError("Unauthorized")
+            return orig(url, body, **kw)
+        client.gateway = gateway
+        with redirect_stdout(io.StringIO()):
+            crawl.crawl_list(client, self.db, self.args())
+        self.assertEqual(self.row("a")["docNum"], "1")
+
+    def test_page_size_is_clamped_to_the_gateway_maximum(self):
+        client = FakeListClient([], size=crawl.GATEWAY_PAGE_MAX)
+        with redirect_stdout(io.StringIO()):
+            crawl.crawl_list(client, self.db, self.args(page_size=500))
+        self.assertEqual(client.bodies[0]["pageSize"], crawl.GATEWAY_PAGE_MAX)
+
+
 class MainExitTest(unittest.TestCase):
     def test_held_run_exits_3_after_writing_the_export(self):
         d = tempfile.mkdtemp()
         summary = os.path.join(d, "summary.json")
-        orig = (crawl.crawl_documents, crawl.Client, crawl.discover_actions, crawl.crawl_list)
+        orig = (crawl.crawl_documents, crawl.Client, crawl.crawl_list)
         crawl.crawl_documents = lambda *a: {"to_fetch": 3, "mass_expiry_held": 3}
         crawl.Client = lambda *a: argparse.Namespace(requests=0)
-        crawl.discover_actions = lambda c: ("l", "d")
         crawl.crawl_list = lambda *a: None
         argv = sys.argv
         sys.argv = ["crawl_vbpl.py", d, "--summary", summary]
@@ -249,7 +326,7 @@ class MainExitTest(unittest.TestCase):
                 rc = crawl.main()
         finally:
             sys.argv = argv
-            crawl.crawl_documents, crawl.Client, crawl.discover_actions, crawl.crawl_list = orig
+            crawl.crawl_documents, crawl.Client, crawl.crawl_list = orig
         self.assertEqual(rc, crawl.EXIT_HELD)
         self.assertTrue(os.path.exists(os.path.join(d, "documents.jsonl")), "the export is written")
         with open(summary) as f:
