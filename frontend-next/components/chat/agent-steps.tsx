@@ -447,6 +447,8 @@ const TOOL_NAME_KEYS: Record<string, LocaleKey> = {
   calculate_overtime_pay: "step.tool.overtimePay",
   calculate_severance_allowance: "step.tool.severanceAllowance",
   calculate_social_insurance_contribution: "step.tool.socialInsuranceContribution",
+  calculate_fine_level: "step.tool.fineLevel",
+  calculate_late_fine_payment: "step.tool.lateFinePayment",
   search_conversations: "step.tool.searchConversations",
   search_memory: "step.tool.searchMemory",
   write_skill_file: "step.tool.writeSkillFile",

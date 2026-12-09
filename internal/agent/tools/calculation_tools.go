@@ -14,6 +14,8 @@ var calculationTools = map[string]bool{
 	ToolCalculateOvertimePay:                 true,
 	ToolCalculateSeveranceAllowance:          true,
 	ToolCalculateSocialInsuranceContribution: true,
+	ToolCalculateFineLevel:                   true,
+	ToolCalculateLateFinePayment:             true,
 }
 
 // IsCalculationTool reports whether name is a calculation tool.

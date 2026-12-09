@@ -203,6 +203,16 @@ func AvailableToolDefinitions() []AvailableTool {
 			Label:       "Tính tiền đóng BHXH, BHYT, BHTN",
 			Description: "Tính số tiền đóng bảo hiểm xã hội, y tế, thất nghiệp hằng tháng của người lao động và người sử dụng lao động theo mức trần và tỷ lệ tra được (bộ kỹ năng lao-dong-bhxh)",
 		},
+		{
+			Name:        ToolCalculateFineLevel,
+			Label:       "Tính mức phạt tiền trong khung",
+			Description: "Mức trung bình của khung tiền phạt, khoảng còn được chọn theo tình tiết giảm nhẹ, tăng nặng, quy đổi cá nhân – tổ chức, kèm giả định (bộ kỹ năng xu-phat-vphc)",
+		},
+		{
+			Name:        ToolCalculateLateFinePayment,
+			Label:       "Tính tiền chậm nộp phạt",
+			Description: "Tiền chậm nộp phạt vi phạm hành chính theo số tiền chưa nộp, tỷ lệ mỗi ngày và số ngày chậm, kèm giả định (bộ kỹ năng xu-phat-vphc)",
+		},
 	}
 }
 

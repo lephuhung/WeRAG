@@ -144,6 +144,10 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	"calculate_overtime_pay":                  {},
 	"calculate_severance_allowance":           {},
 	"calculate_social_insurance_contribution": {},
+	// calculate_fine_level and calculate_late_fine_payment (xu-phat-vphc):
+	// figures in, figures out.
+	"calculate_fine_level":        {},
+	"calculate_late_fine_payment": {},
 	"query_knowledge_graph": {
 		sourceIDKeys: map[string]struct{}{"knowledge_base_ids": {}},
 		sourceOutput: true,

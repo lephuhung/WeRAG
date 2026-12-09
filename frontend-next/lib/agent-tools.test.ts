@@ -20,7 +20,7 @@ describe("agent tools", () => {
     for (const n of ["draw_diagram", "generate_illustration", "check_spelling", "check_document_format", "compare_tax_methods", "calculate_household_tax", "calculate_contract_penalty", "calculate_late_payment_interest"]) {
       assert.ok(names.includes(n), n);
     }
-    for (const n of ["calculate_overtime_pay", "calculate_severance_allowance", "calculate_social_insurance_contribution"]) {
+    for (const n of ["calculate_overtime_pay", "calculate_severance_allowance", "calculate_social_insurance_contribution", "calculate_fine_level", "calculate_late_fine_payment"]) {
       assert.ok(names.includes(n), n);
     }
   });

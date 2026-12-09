@@ -36,6 +36,9 @@ var (
 	calcContractSubjectRe = regexp.MustCompile(`(?i)phạt\s+(?:vi\s+phạm|hợp\s+đồng|chậm)|tiền\s+phạt|mức\s+phạt|lãi\s+(?:chậm|suất|quá\s+hạn)|tiền\s+lãi|chậm\s+(?:trả|thanh\s+toán)`)
 	// what the labour tools compute: pay, allowances, insurance contributions
 	calcLabourSubjectRe = regexp.MustCompile(`(?i)lương|làm\s+thêm|tăng\s+ca|trợ\s+cấp|bảo\s+hiểm|bhxh|bhyt|bhtn`)
+	// what the fine tools compute: the fine within a frame and the late-payment
+	// surcharge (not any "bị phạt 20 triệu": a complaint is not a calculation)
+	calcFineSubjectRe = regexp.MustCompile(`(?i)mức\s+phạt|khung\s+(?:tiền\s+)?phạt|phạt\s+bao\s+nhiêu|tình\s+tiết\s+(?:giảm\s+nhẹ|tăng\s+nặng)|nộp\s+chậm|chậm\s+nộp`)
 	// a conclusion on an obligation or an amount owed
 	calcConclusionRe = regexp.MustCompile(`(?i)(?:phải|cần|không phải|không cần)\s+nộp|được\s+miễn|miễn\s+thuế|không\s+chịu\s+thuế|thuộc\s+(?:diện|đối tượng)\s+(?:không\s+)?(?:phải\s+)?nộp|` +
 		`(?:phải|bị)\s+(?:trả|chịu|nộp)\s+(?:tiền\s+)?(?:phạt|lãi)|vượt\s+(?:mức\s+)?(?:trần|lãi\s+suất\s+giới\s+hạn)|` +
@@ -52,6 +55,8 @@ var calcToolSubjects = map[string]*regexp.Regexp{
 	agenttools.ToolCalculateHouseholdTax:                calcSubjectRe,
 	agenttools.ToolCalculateContractPenalty:             calcContractSubjectRe,
 	agenttools.ToolCalculateLatePaymentInterest:         calcContractSubjectRe,
+	agenttools.ToolCalculateFineLevel:                   calcFineSubjectRe,
+	agenttools.ToolCalculateLateFinePayment:             calcFineSubjectRe,
 	agenttools.ToolCalculateOvertimePay:                 calcLabourSubjectRe,
 	agenttools.ToolCalculateSeveranceAllowance:          calcLabourSubjectRe,
 	agenttools.ToolCalculateSocialInsuranceContribution: calcLabourSubjectRe,

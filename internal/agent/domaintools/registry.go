@@ -12,6 +12,7 @@ import (
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/hopdong"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/laodong"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/opcvn"
+	"github.com/Tencent/WeKnora/internal/agent/domaintools/xuphat"
 )
 
 // Func is one formula: named inputs to named outputs, pure, no defaults.
@@ -41,6 +42,8 @@ var formulas = func() map[string]Formula {
 	add(laodong.ToolOvertimePay, laodong.OvertimeFormulas())
 	add(laodong.ToolSeveranceAllowance, laodong.SeveranceFormulas())
 	add(laodong.ToolSocialInsurance, laodong.InsuranceFormulas())
+	add(xuphat.ToolFineLevel, xuphat.FineFormulas())
+	add(xuphat.ToolLatePayment, xuphat.LateFormulas())
 	return out
 }()
 

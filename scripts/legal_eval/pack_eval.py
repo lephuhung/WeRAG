@@ -108,6 +108,7 @@ KNOWN_TOOLS = {"search_knowledge", "compare_tax_methods", "calculate_household_t
 # lao-dong-bhxh: calculation and clarification groups, its calculation tools
 CATEGORIES |= {"calc", "clarification"}
 KNOWN_TOOLS |= {"calculate_overtime_pay", "calculate_severance_allowance", "calculate_social_insurance_contribution"}
+KNOWN_TOOLS |= {"calculate_fine_level", "calculate_late_fine_payment"}
 STATUS_TOOLS = {"check_legal_status", "find_related_legal_documents"}
 CHECK_TYPES = {
     "must_label_draft": bool,

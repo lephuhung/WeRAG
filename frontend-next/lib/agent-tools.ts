@@ -88,6 +88,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   { name: "calculate_overtime_pay", group: "calc" },
   { name: "calculate_severance_allowance", group: "calc" },
   { name: "calculate_social_insurance_contribution", group: "calc" },
+  { name: "calculate_fine_level", group: "calc" },
+  { name: "calculate_late_fine_payment", group: "calc" },
 ];
 
 const KNOWN = new Set(AGENT_TOOLS.map((t) => t.name));

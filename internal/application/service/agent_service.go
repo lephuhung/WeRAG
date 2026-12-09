@@ -1410,6 +1410,12 @@ func (s *agentService) registerTools(
 		case tools.ToolCalculateSocialInsuranceContribution:
 			toolToRegister = tools.NewCalculateSocialInsuranceContributionTool().
 				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateSocialInsuranceContribution))
+		case tools.ToolCalculateFineLevel:
+			toolToRegister = tools.NewCalculateFineLevelTool().
+				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateFineLevel))
+		case tools.ToolCalculateLateFinePayment:
+			toolToRegister = tools.NewCalculateLateFinePaymentTool().
+				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateLateFinePayment))
 
 		case tools.ToolShellExec, tools.ToolReadFile, tools.LegacyToolReadSkill, tools.LegacyToolExecuteSkillScript,
 			tools.ToolListSandboxFiles, tools.LegacyToolReadSandboxFile, tools.ToolWriteSandboxFile,
