@@ -30,8 +30,9 @@ type calcGateKey struct{}
 var (
 	// an amount of money: "2,4 tỷ", "900 triệu đồng", "1.000.000.000 đ"
 	calcAmountRe = regexp.MustCompile(`(?i)\d[\d.,]*\s*(?:tỷ|tỉ|triệu|tr|nghìn|ngàn|đồng|vnđ|vnd|đ)(?:[^\p{L}]|$)`)
-	// what the calculation tools compute: taxes on revenue or profit
-	calcSubjectRe = regexp.MustCompile(`(?i)thuế|gtgt|tncn|doanh\s+thu|lợi\s+nhuận`)
+	// what the calculation tools compute: taxes on revenue or profit, and
+	// the charges of a house or land transfer or conversion
+	calcSubjectRe = regexp.MustCompile(`(?i)thuế|gtgt|tncn|doanh\s+thu|lợi\s+nhuận|trước\s+bạ|tiền\s+sử\s+dụng\s+đất`)
 	// a conclusion on an obligation or an amount owed
 	calcConclusionRe = regexp.MustCompile(`(?i)(?:phải|cần|không phải|không cần)\s+nộp|được\s+miễn|miễn\s+thuế|không\s+chịu\s+thuế|thuộc\s+(?:diện|đối tượng)\s+(?:không\s+)?(?:phải\s+)?nộp`)
 )

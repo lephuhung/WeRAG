@@ -37,6 +37,10 @@ func TestMarkCalcRequired(t *testing.T) {
 	require.True(t, calcAmountRe.MatchString("900 triệu một năm"))
 	require.True(t, calcAmountRe.MatchString("1.000.000.000 đ"))
 	require.False(t, calcAmountRe.MatchString("Điều 4 khoản 1"))
+	land := calcTools(agenttools.ToolCalculatePropertyTransferCosts, agenttools.ToolCalculateLandUseFeeOnConversion)
+	for _, text := range []string{"Mua nhà 2 tỷ đồng thì lệ phí trước bạ bao nhiêu?", "Chuyển 200 m² đất vườn lên thổ cư, giá đất ở 5 triệu đồng/m², tiền sử dụng đất bao nhiêu?"} {
+		require.NotNil(t, calcRequiredTools(markCalcRequired(types.WithUserQuery(context.Background(), text), land, nil)), text)
+	}
 }
 
 func TestConcludesWithoutTool(t *testing.T) {

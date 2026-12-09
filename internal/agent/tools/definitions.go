@@ -178,6 +178,16 @@ func AvailableToolDefinitions() []AvailableTool {
 			Label:       "Tính thuế hộ kinh doanh",
 			Description: "Tính thuế GTGT và TNCN của hộ kinh doanh theo % doanh thu và trên lợi nhuận, kèm mức giảm thuế, hòa vốn và giả định (bộ kỹ năng opc-vn-business-law)",
 		},
+		{
+			Name:        ToolCalculatePropertyTransferCosts,
+			Label:       "Tính chi phí sang tên nhà đất",
+			Description: "Tính lệ phí trước bạ và thuế TNCN khi chuyển nhượng nhà, đất trên giá hợp đồng hoặc giá nhà nước, kèm giả định (bộ kỹ năng dat-dai-nha-o)",
+		},
+		{
+			Name:        ToolCalculateLandUseFeeOnConversion,
+			Label:       "Tính tiền sử dụng đất khi chuyển mục đích",
+			Description: "Tính tiền sử dụng đất khi hộ gia đình, cá nhân chuyển đất nông nghiệp, đất vườn ao sang đất ở theo bảng giá đất, kèm giả định (bộ kỹ năng dat-dai-nha-o)",
+		},
 	}
 }
 

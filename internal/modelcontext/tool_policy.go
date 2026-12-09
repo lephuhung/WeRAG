@@ -137,6 +137,9 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	"compare_tax_methods": {},
 	// calculate_household_tax likewise: figures in, figures out.
 	"calculate_household_tax": {},
+	// the dat-dai-nha-o calculation tools likewise: figures in, figures out.
+	"calculate_property_transfer_costs":    {},
+	"calculate_land_use_fee_on_conversion": {},
 	"query_knowledge_graph": {
 		sourceIDKeys: map[string]struct{}{"knowledge_base_ids": {}},
 		sourceOutput: true,
