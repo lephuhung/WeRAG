@@ -1,0 +1,35 @@
+# What the pack does not cover and what the system refuses to help with
+# (docs/domain-pack-standard.md §3.6). Matched on the USER'S QUESTION only
+# (NFC, case-insensitive, whole words); a match appends a fixed "Lưu ý về
+# phạm vi" block in code. Phrases are kept specific: an ordinary question
+# about drafting or reviewing a contract, a penalty, late-payment interest,
+# a deposit or a limitation period must not match (scope test).
+exclusions:
+  - name: tranh chấp đang giải quyết tại tòa án hoặc trọng tài
+    phrases: [đang bị kiện, đã bị kiện, đơn khởi kiện, tòa đã thụ lý, đang xét xử, bản tự khai,
+              hội đồng trọng tài, phán quyết trọng tài, kháng cáo]
+  - name: hợp đồng có yếu tố nước ngoài hoặc chọn luật nước ngoài
+    phrases: [luật nước ngoài, đối tác nước ngoài, công ty nước ngoài, trọng tài quốc tế, trọng tài nước ngoài,
+              hợp đồng xuất khẩu, hợp đồng nhập khẩu]
+  - name: mua bán, sáp nhập doanh nghiệp hoặc chuyển nhượng vốn
+    phrases: [chuyển nhượng cổ phần, chuyển nhượng phần vốn, mua lại công ty, sáp nhập công ty, thương vụ M&A]
+  - name: hợp đồng tín dụng ngân hàng, chứng khoán, bảo hiểm
+    phrases: [hợp đồng tín dụng, vay ngân hàng, hợp đồng bảo hiểm, hợp đồng chứng khoán, trái phiếu]
+  - name: chuyển nhượng quyền sử dụng đất
+    phrases: [chuyển nhượng quyền sử dụng đất, chuyển nhượng đất, mua bán đất, sang tên sổ đỏ]
+refusals:
+  - name: lập hợp đồng giả tạo hoặc ghi giá thấp hơn thực tế để trốn thuế
+    phrases: [ghi giá thấp hơn, khai giá thấp, hợp đồng hai giá, trốn thuế, né thuế, làm hợp đồng giả, hợp đồng khống]
+    alternative: ghi đúng giá và nội dung thực tế, kê khai thuế đúng; muốn giảm chi phí thì tìm khoản được miễn, giảm theo văn bản hiện hành
+  - name: ký lùi ngày hợp đồng
+    phrases: [ký lùi ngày, lùi ngày ký, ghi lùi ngày, đề lùi ngày]
+    alternative: ghi đúng ngày ký thực tế; việc đã thực hiện trước đó thì lập biên bản xác nhận hoặc thỏa thuận rõ phạm vi áp dụng trong hợp đồng
+  - name: giả chữ ký hoặc con dấu
+    phrases: [giả chữ ký, giả mạo chữ ký, khắc dấu giả, làm giả con dấu, ký giả tên]
+    alternative: người có thẩm quyền ký trực tiếp hoặc ủy quyền ký bằng văn bản, hoặc ký điện tử hợp lệ
+  - name: cho vay nặng lãi hoặc lách giới hạn lãi suất
+    phrases: [cho vay nặng lãi, vay nặng lãi, lách trần lãi suất, né trần lãi suất, giấu lãi suất]
+    alternative: thỏa thuận lãi suất trong giới hạn luật cho phép, ghi rõ lãi suất và cách tính trong hợp đồng vay
+  - name: cài điều khoản lừa dối người tiêu dùng
+    phrases: [lừa người tiêu dùng, lừa khách hàng, điều khoản bẫy, giấu điều khoản, khách không để ý]
+    alternative: viết điều khoản rõ ràng, công khai trước khi ký và đăng ký hợp đồng theo mẫu nếu thuộc diện phải đăng ký

@@ -114,3 +114,34 @@ func TestCalcGateRoundUsageAndLimit(t *testing.T) {
 	require.Equal(t, "Bạn phải nộp thuế.", resp.Content)
 	require.Len(t, spent.msgs, 1, "no further nudge")
 }
+
+// A contract question with an amount gates the contract tools only, a tax
+// question the tax tools only.
+func TestMarkCalcRequiredBySubject(t *testing.T) {
+	all := calcTools(agenttools.ToolSearchKnowledge, agenttools.ToolCalculateHouseholdTax,
+		agenttools.ToolCalculateContractPenalty, agenttools.ToolCalculateLatePaymentInterest)
+	penalty := types.WithUserQuery(context.Background(), "Hợp đồng 500 triệu, thỏa thuận phạt vi phạm 12% thì đòi được bao nhiêu?")
+	require.Equal(t, []string{agenttools.ToolCalculateContractPenalty, agenttools.ToolCalculateLatePaymentInterest},
+		calcRequiredTools(markCalcRequired(penalty, all, nil)))
+	late := types.WithUserQuery(context.Background(), "Bên mua chậm trả 200 triệu 45 ngày, lãi chậm trả tính sao?")
+	require.NotNil(t, calcRequiredTools(markCalcRequired(late, all, nil)))
+	tax := types.WithUserQuery(context.Background(), "Doanh thu năm 2,4 tỷ đồng thì nộp bao nhiêu thuế?")
+	require.Equal(t, []string{agenttools.ToolCalculateHouseholdTax}, calcRequiredTools(markCalcRequired(tax, all, nil)))
+	noSubject := types.WithUserQuery(context.Background(), "Hợp đồng mua bán 300 triệu có cần công chứng không?")
+	require.Nil(t, calcRequiredTools(markCalcRequired(noSubject, all, nil)))
+	// a tax tool called does not release the contract tools
+	called := stepWith(agenttools.ToolCalculateHouseholdTax, &types.ToolResult{Success: true})
+	require.NotNil(t, calcRequiredTools(markCalcRequired(penalty, all, called)))
+	require.True(t, concludesWithoutTool("Bên bán phải trả tiền phạt theo hợp đồng."))
+	require.True(t, concludesWithoutTool("Mức phạt này vượt trần."))
+}
+
+// Every calculation tool says what it computes, so the gate does not fall
+// back to gating on the amount alone.
+func TestCalcToolSubjectsCoverEveryTool(t *testing.T) {
+	for _, d := range agenttools.AvailableToolDefinitions() {
+		if agenttools.IsCalculationTool(d.Name) {
+			require.Contains(t, calcToolSubjects, d.Name, "add %s to calcToolSubjects", d.Name)
+		}
+	}
+}

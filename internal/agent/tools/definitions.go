@@ -178,6 +178,16 @@ func AvailableToolDefinitions() []AvailableTool {
 			Label:       "Tính thuế hộ kinh doanh",
 			Description: "Tính thuế GTGT và TNCN của hộ kinh doanh theo % doanh thu và trên lợi nhuận, kèm mức giảm thuế, hòa vốn và giả định (bộ kỹ năng opc-vn-business-law)",
 		},
+		{
+			Name:        ToolCalculateContractPenalty,
+			Label:       "Tính phạt vi phạm hợp đồng",
+			Description: "Tính tiền phạt vi phạm theo tỷ lệ thỏa thuận, so với mức trần của luật áp dụng, kèm giả định (bộ kỹ năng hop-dong-dan-su-thuong-mai)",
+		},
+		{
+			Name:        ToolCalculateLatePaymentInterest,
+			Label:       "Tính lãi chậm trả",
+			Description: "Tính lãi chậm trả theo lãi suất năm và số ngày chậm, so với lãi suất giới hạn, kèm giả định (bộ kỹ năng hop-dong-dan-su-thuong-mai)",
+		},
 	}
 }
 

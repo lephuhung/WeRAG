@@ -30,11 +30,31 @@ type calcGateKey struct{}
 var (
 	// an amount of money: "2,4 tỷ", "900 triệu đồng", "1.000.000.000 đ"
 	calcAmountRe = regexp.MustCompile(`(?i)\d[\d.,]*\s*(?:tỷ|tỉ|triệu|tr|nghìn|ngàn|đồng|vnđ|vnd|đ)(?:[^\p{L}]|$)`)
-	// what the calculation tools compute: taxes on revenue or profit
+	// what the tax tools compute: taxes on revenue or profit
 	calcSubjectRe = regexp.MustCompile(`(?i)thuế|gtgt|tncn|doanh\s+thu|lợi\s+nhuận`)
+	// what the contract tools compute: a penalty, interest on a late payment
+	calcContractSubjectRe = regexp.MustCompile(`(?i)phạt\s+(?:vi\s+phạm|hợp\s+đồng|chậm)|tiền\s+phạt|mức\s+phạt|lãi\s+(?:chậm|suất|quá\s+hạn)|tiền\s+lãi|chậm\s+(?:trả|thanh\s+toán)`)
 	// a conclusion on an obligation or an amount owed
-	calcConclusionRe = regexp.MustCompile(`(?i)(?:phải|cần|không phải|không cần)\s+nộp|được\s+miễn|miễn\s+thuế|không\s+chịu\s+thuế|thuộc\s+(?:diện|đối tượng)\s+(?:không\s+)?(?:phải\s+)?nộp`)
+	calcConclusionRe = regexp.MustCompile(`(?i)(?:phải|cần|không phải|không cần)\s+nộp|được\s+miễn|miễn\s+thuế|không\s+chịu\s+thuế|thuộc\s+(?:diện|đối tượng)\s+(?:không\s+)?(?:phải\s+)?nộp|(?:phải|bị)\s+(?:trả|chịu|nộp)\s+(?:tiền\s+)?(?:phạt|lãi)|vượt\s+(?:mức\s+)?(?:trần|lãi\s+suất\s+giới\s+hạn)`)
 )
+
+// calcToolSubjects is what each calculation tool computes: a question gates
+// a tool only when it names that tool's subject, so a contract question with
+// an amount does not push a tax tool, nor the reverse. A calculation tool
+// missing here gates on the amount alone (TestCalcToolSubjectsCoverEveryTool
+// lists it).
+var calcToolSubjects = map[string]*regexp.Regexp{
+	agenttools.ToolCompareTaxMethods:            calcSubjectRe,
+	agenttools.ToolCalculateHouseholdTax:        calcSubjectRe,
+	agenttools.ToolCalculateContractPenalty:     calcContractSubjectRe,
+	agenttools.ToolCalculateLatePaymentInterest: calcContractSubjectRe,
+}
+
+// calcToolMatches reports whether question names what tool computes.
+func calcToolMatches(tool, question string) bool {
+	re, ok := calcToolSubjects[tool]
+	return !ok || re.MatchString(question)
+}
 
 // calculationToolsOffered lists the calculation tools among the round's
 // tools, in their order.
@@ -67,18 +87,25 @@ func calculationToolCalled(steps []types.AgentStep, names []string) bool {
 }
 
 // markCalcRequired flags the round's ctx with the calculation tools to call
-// first when the turn's question carries an amount, the round offers such a
-// tool and none was called yet; ctx unchanged otherwise.
+// first when the turn's question carries an amount and names what a
+// calculation tool of the round computes (calcToolSubjects), and none of
+// those tools was called yet; ctx unchanged otherwise.
 func markCalcRequired(ctx context.Context, tools []chat.Tool, steps []types.AgentStep) context.Context {
 	names := calculationToolsOffered(tools)
-	if len(names) == 0 || calculationToolCalled(steps, names) {
-		return ctx
-	}
 	q := types.UserQueryFromContext(ctx)
-	if !calcAmountRe.MatchString(q) || !calcSubjectRe.MatchString(q) {
+	if len(names) == 0 || !calcAmountRe.MatchString(q) {
 		return ctx
 	}
-	return context.WithValue(ctx, calcGateKey{}, names)
+	var gated []string
+	for _, n := range names {
+		if calcToolMatches(n, q) {
+			gated = append(gated, n)
+		}
+	}
+	if len(gated) == 0 || calculationToolCalled(steps, gated) {
+		return ctx
+	}
+	return context.WithValue(ctx, calcGateKey{}, gated)
 }
 
 // calcRequiredTools is what markCalcRequired recorded; nil when the round
@@ -97,7 +124,7 @@ func concludesWithoutTool(answer string) bool {
 // calcToolNudge asks the model to call the tools before concluding.
 func calcToolNudge(names []string) string {
 	return "[Hệ thống] Câu hỏi có số tiền và trợ lý có công cụ tính (" + strings.Join(names, ", ") + "). " +
-		"Chưa kết luận số thuế hay việc phải / không phải nộp: gọi công cụ đó trước, với các tham số tra được trong văn bản hiện hành. " +
+		"Chưa kết luận số tiền (thuế, tiền phạt, tiền lãi) hay việc phải / không phải nộp, trả: gọi công cụ đó trước, với các tham số tra được trong văn bản hiện hành. " +
 		"Thiếu số liệu thì hỏi người dùng. Không tự tính, không trả lời lại khi chưa gọi công cụ."
 }
 

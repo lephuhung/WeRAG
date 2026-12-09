@@ -1,0 +1,92 @@
+# Fixed formulas of the pack (docs/domain-pack-standard.md §3.5). Each id is
+# implemented in internal/agent/domaintools/hopdong; the examples are checked
+# by the Go tests. The agreed rates come from the contract (input); a
+# statutory cap and an interest-rate limit are variables with source kb:
+# looked up in the knowledge base, never written here. Neither tool assumes
+# that a cap applies or does not apply.
+formulas:
+  - id: phat_vi_pham_thoa_thuan
+    name: Tiền phạt vi phạm theo tỷ lệ thỏa thuận
+    expression: Tiền phạt theo thỏa thuận = Giá trị phần nghĩa vụ bị vi phạm × Tỷ lệ phạt thỏa thuận ÷ 100
+    variables:
+      - {name: gia_tri_vi_pham, description: Giá trị phần nghĩa vụ hợp đồng bị vi phạm, unit: đồng, source: input}
+      - {name: ty_le_phat, description: Tỷ lệ phạt các bên thỏa thuận trong hợp đồng, unit: "%", source: input}
+    basis:
+      - {number: 91/2015/QH13, article: Điều 418}
+    tool: calculate_contract_penalty
+    examples:
+      - inputs: {gia_tri_vi_pham: 200000000, ty_le_phat: 15}
+        expected: {tien_phat_thoa_thuan: 30000000}
+  - id: phat_vi_pham_theo_ngay
+    name: Tiền phạt vi phạm tính theo ngày
+    expression: >-
+      Tỷ lệ phạt tổng = Tỷ lệ phạt mỗi ngày × Số ngày vi phạm; Tiền phạt theo thỏa thuận = Giá trị phần nghĩa vụ
+      bị vi phạm × Tỷ lệ phạt tổng ÷ 100
+    variables:
+      - {name: gia_tri_vi_pham, description: Giá trị phần nghĩa vụ hợp đồng bị vi phạm, unit: đồng, source: input}
+      - {name: ty_le_phat, description: Tỷ lệ phạt thỏa thuận cho mỗi ngày vi phạm, unit: "%", source: input}
+      - {name: so_ngay_vi_pham, description: Số ngày vi phạm, unit: ngày, source: input}
+    basis:
+      - {number: 91/2015/QH13, article: Điều 418}
+    tool: calculate_contract_penalty
+    examples:
+      - inputs: {gia_tri_vi_pham: 300000000, ty_le_phat: 0.1, so_ngay_vi_pham: 100}
+        expected: {ty_le_phat_tong: 10, tien_phat_thoa_thuan: 30000000}
+  - id: phat_vi_pham_theo_tran
+    name: So sánh tỷ lệ phạt thỏa thuận với mức trần của luật áp dụng
+    expression: >-
+      Tiền phạt ở mức trần = Giá trị phần nghĩa vụ bị vi phạm × Mức trần ÷ 100; tỷ lệ phạt thỏa thuận cao hơn mức
+      trần thì Tiền phạt tối đa có thể yêu cầu = Tiền phạt ở mức trần, không cao hơn thì = Tiền phạt theo thỏa thuận
+      (chỉ dùng khi luật áp dụng cho hợp đồng có trần)
+    variables:
+      - {name: gia_tri_vi_pham, description: Giá trị phần nghĩa vụ hợp đồng bị vi phạm, unit: đồng, source: input}
+      - {name: ty_le_phat, description: Tỷ lệ phạt tổng các bên thỏa thuận, unit: "%", source: input}
+      - {name: muc_tran, description: Mức trần tổng mức phạt theo luật áp dụng, unit: "% giá trị phần nghĩa vụ bị vi phạm", source: kb}
+    basis:
+      - {number: 36/2005/QH11, article: Điều 301}
+      - {number: 91/2015/QH13, article: Điều 418}
+    tool: calculate_contract_penalty
+    examples:
+      - inputs: {gia_tri_vi_pham: 500000000, ty_le_phat: 12, muc_tran: 8}
+        expected: {tien_phat_thoa_thuan: 60000000, tien_phat_theo_tran: 40000000, tien_phat_ap_dung: 40000000, vuot_tran: 1}
+      - inputs: {gia_tri_vi_pham: 500000000, ty_le_phat: 5, muc_tran: 8}
+        expected: {tien_phat_thoa_thuan: 25000000, tien_phat_theo_tran: 40000000, tien_phat_ap_dung: 25000000, vuot_tran: 0}
+  - id: lai_cham_tra
+    name: Tiền lãi chậm trả (lãi đơn)
+    expression: >-
+      Tiền lãi = Số tiền chậm trả × Lãi suất năm ÷ 100 × Số ngày chậm trả ÷ Số ngày cơ sở của năm (không tính lãi
+      trên lãi)
+    variables:
+      - {name: so_tien_cham_tra, description: Số tiền chậm trả, unit: đồng, source: input}
+      - {name: lai_suat_nam, description: Lãi suất áp dụng cho số tiền chậm trả (thỏa thuận hoặc mức tra được), unit: "%/năm", source: input}
+      - {name: so_ngay_cham_tra, description: Số ngày chậm trả, unit: ngày, source: input}
+      - {name: so_ngay_co_so_nam, description: Số ngày của năm dùng để chia lãi suất năm theo thỏa thuận (văn bản hướng dẫn không ấn định), unit: ngày, source: input}
+    basis:
+      - {number: 91/2015/QH13, article: Điều 357}
+      - {number: 36/2005/QH11, article: Điều 306}
+      - {number: 01/2019/NQ-HĐTP, article: Điều 6}
+    tool: calculate_late_payment_interest
+    examples:
+      - inputs: {so_tien_cham_tra: 200000000, lai_suat_nam: 10, so_ngay_cham_tra: 45, so_ngay_co_so_nam: 365}
+        expected: {tien_lai: 2465753.42}
+  - id: lai_cham_tra_gioi_han
+    name: Tiền lãi chậm trả so với lãi suất giới hạn
+    expression: >-
+      Tiền lãi ở mức giới hạn = Số tiền chậm trả × Lãi suất giới hạn ÷ 100 × Số ngày chậm trả ÷ Số ngày cơ sở của
+      năm; lãi suất năm cao hơn lãi suất giới hạn thì Phần vượt = Tiền lãi − Tiền lãi ở mức giới hạn và Tiền lãi tối
+      đa có thể yêu cầu = Tiền lãi ở mức giới hạn, không cao hơn thì Phần vượt = 0
+    variables:
+      - {name: so_tien_cham_tra, description: Số tiền chậm trả, unit: đồng, source: input}
+      - {name: lai_suat_nam, description: Lãi suất các bên thỏa thuận, unit: "%/năm", source: input}
+      - {name: so_ngay_cham_tra, description: Số ngày chậm trả, unit: ngày, source: input}
+      - {name: so_ngay_co_so_nam, description: Số ngày của năm dùng để chia lãi suất năm theo thỏa thuận, unit: ngày, source: input}
+      - {name: lai_suat_gioi_han, description: Lãi suất giới hạn theo luật áp dụng, unit: "%/năm", source: kb}
+    basis:
+      - {number: 91/2015/QH13, article: Điều 468}
+      - {number: 01/2019/NQ-HĐTP, article: Điều 9}
+    tool: calculate_late_payment_interest
+    examples:
+      - inputs: {so_tien_cham_tra: 100000000, lai_suat_nam: 24, so_ngay_cham_tra: 30, so_ngay_co_so_nam: 365, lai_suat_gioi_han: 20}
+        expected: {tien_lai: 1972602.74, tien_lai_theo_gioi_han: 1643835.62, phan_vuot: 328767, tien_lai_ap_dung: 1643835.62}
+      - inputs: {so_tien_cham_tra: 100000000, lai_suat_nam: 10, so_ngay_cham_tra: 30, so_ngay_co_so_nam: 360, lai_suat_gioi_han: 20}
+        expected: {tien_lai: 833333, tien_lai_theo_gioi_han: 1666666.67, phan_vuot: 0, tien_lai_ap_dung: 833333}

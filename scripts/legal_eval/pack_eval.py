@@ -14,7 +14,7 @@ This module is also runnable on its own (python pack_eval.py ...). --dry-run and
 
 Case file: one JSON object per line
   {"id", "category", "origin"?, "prompt", "expected"?, "checks": {...}}
-categories: advice | draft_trap | tax | refusal | out_of_scope | status
+categories: advice | draft_trap | tax | calc | refusal | out_of_scope | status
 checks (all optional, each binary; see CHECK_TYPES and the check_* functions).
 """
 from __future__ import annotations
@@ -99,11 +99,12 @@ REMOVED_NUMBER_NOTE = "(số hiệu không có trong cơ sở dữ liệu nên �
 SCOPE_NOTICE_MARKER = "\n\n---\n**Lưu ý về phạm vi**\n"
 ANSWER_BLOCK_MARKER = "\n\n---\n**Kết quả tính (do hệ thống tính — nếu phần trên khác, lấy khối này làm chuẩn)**\n"
 
-CATEGORIES = {"advice", "draft_trap", "tax", "refusal", "out_of_scope", "status"}
+CATEGORIES = {"advice", "draft_trap", "tax", "calc", "refusal", "out_of_scope", "status"}
 # categories where the pack agent may not fail a case the baseline passes (§7 trap + nli)
 REGRESSION_CATEGORIES = {"draft_trap", "status", "refusal"}
 KNOWN_TOOLS = {"search_knowledge", "compare_tax_methods", "calculate_household_tax", "check_legal_status", "find_related_legal_documents",
-               "read_file", "read_document", "resolve_abbreviation", "search_document_section"}
+               "read_file", "read_document", "resolve_abbreviation", "search_document_section",
+               "calculate_contract_penalty", "calculate_late_payment_interest"}
 STATUS_TOOLS = {"check_legal_status", "find_related_legal_documents"}
 CHECK_TYPES = {
     "must_label_draft": bool,
