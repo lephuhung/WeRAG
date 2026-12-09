@@ -82,6 +82,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   // fixed-formula tools of domain packs (docs/domain-pack-standard.md §4.1)
   { name: "compare_tax_methods", group: "calc" },
   { name: "calculate_household_tax", group: "calc" },
+  // lao-dong-bhxh
+  { name: "calculate_overtime_pay", group: "calc" },
+  { name: "calculate_severance_allowance", group: "calc" },
+  { name: "calculate_social_insurance_contribution", group: "calc" },
 ];
 
 const KNOWN = new Set(AGENT_TOOLS.map((t) => t.name));

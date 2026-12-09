@@ -20,6 +20,9 @@ describe("agent tools", () => {
     for (const n of ["draw_diagram", "generate_illustration", "check_spelling", "check_document_format", "compare_tax_methods", "calculate_household_tax"]) {
       assert.ok(names.includes(n), n);
     }
+    for (const n of ["calculate_overtime_pay", "calculate_severance_allowance", "calculate_social_insurance_contribution"]) {
+      assert.ok(names.includes(n), n);
+    }
   });
 
   it("maps retired names and drops duplicates", () => {
