@@ -36,6 +36,12 @@ func (c *tokenCounters) Get(_ context.Context, scopeType, _ string, _ []string) 
 	}, nil
 }
 
+func (c *tokenCounters) SumDays(context.Context, string, string, []string, string, string) (map[string]int64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return map[string]int64{types.UsageMetricTokens: c.tokens}, nil
+}
+
 func monthTokens(limit int64) types.UsageLimit {
 	return types.UsageLimit{Metric: types.UsageMetricTokens, Period: types.UsagePeriodMonth, Limit: limit}
 }

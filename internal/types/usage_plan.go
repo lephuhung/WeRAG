@@ -242,6 +242,16 @@ type UsageSubscription struct {
 	Note           string       `json:"note"            gorm:"type:text"`
 	CreatedAt      time.Time    `json:"created_at"`
 	UpdatedAt      time.Time    `json:"updated_at"`
+
+	// CycleAnchor starts the quota cycles (usage_cycle.go) when set,
+	// StartsAt otherwise: a lapsed subscription brought back restarts them.
+	// CycleCarryFrom is where the window starts, until CycleCarryUntil, when
+	// this subscription replaced a current paid one: its usage so far counts
+	// until the replaced one's cycle would have ended. All three are set by
+	// the services only.
+	CycleAnchor     *time.Time `json:"-"`
+	CycleCarryFrom  *time.Time `json:"-"`
+	CycleCarryUntil *time.Time `json:"-"`
 }
 
 // TableName returns the table name.
@@ -294,6 +304,11 @@ type UsageLimitStatus struct {
 	Used      int64  `json:"used"`
 	Remaining int64  `json:"remaining"`
 	Exhausted bool   `json:"exhausted"`
+	// PeriodStart is when the counted period started (a month limit's
+	// quota cycle, see usage_cycle.go), ResetsAt when the limit counts
+	// again (the cycle's end; the next Vietnam midnight for a day limit).
+	PeriodStart *time.Time `json:"period_start,omitempty"`
+	ResetsAt    *time.Time `json:"resets_at,omitempty"`
 }
 
 // UsageEntitlement is what governs a caller's turns right now: the
@@ -331,6 +346,10 @@ type UsageEntitlement struct {
 	// while the caller's own package stands in for it; nil otherwise. It
 	// lets a Tenant Admin still see that the Tổ chức needs a renewal.
 	LapsedTenant *UsageLapsedPackage `json:"lapsed_tenant,omitempty"`
+
+	// CycleWindow is the span the month limits were counted over; the
+	// reservations re-read the counters over the same one.
+	CycleWindow UsageCycleWindow `json:"-"`
 }
 
 // UsageLapsedPackage names a package that no longer applies.
@@ -377,6 +396,8 @@ type UsageDenial struct {
 	// StartsAt: an "expired" refusal of a package that has not started
 	// yet, and when it starts (the reason stays "expired" for old clients).
 	StartsAt *time.Time `json:"starts_at,omitempty"`
+	// ResetsAt: when the limit counts again (limit_exhausted, limit_reserved).
+	ResetsAt *time.Time `json:"resets_at,omitempty"`
 }
 
 // UsageSubscriptionFilter narrows a subscription listing.

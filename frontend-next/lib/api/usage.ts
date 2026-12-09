@@ -67,7 +67,13 @@ export interface UsageLimit {
 }
 
 export interface UsageLimitStatus extends UsageLimit {
+  /** YYYY-MM-DD: today for a day limit, the quota cycle's first day for a month limit. */
   period_key: string;
+  /** When the counted period started: a month limit counts per quota cycle
+   * from the purchase date, not per calendar month. */
+  period_start?: string;
+  /** When the limit counts again (cycle end; next Vietnam midnight for a day limit). */
+  resets_at?: string;
   used: number;
   remaining: number;
   exhausted: boolean;

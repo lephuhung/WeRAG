@@ -68,7 +68,14 @@ export class ChatStreamError extends Error {
 }
 
 /** details of a limit_exhausted refusal: which limit, and how much of it. */
-export type UsageLimitDetails = { metric: string; period: string; limit: number; used: number };
+export type UsageLimitDetails = {
+  metric: string;
+  period: string;
+  limit: number;
+  used: number;
+  /** when the limit counts again (ISO time; the quota cycle's end for a month limit) */
+  resetsAt?: string;
+};
 /** details of a 2104 refusal whose add-on right ended. */
 export type AddonEndedDetails = { name: string; endsAt: string };
 
@@ -93,7 +100,7 @@ export function parseErrorEnvelope(body: string): ErrorEnvelope {
       const e = p.error as { code?: unknown; message?: unknown; details?: unknown };
       const details =
         e.details && typeof e.details === "object"
-          ? (e.details as { reason?: unknown; starts_at?: unknown; metric?: unknown; period?: unknown; limit?: unknown; used?: unknown; agent_name?: unknown; ends_at?: unknown })
+          ? (e.details as { reason?: unknown; starts_at?: unknown; metric?: unknown; period?: unknown; limit?: unknown; used?: unknown; agent_name?: unknown; ends_at?: unknown; resets_at?: unknown })
           : null;
       const out: ErrorEnvelope = {
         code: typeof e.code === "number" ? e.code : undefined,
@@ -108,6 +115,7 @@ export function parseErrorEnvelope(body: string): ErrorEnvelope {
       }
       if (out.reason === "limit_exhausted" && typeof details?.metric === "string" && typeof details.period === "string" && typeof details.limit === "number") {
         out.usage = { metric: details.metric, period: details.period, limit: details.limit, used: typeof details.used === "number" ? details.used : details.limit };
+        if (typeof details.resets_at === "string" && details.resets_at) out.usage.resetsAt = details.resets_at;
       }
       if (out.reason === "addon_expired" && typeof details?.ends_at === "string") {
         out.addon = { name: typeof details.agent_name === "string" ? details.agent_name : "", endsAt: details.ends_at };
@@ -323,7 +331,9 @@ export function chatErrorText(
       return viewer.isTenantAdmin ? { key: "chat.err.usage.noSeatAdmin", action: "seats" } : { key: textKey };
     case "chat.err.usage.limit": {
       const u = env?.usage;
-      const date = u ? limitResetDate(u.period, now) : "";
+      // a month limit counts per quota cycle: older payloads without
+      // resets_at fall back to the calendar
+      const date = !u ? "" : u.resetsAt ? formatDate(u.resetsAt) : limitResetDate(u.period, now);
       if (u && date && u.limit > 0) {
         return {
           key: canBuy ? "chat.err.usage.limitDetailBuy" : "chat.err.usage.limitDetail",

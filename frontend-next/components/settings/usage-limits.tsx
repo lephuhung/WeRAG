@@ -5,6 +5,7 @@
  * workspace package page and the account menu. */
 import { useT } from "@/lib/i18n";
 import { formatTokens, type UsageLimitStatus } from "@/lib/api/usage";
+import { quotaPeriod } from "@/lib/usage-meter";
 
 export function LimitStatusList({
   items,
@@ -20,6 +21,11 @@ export function LimitStatusList({
 }) {
   const { t } = useT();
   if (!items.length) return <span className="caption text-muted-soft">{t("usg.unlimited")}</span>;
+  // month limits count per quota cycle from the purchase date
+  const period = quotaPeriod(items);
+  const periodLine = period && (
+    <div className="w-full text-[11.5px] text-muted">{t("usg.quotaPeriod", { from: period.from, to: period.to })}</div>
+  );
   if (variant === "ring") {
     return (
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -41,6 +47,7 @@ export function LimitStatusList({
             </div>
           );
         })}
+        {periodLine}
       </div>
     );
   }
@@ -65,6 +72,7 @@ export function LimitStatusList({
           </div>
         );
       })}
+      {periodLine}
     </div>
   );
 }

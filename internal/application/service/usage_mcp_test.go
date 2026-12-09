@@ -91,7 +91,7 @@ func TestCheckMCPCallRefusesLikeAChatTurn(t *testing.T) {
 	monthly := tenantSub(mcpPlan(`{}`,
 		types.UsageLimit{Metric: types.UsageMetricTokens, Period: types.UsagePeriodMonth, Limit: 1000}))
 	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
-		"tenant/10003": {{Metric: types.UsageMetricTokens, PeriodKey: "2026-10", Value: 1000}},
+		"tenant/10003": {{Metric: types.UsageMetricTokens, PeriodKey: "2026-10-13", Value: 1000}},
 	}}
 	_, err = mcpGuard(monthly, counters, on).CheckMCPCall(ctx, 10003, "user-1")
 	d := mcpDenial(t, err)

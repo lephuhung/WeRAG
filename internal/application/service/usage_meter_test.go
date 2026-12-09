@@ -41,6 +41,10 @@ func (f *fakeUsageCounterRepo) SumByPeriod(context.Context, string, string) ([]*
 	return nil, nil
 }
 
+func (f *fakeUsageCounterRepo) SumDays(context.Context, string, string, []string, string, string) (map[string]int64, error) {
+	return nil, nil
+}
+
 func (f *fakeUsageCounterRepo) DeleteScope(context.Context, string, string) error { return nil }
 
 func (f *fakeUsageCounterRepo) AddMessageUsage(_ context.Context, id string, incs []types.UsageIncrement) (bool, error) {

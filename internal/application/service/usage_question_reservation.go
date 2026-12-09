@@ -130,7 +130,7 @@ func (g *usageGuard) reserveQuestion(ctx context.Context, ent *types.UsageEntitl
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := g.now()
-	statuses, err := g.limitStatus(ctx, limits, ent.CounterScopeType, ent.CounterScopeID, now)
+	statuses, err := g.limitStatus(ctx, limits, ent.CounterScopeType, ent.CounterScopeID, ent.CycleWindow, now)
 	if err != nil {
 		logger.Warnf(ctx, "usage guard: questions of %s unavailable, letting the turn through: %v", key, err)
 		return nil, nil
@@ -144,7 +144,7 @@ func (g *usageGuard) reserveQuestion(ctx context.Context, ent *types.UsageEntitl
 				fmt.Sprintf("usage limit reached: %d %s per %s", st.Limit, st.Metric, st.Period)).
 				WithDetails(types.UsageDenial{
 					Reason: types.UsageDenialLimit, Metric: st.Metric, Period: st.Period,
-					Limit: st.Limit, Used: min(used, st.Limit),
+					Limit: st.Limit, Used: min(used, st.Limit), ResetsAt: st.ResetsAt,
 				})
 		}
 	}

@@ -140,8 +140,12 @@ func mcpUsageRefusal(err error) string {
 	case types.UsageDenialNoSeat:
 		return "You have no seat in your organization's usage package, so MCP calls are refused" + manage
 	case types.UsageDenialLimit:
-		return fmt.Sprintf("Your usage package's %s limit for this %s is used up (%d of %d), so MCP calls are refused",
-			d.Metric, d.Period, d.Used, d.Limit) + manage
+		again := ""
+		if d.ResetsAt != nil {
+			again = ", until " + d.ResetsAt.In(types.UsageLocation()).Format("02/01/2006 15:04") + " Vietnam time"
+		}
+		return fmt.Sprintf("Your usage package's %s limit for this %s is used up (%d of %d), so MCP calls are refused%s",
+			d.Metric, d.Period, d.Used, d.Limit, again) + manage
 	case types.UsageDenialMCPDailyLimit:
 		return fmt.Sprintf("Today's MCP allowance of %d tokens is used up (%d used, resets at midnight Vietnam time)",
 			d.Limit, d.Used) + manage

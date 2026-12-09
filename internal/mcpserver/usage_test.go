@@ -155,6 +155,7 @@ func TestMCPUsageRefusalSentences(t *testing.T) {
 		return apperrors.NewTooManyRequestsError("x").WithDetails(d)
 	}
 	starts := time.Now()
+	resets := time.Date(2026, 12, 26, 17, 0, 0, 0, time.UTC)
 	cases := map[string]error{
 		"No usage package covers your account": deny(types.UsageDenial{Reason: types.UsageDenialNoSubscription}),
 		"has expired":                          deny(types.UsageDenial{Reason: types.UsageDenialExpired}),
@@ -162,6 +163,8 @@ func TestMCPUsageRefusalSentences(t *testing.T) {
 		"no seat":                              deny(types.UsageDenial{Reason: types.UsageDenialNoSeat}),
 		"tokens limit for this month is used up (1000 of 1000)": deny(types.UsageDenial{Reason: types.UsageDenialLimit, Metric: "tokens", Period: "month", Limit: 1000, Used: 1000}),
 		"refused by the usage check":                            errors.New("boom"),
+		"(10 of 10), so MCP calls are refused, until 27/12/2026 00:00 Vietnam time": deny(types.UsageDenial{
+			Reason: types.UsageDenialLimit, Metric: "questions", Period: "month", Limit: 10, Used: 10, ResetsAt: &resets}),
 	}
 	for want, err := range cases {
 		got := mcpUsageRefusal(err)

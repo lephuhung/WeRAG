@@ -382,7 +382,7 @@ func (s *usagePlanService) viewCounted(
 			now.Before(sub.StartsAt),
 		Limits: []types.UsageLimitStatus{},
 	}
-	statuses, err := s.guard.limitStatus(ctx, sub.EffectiveLimits(), counterScope, sub.ScopeID, now)
+	statuses, err := s.guard.limitStatus(ctx, sub.EffectiveLimits(), counterScope, sub.ScopeID, sub.UsageWindowAt(now), now)
 	if err != nil {
 		return nil, err
 	}
@@ -439,6 +439,16 @@ func (s *usagePlanService) CreateSubscription(
 				return nil, err
 			}
 		} else if prev != nil {
+			// A current paid package replaced goes on counting until its
+			// cycle would have ended: the new one's window starts at its
+			// quota window until then, so switching plans hands out no fresh
+			// quota (the replaced package is credited by unused days, not
+			// unused quota). A free one (welcome gift, role package) carries
+			// nothing.
+			if now := s.now(); prev.IsCurrentAt(now) && prev.Plan.SoldOnline() {
+				from, until := prev.UsageCarryAt(now)
+				sub.CycleCarryFrom, sub.CycleCarryUntil = &from, &until
+			}
 			prev.Status = types.UsageSubscriptionCancelled
 			if err := s.repo.UpdateSubscription(ctx, prev); err != nil {
 				return nil, err
@@ -467,8 +477,13 @@ func (s *usagePlanService) UpdateSubscription(
 	// The scope never changes on update; assign a new subscription instead.
 	sub.ScopeType, sub.ScopeID = existing.ScopeType, existing.ScopeID
 	sub.CreatedAt = existing.CreatedAt
+	sub.CycleAnchor, sub.CycleCarryFrom, sub.CycleCarryUntil = existing.CycleAnchor, existing.CycleCarryFrom, existing.CycleCarryUntil
 	if err := s.normalizeSubscription(ctx, sub); err != nil {
 		return nil, err
+	}
+	// an ended or cancelled package brought back restarts its quota cycles
+	if now := s.now(); !existing.IsCurrentAt(now) && !now.Before(existing.StartsAt) && sub.IsCurrentAt(now) {
+		sub.CycleAnchor, sub.CycleCarryFrom, sub.CycleCarryUntil = &now, nil, nil
 	}
 	if sub.Status == types.UsageSubscriptionActive && existing.Status != types.UsageSubscriptionActive {
 		other, err := s.repo.GetActiveSubscription(ctx, sub.ScopeType, sub.ScopeID)

@@ -18,6 +18,9 @@ type UsageCounterRepository interface {
 	GetMany(ctx context.Context, scopeType string, scopeIDs, periodKeys []string) ([]*types.UsageCounter, error)
 	// SumByPeriod sums every scope of scopeType for one period, per metric.
 	SumByPeriod(ctx context.Context, scopeType, periodKey string) ([]*types.UsageCounter, error)
+	// SumDays sums the day rows (YYYY-MM-DD) of one scope from fromDay to
+	// toDay inclusive, per metric; the quota cycles read it.
+	SumDays(ctx context.Context, scopeType, scopeID string, metrics []string, fromDay, toDay string) (map[string]int64, error)
 	// DeleteScope removes every counter row of one scope. Only lifetime
 	// scopes are reset this way (a session whose messages were cleared);
 	// organization and person rows are history and never deleted.

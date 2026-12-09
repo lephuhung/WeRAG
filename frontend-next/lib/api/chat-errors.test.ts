@@ -186,6 +186,13 @@ describe("chatErrorText by role", () => {
     // the ApiError path reads the same details
     const api = new ApiError(429, "x", JSON.parse(body));
     assert.equal(chatErrorText("chat.err.usage.limit", false, api, admin, now).key, "chat.err.usage.limitDetailBuy");
+    // resets_at, when sent, names the end of the quota cycle
+    const cycle = parseErrorEnvelope(JSON.stringify({ error: { code: 1006, message: "x", details: {
+      reason: "limit_exhausted", metric: "tokens", period: "month", limit: 1000, used: 1000, resets_at: "2026-12-26T17:00:00Z" } } }));
+    assert.equal(cycle.usage?.resetsAt, "2026-12-26T17:00:00Z");
+    const c = new ChatStreamError(429, 1006, "x", cycle.reason);
+    c.usage = cycle.usage;
+    assert.deepEqual(chatErrorText("chat.err.usage.limit", false, c, member, now).vars, { limit: "1.000", date: "27/12/2026" });
     // no details: the plain sentence
     assert.deepEqual(chatErrorText("chat.err.usage.limit", false, err("limit_exhausted"), admin, now), { key: "chat.err.usage.limitBuy", action: "billing" });
   });

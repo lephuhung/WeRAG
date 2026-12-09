@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -211,7 +212,7 @@ func usageDenial(ent *types.UsageEntitlement, userID string) error {
 				fmt.Sprintf("usage limit reached: %d %s per %s", lim.Limit, lim.Metric, lim.Period)).
 				WithDetails(types.UsageDenial{
 					Reason: types.UsageDenialLimit, Metric: lim.Metric, Period: lim.Period,
-					Limit: lim.Limit, Used: lim.Used,
+					Limit: lim.Limit, Used: lim.Used, ResetsAt: lim.ResetsAt,
 				})
 		}
 	}
@@ -277,7 +278,7 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 				}
 			}
 			ent.CountedScope = countedScope
-			if err := g.fillLimitStatus(ctx, ent, limits, countedScope, countedID, now); err != nil {
+			if err := g.fillLimitStatus(ctx, ent, limits, countedScope, countedID, sub.UsageWindowAt(now), now); err != nil {
 				return nil, err
 			}
 			// A Tổ chức package that ended (or has not started) yields to a
@@ -324,7 +325,7 @@ func (g *usageGuard) personalEntitlement(
 	ent := entitlementFrom(sub, types.UsageScopeUser, now)
 	ent.HasSeat = true
 	ent.CountedScope = types.UsageScopeUser
-	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeUser, userID, now); err != nil {
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeUser, userID, sub.UsageWindowAt(now), now); err != nil {
 		return nil, err
 	}
 	return ent, nil
@@ -386,7 +387,7 @@ func (g *usageGuard) personalPlanEntitlement(
 	ent := entitlementFrom(sub, types.UsageScopeUser, now)
 	ent.HasSeat = true
 	ent.CountedScope = types.UsageScopeUser
-	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeUser, userID, now); err != nil {
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeUser, userID, sub.UsageWindowAt(now), now); err != nil {
 		return nil, err
 	}
 	return ent, nil
@@ -406,7 +407,7 @@ func (g *usageGuard) portalEntitlement(ctx context.Context, userID string, now t
 	ent := entitlementFrom(sub, types.UsageScopeUser, now)
 	ent.HasSeat = true
 	ent.CountedScope = types.UsageScopeUser
-	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeGuest, userID, now); err != nil {
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeGuest, userID, sub.UsageWindowAt(now), now); err != nil {
 		return nil, err
 	}
 	return ent, nil
@@ -493,53 +494,88 @@ func entitlementFrom(sub *types.UsageSubscription, source string, now time.Time)
 }
 
 // fillLimitStatus reads the counters of one scope and marks each limit
-// with its consumption.
+// with its consumption; month limits over window (the subscription's quota
+// cycle, see types.UsageSubscription.UsageWindowAt).
 func (g *usageGuard) fillLimitStatus(
 	ctx context.Context, ent *types.UsageEntitlement, limits types.UsageLimits,
-	scopeType, scopeID string, now time.Time,
+	scopeType, scopeID string, window types.UsageCycleWindow, now time.Time,
 ) error {
-	statuses, err := g.limitStatus(ctx, limits, scopeType, scopeID, now)
+	statuses, err := g.limitStatus(ctx, limits, scopeType, scopeID, window, now)
 	if err != nil {
 		return err
 	}
 	ent.Limits = statuses
 	ent.CounterScopeType, ent.CounterScopeID = scopeType, scopeID
+	ent.CycleWindow = window
 	return nil
 }
 
-// limitStatus is shared with the admin views.
+// limitStatus reads one scope's counters for limits: a day limit against
+// today's row, a month limit against the sum of the day rows (the ground
+// truth) of window, the calendar month when window is unset. Shared with
+// the admin views.
 func (g *usageGuard) limitStatus(
-	ctx context.Context, limits types.UsageLimits, scopeType, scopeID string, now time.Time,
+	ctx context.Context, limits types.UsageLimits, scopeType, scopeID string,
+	window types.UsageCycleWindow, now time.Time,
 ) ([]types.UsageLimitStatus, error) {
-	out := make([]types.UsageLimitStatus, 0, len(limits))
 	if len(limits) == 0 {
-		return out, nil
+		return []types.UsageLimitStatus{}, nil
 	}
-	keys := types.UsagePeriodKeysAt(now)
-	rows, err := g.counters.Get(ctx, scopeType, scopeID, []string{keys.Day, keys.Month})
-	if err != nil {
-		return nil, err
+	if window.Start.IsZero() {
+		window = types.UsageCalendarMonthAt(now)
 	}
-	return limitStatusFrom(limits, rows, now), nil
+	today := types.UsagePeriodKeysAt(now).Day
+	var monthMetrics []string
+	readDay := false
+	for _, lim := range limits {
+		if lim.Period != types.UsagePeriodMonth {
+			readDay = true
+		} else if !slices.Contains(monthMetrics, lim.Metric) {
+			monthMetrics = append(monthMetrics, lim.Metric)
+		}
+	}
+	dayUsed := map[string]int64{}
+	if readDay {
+		rows, err := g.counters.Get(ctx, scopeType, scopeID, []string{today})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.PeriodKey == today {
+				dayUsed[row.Metric] = row.Value
+			}
+		}
+	}
+	monthUsed := map[string]int64{}
+	if len(monthMetrics) > 0 {
+		sums, err := g.counters.SumDays(ctx, scopeType, scopeID, monthMetrics,
+			types.UsagePeriodKeysAt(window.Start).Day, today)
+		if err != nil {
+			return nil, err
+		}
+		if sums != nil {
+			monthUsed = sums
+		}
+	}
+	return limitStatusFrom(limits, dayUsed, monthUsed, window, now), nil
 }
 
-// limitStatusFrom is limitStatus over counter rows already read (one scope's
-// rows; others are ignored by the caller).
-func limitStatusFrom(limits types.UsageLimits, rows []*types.UsageCounter, now time.Time) []types.UsageLimitStatus {
+// limitStatusFrom marks limits with what was used: dayUsed today's figures,
+// monthUsed window's, per metric.
+func limitStatusFrom(
+	limits types.UsageLimits, dayUsed, monthUsed map[string]int64, window types.UsageCycleWindow, now time.Time,
+) []types.UsageLimitStatus {
 	out := make([]types.UsageLimitStatus, 0, len(limits))
-	keys := types.UsagePeriodKeysAt(now)
-	used := make(map[[2]string]int64, len(rows))
-	for _, row := range rows {
-		used[[2]string{row.Metric, row.PeriodKey}] = row.Value
-	}
+	day := types.UsageDayAt(now)
 	for _, lim := range limits {
-		periodKey := keys.Day
+		span, used := day, dayUsed[lim.Metric]
 		if lim.Period == types.UsagePeriodMonth {
-			periodKey = keys.Month
+			span, used = window, monthUsed[lim.Metric]
 		}
+		start, resets := span.Start, span.End
 		st := types.UsageLimitStatus{
-			Metric: lim.Metric, Period: lim.Period, PeriodKey: periodKey,
-			Limit: lim.Limit, Used: used[[2]string{lim.Metric, periodKey}],
+			Metric: lim.Metric, Period: lim.Period, PeriodKey: types.UsagePeriodKeysAt(start).Day,
+			Limit: lim.Limit, Used: used, PeriodStart: &start, ResetsAt: &resets,
 		}
 		if lim.Limit > 0 {
 			st.Remaining = lim.Limit - st.Used

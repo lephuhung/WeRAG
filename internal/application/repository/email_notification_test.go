@@ -32,7 +32,8 @@ func setupEmailNotificationDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.Exec(`CREATE TABLE usage_subscriptions (
 		id VARCHAR(36) PRIMARY KEY, scope_type VARCHAR(16), scope_id VARCHAR(64), plan_id VARCHAR(36),
 		mode VARCHAR(16), seats INTEGER, limits_override TEXT, starts_at DATETIME, ends_at DATETIME,
-		status VARCHAR(16), note TEXT, created_at DATETIME, updated_at DATETIME)`).Error)
+		status VARCHAR(16), note TEXT, created_at DATETIME, updated_at DATETIME,
+		cycle_anchor DATETIME, cycle_carry_from DATETIME, cycle_carry_until DATETIME)`).Error)
 	return db
 }
 

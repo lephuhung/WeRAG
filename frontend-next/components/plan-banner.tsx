@@ -185,7 +185,10 @@ export function PlanBannerBar() {
       message = banner.daysLeft > 1 ? t("pbn.expiring", { plan, n: banner.daysLeft, date }) : t("pbn.expiringToday", { plan });
       break;
     case "exhausted_month":
-      message = t("pbn.exhaustedMonth", { plan, limit: limitName });
+      // the quota counts per cycle from the purchase date, not per calendar month
+      message = banner.limit?.resets_at
+        ? t("pbn.exhaustedMonthOn", { plan, limit: limitName, date: formatDate(banner.limit.resets_at) })
+        : t("pbn.exhaustedMonth", { plan, limit: limitName });
       action = "pbn.upgrade";
       break;
     case "exhausted_day":

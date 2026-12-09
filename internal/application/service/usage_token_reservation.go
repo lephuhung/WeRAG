@@ -67,7 +67,7 @@ func (g *usageGuard) reserveTokens(ctx context.Context, ent *types.UsageEntitlem
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := g.now()
-	statuses, err := g.limitStatus(ctx, limits, ent.CounterScopeType, ent.CounterScopeID, now)
+	statuses, err := g.limitStatus(ctx, limits, ent.CounterScopeType, ent.CounterScopeID, ent.CycleWindow, now)
 	if err != nil {
 		logger.Warnf(ctx, "usage guard: tokens of %s unavailable, letting the turn through: %v", key, err)
 		return nil, nil
@@ -79,7 +79,7 @@ func (g *usageGuard) reserveTokens(ctx context.Context, ent *types.UsageEntitlem
 				fmt.Sprintf("usage limit reached: %d %s per %s", st.Limit, st.Metric, st.Period)).
 				WithDetails(types.UsageDenial{
 					Reason: types.UsageDenialLimit, Metric: st.Metric, Period: st.Period,
-					Limit: st.Limit, Used: st.Used,
+					Limit: st.Limit, Used: st.Used, ResetsAt: st.ResetsAt,
 				})
 		}
 		if pending > 0 && mulCapped(pending, estimate) >= st.Limit-st.Used {
@@ -87,7 +87,7 @@ func (g *usageGuard) reserveTokens(ctx context.Context, ent *types.UsageEntitlem
 				fmt.Sprintf("usage limit held for running turns: %d %s per %s", st.Limit, st.Metric, st.Period)).
 				WithDetails(types.UsageDenial{
 					Reason: types.UsageDenialLimitReserved, Metric: st.Metric, Period: st.Period,
-					Limit: st.Limit, Used: st.Used,
+					Limit: st.Limit, Used: st.Used, ResetsAt: st.ResetsAt,
 				})
 		}
 	}

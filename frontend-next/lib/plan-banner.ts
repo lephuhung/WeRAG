@@ -11,7 +11,7 @@
  * on (addon_expired), and, on a seat package with a free chỗ, to give
  * themselves one instead of buying more (no_seat with assignSeat). */
 
-type Limit = { metric: string; period: string; limit: number; used: number; remaining: number; exhausted: boolean };
+type Limit = { metric: string; period: string; limit: number; used: number; remaining: number; exhausted: boolean; resets_at?: string };
 type Entitlement = {
   source: "tenant" | "user";
   subscription_id: string;

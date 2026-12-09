@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -47,6 +48,20 @@ func (c *countingRepo) GetMany(_ context.Context, scopeType string, scopeIDs, _ 
 			r := *row
 			r.ScopeType, r.ScopeID = scopeType, id
 			out = append(out, &r)
+		}
+	}
+	return out, nil
+}
+
+// SumDays sums the day rows of one scope, as the repository does.
+func (c *countingRepo) SumDays(
+	_ context.Context, scopeType, scopeID string, metrics []string, fromDay, toDay string,
+) (map[string]int64, error) {
+	out := map[string]int64{}
+	for _, row := range c.rows[scopeType+"/"+scopeID] {
+		if len(row.PeriodKey) == 10 && row.PeriodKey >= fromDay && row.PeriodKey <= toDay &&
+			slices.Contains(metrics, row.Metric) {
+			out[row.Metric] += row.Value
 		}
 	}
 	return out, nil
@@ -131,7 +146,7 @@ func TestUsageGuardOverrideBeatsPlanLimits(t *testing.T) {
 	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
 		"tenant/10003": {
 			{Metric: "questions", PeriodKey: "2026-10-13", Value: 99},
-			{Metric: "tokens", PeriodKey: "2026-10", Value: 999},
+			{Metric: "tokens", PeriodKey: "2026-10-13", Value: 999},
 		},
 	}}
 	g := newGuard(plans, counters, true)
@@ -248,8 +263,8 @@ func TestUsageGuardSeatModeNeedsSeatAndCountsUser(t *testing.T) {
 		seats: map[string]bool{"sub-1/user-1": true},
 	}
 	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
-		"tenant/10003": {{Metric: "questions", PeriodKey: "2026-10", Value: 1000}},
-		"user/user-1":  {{Metric: "questions", PeriodKey: "2026-10", Value: 10}},
+		"tenant/10003": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 1000}},
+		"user/user-1":  {{Metric: "questions", PeriodKey: "2026-10-13", Value: 10}},
 	}}
 	g := newGuard(plans, counters, true)
 	require.NoError(t, checkTurn(g, context.Background(), 10003, "user-1"))
@@ -273,8 +288,8 @@ func TestUsageGuardSeatModeMachinePrincipalUsesScaledWorkspaceLimits(t *testing.
 		seats:  map[string]bool{"sub-1/user-1": true},
 	}
 	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
-		"tenant/10003": {{Metric: "tokens", PeriodKey: "2026-10", Value: 2999}},
-		"user/user-1":  {{Metric: "tokens", PeriodKey: "2026-10", Value: 10}},
+		"tenant/10003": {{Metric: "tokens", PeriodKey: "2026-10-13", Value: 2999}},
+		"user/user-1":  {{Metric: "tokens", PeriodKey: "2026-10-13", Value: 10}},
 	}}
 	g := newGuard(plans, counters, true)
 	ctx := context.Background()

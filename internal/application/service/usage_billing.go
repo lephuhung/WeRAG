@@ -777,6 +777,9 @@ func (s *usageBillingService) apply(ctx context.Context, o *types.UsageOrder, no
 		from := now
 		if cur.EndsAt != nil && cur.EndsAt.After(now) {
 			from = *cur.EndsAt
+		} else {
+			// the paid period starts now: so do its quota cycles
+			cur.CycleAnchor, cur.CycleCarryFrom, cur.CycleCarryUntil = timePtr(now), nil, nil
 		}
 		ends := types.SubscriptionEndVN(from, o.Months)
 		cur.EndsAt = &ends
