@@ -9,6 +9,7 @@ package domaintools
 import (
 	"sort"
 
+	"github.com/Tencent/WeKnora/internal/agent/domaintools/datdai"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/opcvn"
 )
 
@@ -34,6 +35,8 @@ var formulas = func() map[string]Formula {
 	}
 	add(opcvn.ToolCompareTaxMethods, opcvn.Formulas())
 	add(opcvn.ToolHouseholdTax, opcvn.HouseholdFormulas())
+	add(datdai.ToolTransferCosts, datdai.TransferFormulas())
+	add(datdai.ToolConversionFee, datdai.ConversionFormulas())
 	return out
 }()
 
