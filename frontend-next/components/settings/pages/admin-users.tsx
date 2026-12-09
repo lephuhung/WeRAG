@@ -478,11 +478,11 @@ export default function SystemUsers() {
           { key: "status", header: t("usrp.colStatus"), className: "w-44" },
           { key: "created", header: t("usrp.colCreated"), className: "w-32" },
           { key: "lastLogin", header: t("usrp.colLastLogin"), className: "w-36" },
-          { key: "actions", header: t("users.actions"), className: "w-[400px]", align: "right" },
+          { key: "actions", header: t("users.actions"), className: "min-w-[300px]", align: "right" },
         ]}
         rows={users}
         rowKey={(u) => u.id}
-        minWidth="min-w-[1280px]"
+        minWidth="min-w-[1180px]"
         loading={!loaded || loading}
         loadingLabel={t("common.loading")}
         emptyLabel={t("usrp.empty")}
@@ -590,10 +590,12 @@ export default function SystemUsers() {
                 )}
               </td>
               <td
-                className="px-5 py-3.5 align-middle text-right whitespace-nowrap"
+                className="px-5 py-3.5 align-middle text-right"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="flex items-center justify-end gap-2">
+                {/* Wraps: four buttons on one line pushed the table past the
+                    card on screens under ~1700px. */}
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {!(u.is_system_admin && u.id === meId) && (
                     <button
                       className={`btn btn-sm px-3 text-xs font-medium ${
