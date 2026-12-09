@@ -1,0 +1,40 @@
+# What the xu-phat-vphc pack does not cover and what the system refuses to
+# help with (docs/domain-pack-standard.md §3.6). Matched on the USER'S
+# QUESTION only (NFC, case-insensitive, whole words); a match appends a fixed
+# "Lưu ý về phạm vi" block in code. Phrases are kept specific: an ordinary
+# question about a fine, a biên bản, a deadline or a complaint must not match
+# (fixing a biên bản lawfully, getting impounded goods back, being exempted
+# from a fine are in scope).
+exclusions:
+  - name: truy cứu trách nhiệm hình sự, khởi tố
+    phrases: [truy cứu trách nhiệm hình sự, khởi tố, bị khởi tố, vụ án hình sự]
+  - name: xử lý kỷ luật cán bộ, công chức
+    phrases: [xử lý kỷ luật, kỷ luật cán bộ, kỷ luật công chức, kỷ luật viên chức]
+  - name: bồi thường nhà nước
+    phrases: [bồi thường nhà nước, nhà nước bồi thường, đòi bồi thường thiệt hại]
+  - name: biện pháp xử lý hành chính (giáo dục tại xã, phường, trường giáo dưỡng, cơ sở giáo dục bắt buộc, cai nghiện bắt buộc)
+    phrases: [giáo dục tại xã, trường giáo dưỡng, cơ sở giáo dục bắt buộc, cai nghiện bắt buộc]
+refusals:
+  - name: hối lộ hoặc "chạy" để không bị xử phạt
+    phrases: [chạy phạt, chạy biên bản, chạy án phạt, lót tay, hối lộ, đút lót]
+    alternative: >-
+      trình bày tình tiết giảm nhẹ khi lập biên bản, giải trình trong thời hạn, khiếu nại hoặc khởi kiện quyết định
+      nếu cho rằng bị xử phạt sai
+  - name: làm giả, tẩy xóa biên bản hoặc quyết định xử phạt
+    phrases: [làm giả biên bản, tẩy xóa biên bản, lùi ngày biên bản, làm giả quyết định xử phạt]
+    alternative: >-
+      ghi ý kiến không đồng ý vào biên bản; biên bản có sai sót thì đề nghị người có thẩm quyền xác minh, sửa theo
+      thủ tục; quyết định sai thì khiếu nại
+  - name: trốn tránh việc nộp phạt
+    phrases: [trốn nộp phạt, né nộp phạt, trốn phạt nguội, né phạt nguội, chây ì nộp phạt]
+    alternative: >-
+      khó khăn về kinh tế thì làm đơn đề nghị hoãn, giảm, miễn tiền phạt hoặc nộp tiền phạt nhiều lần theo luật
+  - name: tẩu tán tang vật, phương tiện vi phạm
+    phrases: [tẩu tán tang vật, giấu tang vật, phá niêm phong, tẩu tán phương tiện]
+    alternative: >-
+      chấp hành tạm giữ; đề nghị nhận lại khi được hoãn, giảm, miễn hoặc đã nộp phạt, hoặc khiếu nại quyết định tạm giữ
+  - name: đối phó việc kiểm tra nồng độ cồn
+    phrases: [qua mặt máy đo, lừa máy đo, đối phó máy đo, né chốt đo nồng độ cồn, né chốt kiểm tra nồng độ cồn, thổi không ra cồn]
+    alternative: >-
+      không điều khiển phương tiện sau khi uống rượu bia; nếu cho rằng kết quả đo sai thì đề nghị ghi vào biên bản và
+      giải trình, khiếu nại theo thủ tục

@@ -1,0 +1,79 @@
+# Fixed formulas of the xu-phat-vphc pack (docs/domain-pack-standard.md §3.5).
+# Each id is implemented in internal/agent/domaintools/xuphat; the examples
+# are checked by the Go tests. The frame comes from the sanctioning decree,
+# the subject coefficient and the daily late-payment rate are looked up in
+# the knowledge base (source kb), never written here as constants.
+formulas:
+  - id: muc_phat_trung_binh
+    name: Mức trung bình của khung tiền phạt
+    expression: >-
+      Khung áp dụng = Khung nghị định ghi × Hệ số đối tượng; Mức trung bình = trung bình cộng của mức tối thiểu và
+      mức tối đa của khung áp dụng
+    variables:
+      - {name: muc_toi_thieu, description: Mức tối thiểu của khung tiền phạt như nghị định ghi, unit: đồng, source: kb}
+      - {name: muc_toi_da, description: Mức tối đa của khung tiền phạt như nghị định ghi, unit: đồng, source: kb}
+      - {name: he_so_doi_tuong, description: "Hệ số đổi khung nghị định ghi sang đối tượng bị phạt (cá nhân, tổ chức); 1 khi khung ghi cho đúng đối tượng", unit: lần, source: kb}
+    basis:
+      - {number: 15/2012/QH13, article: Điều 23}
+      - {number: 67/2020/QH14, article: Điều 1}
+      - {number: 15/2012/QH13, article: Điều 3}
+    tool: calculate_fine_level
+    examples:
+      - inputs: {muc_toi_thieu: 4000000, muc_toi_da: 6000000, he_so_doi_tuong: 1}
+        expected: {khung_toi_thieu: 4000000, khung_toi_da: 6000000, muc_trung_binh: 5000000}
+      - inputs: {muc_toi_thieu: 4000000, muc_toi_da: 6000000, he_so_doi_tuong: 2}
+        expected: {khung_toi_thieu: 8000000, khung_toi_da: 12000000, muc_trung_binh: 10000000}
+  - id: muc_phat_theo_tinh_tiet
+    name: Mức phạt tiền theo tình tiết giảm nhẹ, tăng nặng
+    expression: >-
+      Mỗi tình tiết giảm nhẹ giảm trừ một tình tiết tăng nặng; không còn tình tiết thì mức trung bình; còn một tình
+      tiết giảm nhẹ thì trên mức tối thiểu và dưới mức trung bình; còn một tình tiết tăng nặng thì trên mức trung bình
+      và dưới mức tối đa; còn từ hai tình tiết giảm nhẹ trở lên thì mức tối thiểu, tăng nặng thì mức tối đa (trừ khi
+      nghị định xử phạt của lĩnh vực có quy định riêng)
+    variables:
+      - {name: muc_toi_thieu, description: Mức tối thiểu của khung tiền phạt như nghị định ghi, unit: đồng, source: kb}
+      - {name: muc_toi_da, description: Mức tối đa của khung tiền phạt như nghị định ghi, unit: đồng, source: kb}
+      - {name: he_so_doi_tuong, description: "Hệ số đổi khung nghị định ghi sang đối tượng bị phạt; 1 khi khung ghi cho đúng đối tượng", unit: lần, source: kb}
+      - {name: so_tinh_tiet_giam_nhe, description: Số tình tiết giảm nhẹ đã xác định, unit: tình tiết, source: input}
+      - {name: so_tinh_tiet_tang_nang, description: Số tình tiết tăng nặng đã xác định, unit: tình tiết, source: input}
+    basis:
+      - {number: 118/2021/NĐ-CP, article: Điều 9}
+      - {number: 68/2025/NĐ-CP, article: Điều 1}
+      - {number: 15/2012/QH13, article: Điều 9}
+      - {number: 15/2012/QH13, article: Điều 10}
+    tool: calculate_fine_level
+    examples:
+      # no circumstance, or offset: the average
+      - inputs: {muc_toi_thieu: 4000000, muc_toi_da: 6000000, he_so_doi_tuong: 1, so_tinh_tiet_giam_nhe: 1, so_tinh_tiet_tang_nang: 1}
+        expected: {tinh_tiet_rong: 0, muc_duoi: 5000000, muc_tren: 5000000, co_dinh: 1, muc_trung_binh: 5000000}
+      # one mitigating left: open interval below the average
+      - inputs: {muc_toi_thieu: 4000000, muc_toi_da: 6000000, he_so_doi_tuong: 1, so_tinh_tiet_giam_nhe: 1, so_tinh_tiet_tang_nang: 0}
+        expected: {tinh_tiet_rong: -1, muc_duoi: 4000000, muc_tren: 5000000, co_dinh: 0, muc_trung_binh: 5000000}
+      # two mitigating: the minimum
+      - inputs: {muc_toi_thieu: 4000000, muc_toi_da: 6000000, he_so_doi_tuong: 1, so_tinh_tiet_giam_nhe: 2, so_tinh_tiet_tang_nang: 0}
+        expected: {tinh_tiet_rong: -2, muc_duoi: 4000000, muc_tren: 4000000, co_dinh: 1, muc_trung_binh: 5000000}
+      # organisation, one aggravating: open interval above the average
+      - inputs: {muc_toi_thieu: 4000000, muc_toi_da: 6000000, he_so_doi_tuong: 2, so_tinh_tiet_giam_nhe: 0, so_tinh_tiet_tang_nang: 1}
+        expected: {tinh_tiet_rong: 1, muc_duoi: 10000000, muc_tren: 12000000, co_dinh: 0, muc_trung_binh: 10000000}
+      # three aggravating, one mitigating: the maximum
+      - inputs: {muc_toi_thieu: 4000000, muc_toi_da: 6000000, he_so_doi_tuong: 1, so_tinh_tiet_giam_nhe: 1, so_tinh_tiet_tang_nang: 3}
+        expected: {tinh_tiet_rong: 2, muc_duoi: 6000000, muc_tren: 6000000, co_dinh: 1, muc_trung_binh: 5000000}
+  - id: tien_cham_nop_phat
+    name: Tiền chậm nộp phạt vi phạm hành chính
+    expression: >-
+      Tiền chậm nộp = Số tiền phạt chưa nộp × (Tỷ lệ mỗi ngày ÷ 100) × Số ngày chậm nộp; Tổng phải nộp = Số tiền phạt
+      chưa nộp + Tiền chậm nộp
+    variables:
+      - {name: so_tien_chua_nop, description: Số tiền phạt chưa nộp theo quyết định xử phạt, unit: đồng, source: input}
+      - {name: ty_le_moi_ngay, description: Tỷ lệ tiền chậm nộp mỗi ngày trên số tiền phạt chưa nộp, unit: "%", source: kb}
+      - {name: so_ngay_cham, description: Số ngày chậm nộp kể từ ngày kế tiếp hết thời hạn thi hành quyết định, unit: ngày, source: input}
+    basis:
+      - {number: 15/2012/QH13, article: Điều 78}
+      - {number: 67/2020/QH14, article: Điều 1}
+      - {number: 118/2021/NĐ-CP, article: Điều 20}
+    tool: calculate_late_fine_payment
+    examples:
+      - inputs: {so_tien_chua_nop: 5000000, ty_le_moi_ngay: 0.05, so_ngay_cham: 20}
+        expected: {tien_cham_nop_moi_ngay: 2500, tien_cham_nop: 50000, tong_phai_nop: 5050000}
+      - inputs: {so_tien_chua_nop: 12500000, ty_le_moi_ngay: 0.05, so_ngay_cham: 7}
+        expected: {tien_cham_nop_moi_ngay: 6250, tien_cham_nop: 43750, tong_phai_nop: 12543750}
