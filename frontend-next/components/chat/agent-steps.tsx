@@ -442,6 +442,8 @@ const TOOL_NAME_KEYS: Record<string, LocaleKey> = {
   check_document_legal_basis: "step.tool.checkDocumentLegalBasis",
   compare_tax_methods: "step.tool.compareTaxMethods",
   calculate_household_tax: "step.tool.householdTax",
+  calculate_contract_penalty: "step.tool.contractPenalty",
+  calculate_late_payment_interest: "step.tool.latePaymentInterest",
   search_conversations: "step.tool.searchConversations",
   search_memory: "step.tool.searchMemory",
   write_skill_file: "step.tool.writeSkillFile",
