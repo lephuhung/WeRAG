@@ -46,11 +46,13 @@ func NewUsageMeter(repo interfaces.UsageCounterRepository) interfaces.UsageMeter
 	}
 }
 
-// usageScopes lists the counters a turn belongs to: always the workspace,
-// plus the person when userID is a real account (the IM and API paths run
-// as synthetic system-<tenant> users, which only the workspace scope sees).
-// In the public portal the person is counted under the guest scope instead
-// (personCounterScope).
+// usageScopes lists the counters of tenantID and userID: always the
+// workspace, plus the person when userID is a real account (the IM and API
+// paths run as synthetic system-<tenant> users, which only the workspace
+// scope sees). In the public portal the person is counted under the guest
+// scope instead (personCounterScope). Summary reads these rows as they are;
+// buildUsageIncrements moves a SuperAdmin's writes off the workspace row
+// (superAdminTurn).
 func usageScopes(ctx context.Context, tenantID uint64, userID string) [][2]string {
 	scopes := make([][2]string, 0, 2)
 	if tenantID != 0 {
@@ -75,13 +77,23 @@ func personCounterScope(ctx context.Context, tenantID uint64) string {
 // A real person's turn also counts toward their rows inside the
 // organization (scope "member", see usageMemberScopeID). A turn of a known
 // session also counts toward that session's lifetime counters (scope
-// "session", period "all"), which only the per-session caps read.
+// "session", period "all"), which only the per-session caps read. A
+// SuperAdmin's turn goes to the "system-admin" tenant row instead of the
+// organization's, with no member rows (superAdminTurn).
 func buildUsageIncrements(
 	ctx context.Context, tenantID uint64, userID, sessionID string, at time.Time, deltas map[string]int64,
 ) []types.UsageIncrement {
 	keys := types.UsagePeriodKeysAt(at)
 	scopes := usageScopes(ctx, tenantID, userID)
 	memberID := usageMemberScopeID(ctx, tenantID, userID)
+	if superAdminTurn(ctx, tenantID, userID) {
+		for i, scope := range scopes {
+			if scope[0] == types.UsageScopeTenant {
+				scopes[i][1] = types.UsageSystemAdminTenantScopeID
+			}
+		}
+		memberID = ""
+	}
 	out := make([]types.UsageIncrement, 0, (len(scopes)*2+3)*len(deltas))
 	for metric, delta := range deltas {
 		if delta <= 0 {
@@ -110,6 +122,19 @@ func buildUsageIncrements(
 		}
 	}
 	return out
+}
+
+// superAdminTurn reports whether a turn of tenantID is a SuperAdmin's: a real
+// account with the SystemAdmin flag. The guard exempts such a turn from the
+// organization's package (CheckTurn, CheckMCPCall), so it must not drain the
+// organization's pool either: its tenant-scope counts go to the
+// types.UsageSystemAdminTenantScopeID row and it writes no member rows (the
+// member report reconciles them against the organization's row). Person and
+// session counters are unchanged. A synthetic system-<n> user is no account
+// and stays on the organization.
+func superAdminTurn(ctx context.Context, tenantID uint64, userID string) bool {
+	return tenantID != 0 && userID != "" && !types.IsSyntheticUserID(userID) &&
+		types.IsSystemAdminFromContext(ctx)
 }
 
 // usageMemberScopeID is the "member" counter a turn also lands in: the

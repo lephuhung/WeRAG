@@ -69,8 +69,9 @@ func (g *usageGuard) CheckMCPCall(ctx context.Context, tenantID uint64, userID s
 // SuperAdmin now (MCPUserToken.OwnerIsSystemAdmin, read from the user row on
 // every call). The personal session strips platform authority so that no
 // tool or knowledge-base check widens; billing must still see the role, or
-// a SuperAdmin falls to their organization's package. Private to the guard:
-// the derived context never reaches a tool handler.
+// a SuperAdmin falls to their organization's package. Private to billing
+// (the guard, and the meter's increments in RecordMCPUsage): the derived
+// context never reaches a tool handler.
 func mcpUsageLookupContext(ctx context.Context) context.Context {
 	if tok, ok := types.MCPUserTokenFromContext(ctx); ok && tok.OwnerIsSystemAdmin {
 		return context.WithValue(ctx, types.SystemAdminContextKey, true)
@@ -97,8 +98,11 @@ func (g *usageGuard) mcpChargedToday(ctx context.Context, tenantID uint64, userI
 }
 
 func (m *usageMeter) RecordMCPUsage(ctx context.Context, tenantID uint64, userID string, dataTokens, chargedTokens int64) {
-	// an empty result still counts as a call; zero deltas add no row
-	m.add(context.WithoutCancel(ctx), buildUsageIncrements(ctx, tenantID, userID, "", m.now(), map[string]int64{
+	// an empty result still counts as a call; zero deltas add no row. The
+	// increments are built in the lookup context so that a SuperAdmin's call
+	// stays off the organization's counters, as their chat turn does
+	// (superAdminTurn); the write itself keeps the caller's context.
+	m.add(context.WithoutCancel(ctx), buildUsageIncrements(mcpUsageLookupContext(ctx), tenantID, userID, "", m.now(), map[string]int64{
 		types.UsageMetricTokens:           chargedTokens,
 		types.UsageMetricMCPChargedTokens: chargedTokens,
 		types.UsageMetricMCPDataTokens:    dataTokens,

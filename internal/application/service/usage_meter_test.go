@@ -330,3 +330,69 @@ func TestUsageMeterCountsTheMemberInsideTheOrganization(t *testing.T) {
 	require.Empty(t, member())
 	require.Len(t, repo.added, 4)
 }
+
+// usageIncrementTotals sums increments by scope/id/metric/period.
+func usageIncrementTotals(incs []types.UsageIncrement) map[string]int64 {
+	got := map[string]int64{}
+	for _, inc := range incs {
+		got[inc.ScopeType+"/"+inc.ScopeID+"/"+inc.Metric+"/"+inc.PeriodKey] += inc.Delta
+	}
+	return got
+}
+
+// A SuperAdmin's turn is exempt from the organization's package (CheckTurn),
+// so it must not drain the organization's pool: its tenant-scope counts go
+// to the "system-admin" row, no member rows are written, and the person and
+// session rows are as for anyone else.
+func TestUsageMeterKeepsSuperAdminOffTheOrganization(t *testing.T) {
+	repo := &fakeUsageCounterRepo{}
+	m := &usageMeter{repo: repo, now: func() time.Time { return time.Date(2026, 10, 13, 3, 0, 0, 0, time.UTC) }}
+	sa := context.WithValue(context.Background(), types.SystemAdminContextKey, true)
+
+	m.RecordQuestion(sa, 10003, "sa-1", "sess-1")
+	require.Equal(t, map[string]int64{
+		"tenant/system-admin/questions/2026-10-13": 1,
+		"tenant/system-admin/questions/2026-10":    1,
+		"user/sa-1/questions/2026-10-13":           1,
+		"user/sa-1/questions/2026-10":              1,
+		"session/sess-1/questions/all":             1,
+	}, usageIncrementTotals(repo.added))
+
+	repo.added = nil
+	ctx := context.WithValue(sa, types.TenantIDContextKey, uint64(10003))
+	ctx = context.WithValue(ctx, types.UserIDContextKey, "sa-1")
+	m.RecordMessageUsage(ctx, &types.Message{ID: "a1", SessionID: "sess-1", Role: "assistant",
+		Usage: &types.TokenUsage{PromptTokens: 90, CompletionTokens: 10, TotalTokens: 100}})
+	got := usageIncrementTotals(repo.added)
+	for _, period := range []string{"2026-10-13", "2026-10"} {
+		require.Equal(t, int64(100), got["tenant/system-admin/tokens/"+period])
+		require.Equal(t, int64(100), got["user/sa-1/tokens/"+period])
+	}
+	require.Equal(t, int64(100), got["session/sess-1/tokens/all"])
+	for _, inc := range repo.added {
+		require.NotEqual(t, types.UsageScopeMember, inc.ScopeType)
+		require.NotEqual(t, "10003", inc.ScopeID)
+	}
+
+	// the same person without the flag is counted on the organization
+	repo.added = nil
+	m.RecordQuestion(context.Background(), 10003, "sa-1", "")
+	got = usageIncrementTotals(repo.added)
+	require.Equal(t, int64(1), got["tenant/10003/questions/2026-10"])
+	require.Equal(t, int64(1), got["member/10003:sa-1/questions/2026-10"])
+	require.Zero(t, got["tenant/system-admin/questions/2026-10"])
+}
+
+// The flag on a synthetic system-<n> principal is no SuperAdmin account:
+// its turn stays on the organization.
+func TestUsageMeterSyntheticUserWithSystemAdminFlagStaysOnOrganization(t *testing.T) {
+	repo := &fakeUsageCounterRepo{}
+	m := &usageMeter{repo: repo, now: func() time.Time { return time.Date(2026, 10, 13, 3, 0, 0, 0, time.UTC) }}
+	sa := context.WithValue(context.Background(), types.SystemAdminContextKey, true)
+
+	m.RecordQuestion(sa, 10003, "system-10003", "")
+	require.Equal(t, map[string]int64{
+		"tenant/10003/questions/2026-10-13": 1,
+		"tenant/10003/questions/2026-10":    1,
+	}, usageIncrementTotals(repo.added))
+}

@@ -349,3 +349,40 @@ func TestMCPUsageLookupContextIsLocal(t *testing.T) {
 	plain := context.Background()
 	require.Equal(t, plain, mcpUsageLookupContext(plain))
 }
+
+// A personal MCP session carries no SystemAdmin flag; the meter still keeps
+// a SuperAdmin owner's call off the organization's counters, as the guard
+// exempts it (mcpUsageLookupContext).
+func TestUsageMeterRecordMCPUsageSuperAdminOffTheOrganization(t *testing.T) {
+	repo := &fakeUsageCounterRepo{}
+	m := &usageMeter{repo: repo, now: func() time.Time { return guardNow }}
+	personal := func(userID string, owner bool) context.Context {
+		return context.WithValue(context.Background(), types.MCPUserTokenContextKey,
+			&types.MCPUserToken{ID: "tok", UserID: userID, TenantID: 10003, OwnerIsSystemAdmin: owner})
+	}
+
+	m.RecordMCPUsage(personal("sa", true), 10003, "sa", 100, 300)
+	got := map[string]int64{}
+	for _, inc := range repo.added {
+		got[inc.ScopeType+"/"+inc.ScopeID+"/"+inc.Metric+"/"+inc.PeriodKey] += inc.Delta
+		require.NotEqual(t, types.UsageScopeMember, inc.ScopeType)
+		require.NotEqual(t, "10003", inc.ScopeID)
+	}
+	for _, period := range []string{"2026-10-13", "2026-10"} {
+		require.Equal(t, int64(300), got["tenant/system-admin/tokens/"+period], period)
+		require.Equal(t, int64(300), got["user/sa/mcp_charged_tokens/"+period], period)
+	}
+	// {tenant,user} x {day,month} x 4 metrics
+	require.Len(t, repo.added, 2*2*4)
+
+	// owner without the role: counted on the organization as before
+	repo.added = nil
+	m.RecordMCPUsage(personal("u1", false), 10003, "u1", 100, 300)
+	got = map[string]int64{}
+	for _, inc := range repo.added {
+		got[inc.ScopeType+"/"+inc.ScopeID+"/"+inc.Metric+"/"+inc.PeriodKey] += inc.Delta
+	}
+	require.Equal(t, int64(300), got["tenant/10003/tokens/2026-10"])
+	require.Equal(t, int64(300), got["member/10003:u1/tokens/2026-10"])
+	require.Zero(t, got["tenant/system-admin/tokens/2026-10"])
+}

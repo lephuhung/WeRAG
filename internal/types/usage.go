@@ -144,6 +144,13 @@ type UsageIncrement struct {
 // UsageTenantScopeID is the scope_id of an organization counter.
 func UsageTenantScopeID(tenantID uint64) string { return strconv.FormatUint(tenantID, 10) }
 
+// UsageSystemAdminTenantScopeID is the tenant-scope counter row that collects
+// SuperAdmin turns platform-wide. It is kept off every organization's counters
+// (pool limit, usage page, member report) yet summed into the platform totals
+// with every other tenant row (PlatformTotals = SumByPeriod over scope
+// "tenant"). No organization has this id.
+const UsageSystemAdminTenantScopeID = "system-admin"
+
 // UsagePeriodTotals are the metrics of one scope in one period.
 type UsagePeriodTotals struct {
 	PeriodKey        string `json:"period_key"`
