@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/hopdong"
+	"github.com/Tencent/WeKnora/internal/agent/domaintools/laodong"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/opcvn"
 )
 
@@ -37,6 +38,9 @@ var formulas = func() map[string]Formula {
 	add(opcvn.ToolHouseholdTax, opcvn.HouseholdFormulas())
 	add(hopdong.ToolContractPenalty, hopdong.PenaltyFormulas())
 	add(hopdong.ToolLatePaymentInterest, hopdong.InterestFormulas())
+	add(laodong.ToolOvertimePay, laodong.OvertimeFormulas())
+	add(laodong.ToolSeveranceAllowance, laodong.SeveranceFormulas())
+	add(laodong.ToolSocialInsurance, laodong.InsuranceFormulas())
 	return out
 }()
 

@@ -84,6 +84,10 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   { name: "calculate_household_tax", group: "calc" },
   { name: "calculate_contract_penalty", group: "calc" },
   { name: "calculate_late_payment_interest", group: "calc" },
+  // lao-dong-bhxh
+  { name: "calculate_overtime_pay", group: "calc" },
+  { name: "calculate_severance_allowance", group: "calc" },
+  { name: "calculate_social_insurance_contribution", group: "calc" },
 ];
 
 const KNOWN = new Set(AGENT_TOOLS.map((t) => t.name));

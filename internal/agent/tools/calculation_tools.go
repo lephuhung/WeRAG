@@ -10,6 +10,10 @@ var calculationTools = map[string]bool{
 	ToolCompareTaxMethods:            true,
 	ToolCalculateContractPenalty:     true,
 	ToolCalculateLatePaymentInterest: true,
+	// lao-dong-bhxh
+	ToolCalculateOvertimePay:                 true,
+	ToolCalculateSeveranceAllowance:          true,
+	ToolCalculateSocialInsuranceContribution: true,
 }
 
 // IsCalculationTool reports whether name is a calculation tool.

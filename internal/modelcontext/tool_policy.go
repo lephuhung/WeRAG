@@ -140,6 +140,10 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	// calculate_contract_penalty, calculate_late_payment_interest likewise.
 	"calculate_contract_penalty":      {},
 	"calculate_late_payment_interest": {},
+	// lao-dong-bhxh calculation tools: figures in, figures out.
+	"calculate_overtime_pay":                  {},
+	"calculate_severance_allowance":           {},
+	"calculate_social_insurance_contribution": {},
 	"query_knowledge_graph": {
 		sourceIDKeys: map[string]struct{}{"knowledge_base_ids": {}},
 		sourceOutput: true,

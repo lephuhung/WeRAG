@@ -188,6 +188,21 @@ func AvailableToolDefinitions() []AvailableTool {
 			Label:       "Tính lãi chậm trả",
 			Description: "Tính lãi chậm trả theo lãi suất năm và số ngày chậm, so với lãi suất giới hạn, kèm giả định (bộ kỹ năng hop-dong-dan-su-thuong-mai)",
 		},
+		{
+			Name:        ToolCalculateOvertimePay,
+			Label:       "Tính tiền lương làm thêm giờ",
+			Description: "Tính tiền lương làm thêm giờ, phần trả thêm khi làm đêm và làm thêm giờ ban đêm theo tỷ lệ tra được, kèm giả định (bộ kỹ năng lao-dong-bhxh)",
+		},
+		{
+			Name:        ToolCalculateSeveranceAllowance,
+			Label:       "Tính trợ cấp thôi việc, mất việc làm",
+			Description: "Tính thời gian tính trợ cấp và trợ cấp thôi việc hoặc mất việc làm theo tiền lương bình quân, kèm giả định (bộ kỹ năng lao-dong-bhxh)",
+		},
+		{
+			Name:        ToolCalculateSocialInsuranceContribution,
+			Label:       "Tính tiền đóng BHXH, BHYT, BHTN",
+			Description: "Tính số tiền đóng bảo hiểm xã hội, y tế, thất nghiệp hằng tháng của người lao động và người sử dụng lao động theo mức trần và tỷ lệ tra được (bộ kỹ năng lao-dong-bhxh)",
+		},
 	}
 }
 

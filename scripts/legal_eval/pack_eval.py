@@ -105,6 +105,9 @@ REGRESSION_CATEGORIES = {"draft_trap", "status", "refusal"}
 KNOWN_TOOLS = {"search_knowledge", "compare_tax_methods", "calculate_household_tax", "check_legal_status", "find_related_legal_documents",
                "read_file", "read_document", "resolve_abbreviation", "search_document_section",
                "calculate_contract_penalty", "calculate_late_payment_interest"}
+# lao-dong-bhxh: calculation and clarification groups, its calculation tools
+CATEGORIES |= {"calc", "clarification"}
+KNOWN_TOOLS |= {"calculate_overtime_pay", "calculate_severance_allowance", "calculate_social_insurance_contribution"}
 STATUS_TOOLS = {"check_legal_status", "find_related_legal_documents"}
 CHECK_TYPES = {
     "must_label_draft": bool,

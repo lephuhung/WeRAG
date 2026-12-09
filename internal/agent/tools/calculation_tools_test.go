@@ -20,6 +20,9 @@ func TestCalculationToolsListAnswerBlockTools(t *testing.T) {
 	nameRe := regexp.MustCompile(`(?m)^const (Tool\w+) = `)
 	known := map[string]string{"ToolCalculateHouseholdTax": ToolCalculateHouseholdTax, "ToolCompareTaxMethods": ToolCompareTaxMethods,
 		"ToolCalculateContractPenalty": ToolCalculateContractPenalty, "ToolCalculateLatePaymentInterest": ToolCalculateLatePaymentInterest}
+	known["ToolCalculateOvertimePay"] = ToolCalculateOvertimePay
+	known["ToolCalculateSeveranceAllowance"] = ToolCalculateSeveranceAllowance
+	known["ToolCalculateSocialInsuranceContribution"] = ToolCalculateSocialInsuranceContribution
 	found := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
