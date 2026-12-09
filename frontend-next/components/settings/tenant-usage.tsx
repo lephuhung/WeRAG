@@ -39,8 +39,8 @@ export function TenantUsage() {
   return isGuest ? <PersonalUsage /> : <OrganizationUsage />;
 }
 
-/* A Guest has no organization: their own package (the free guest plan or
- * one they bought) and the way to the purchase page. */
+/* A Guest has no organization: their own package (the sign-up gift or one
+ * they bought) and the way to the purchase page. */
 function PersonalUsage() {
   const { t } = useT();
   const inModalNav = useInModalNav();
@@ -288,10 +288,12 @@ function OrganizationUsage() {
               {(() => {
                 const month = sub.mode === "seat" && mine?.user ? mine.user.month : mine?.tenant?.month;
                 if (!month) return "—";
-                const line = t("acct.usageLine", { questions: month.questions.toLocaleString(), tokens: formatTokens(month.tokens) });
-                return month.ocr_tokens
-                  ? line + t("acct.usageLineOCR", { tokens: formatTokens(month.ocr_tokens), pages: (month.ocr_pages ?? 0).toLocaleString() })
-                  : line;
+                let line = t("acct.usageLine", { questions: month.questions.toLocaleString(), tokens: formatTokens(month.tokens) });
+                if (month.ocr_tokens)
+                  line += t("acct.usageLineOCR", { tokens: formatTokens(month.ocr_tokens), pages: (month.ocr_pages ?? 0).toLocaleString() });
+                if (month.mcp_calls)
+                  line += t("acct.usageLineMCP", { tokens: formatTokens(month.mcp_charged_tokens ?? 0), calls: month.mcp_calls.toLocaleString() });
+                return line;
               })()}
             </span>
           </InfoRow>

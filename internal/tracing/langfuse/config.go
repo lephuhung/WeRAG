@@ -52,6 +52,12 @@ type Config struct {
 	// Debug enables verbose logging of batch send errors.
 	Debug bool
 
+	// Archive is the archiver's Parquet copy (re-export markers on erase).
+	Archive ArchiveConfig
+
+	// testArchive, when non-nil, replaces the archive marker writer.
+	testArchive archiveMarkers
+
 	// testExporter, when non-nil, replaces the real OTLP exporter. Tests use
 	// it to inject an in-memory span exporter (tracetest.InMemoryExporter) so
 	// they can assert on exported spans deterministically without an HTTP
@@ -74,6 +80,7 @@ func LoadConfigFromEnv() Config {
 		QueueSize:      2048,
 		RequestTimeout: 10 * time.Second,
 		SampleRate:     1.0,
+		Archive:        LoadArchiveConfigFromEnv(),
 	}
 
 	if v := strings.TrimSpace(os.Getenv("LANGFUSE_ENABLED")); v != "" {

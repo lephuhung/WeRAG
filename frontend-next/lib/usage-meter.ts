@@ -3,6 +3,7 @@
  * exhaustion (any exhausted limit refuses the next question), the token
  * count follows the tightest token limit. Pure helpers so they run under
  * node --test. */
+import { formatDate, formatLastDay } from "./datetime.ts";
 
 type Limit = { metric: string; period: string; limit: number; used: number; remaining: number; exhausted: boolean };
 type Entitlement = { expired: boolean; mode: string; has_seat: boolean; limits: Limit[] };
@@ -35,6 +36,18 @@ export function usageMeter(ent: Entitlement): UsageMeter {
   const tight = tightest(ent.limits);
   const level = blocked ? 100 : tight ? Math.max(0, Math.min(100, Math.round((tight.used / tight.limit) * 100))) : 0;
   return { level, tokens: tightest(ent.limits, "tokens"), blocked };
+}
+
+/** The current quota period of the month limits: they count per cycle from
+ * the purchase date, not per calendar month. `from` is its first day, `to`
+ * the last (the day before it counts again), `resets` the day it does
+ * ("26/12/2026"). Null without a month limit or for an old payload. */
+export function quotaPeriod(
+  limits: { period: string; period_start?: string; resets_at?: string }[],
+): { from: string; to: string; resets: string } | null {
+  const l = limits.find((x) => x.period === "month" && x.period_start && x.resets_at);
+  if (!l?.period_start || !l.resets_at) return null;
+  return { from: formatDate(l.period_start), to: formatLastDay(l.resets_at), resets: formatDate(l.resets_at) };
 }
 
 /** Fill colour of the water: a pale blue when little is used, a deep navy

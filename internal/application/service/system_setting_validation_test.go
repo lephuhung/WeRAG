@@ -1,6 +1,9 @@
 package service
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
 
 func TestValidateWorkerConcurrencyMinimums(t *testing.T) {
 	tests := []struct {
@@ -76,8 +79,8 @@ func TestValidateUITheme(t *testing.T) {
 	if spec.Default != "elevenlabs" {
 		t.Fatalf("ui.theme default = %v, want elevenlabs", spec.Default)
 	}
-	want := []string{"elevenlabs", "anthropic"}
-	if len(spec.Enum) != len(want) || spec.Enum[0] != want[0] || spec.Enum[1] != want[1] {
+	want := []string{"elevenlabs", "anthropic", "white"}
+	if !slices.Equal(spec.Enum, want) {
 		t.Fatalf("ui.theme enum = %v, want %v", spec.Enum, want)
 	}
 	// Update() enforces spec.Type via encodeForType before the enum check;

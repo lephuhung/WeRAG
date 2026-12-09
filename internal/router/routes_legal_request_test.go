@@ -18,8 +18,8 @@ import (
 // which requests reach the handler at all.
 type stubLegalRequestService struct{}
 
-func (stubLegalRequestService) List(context.Context, string, int, int) ([]*types.LegalRequestItem, int64, map[string]int64, error) {
-	return []*types.LegalRequestItem{}, 0, map[string]int64{}, nil
+func (stubLegalRequestService) List(context.Context, string, string, int, int) (*types.LegalRequestPage, error) {
+	return &types.LegalRequestPage{Items: []*types.LegalRequestItem{}, Counts: map[string]int64{}}, nil
 }
 
 func (stubLegalRequestService) Decide(_ context.Context, id string, d *types.LegalRequestDecision) (*types.LegalRequestItem, error) {

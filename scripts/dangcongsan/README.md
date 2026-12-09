@@ -16,6 +16,7 @@ hành/hiệu lực, cơ quan, người ký). Toàn văn nằm trong file đính 
 | `dcs_classify.py` | đọc từng file: loại thật theo byte, PDF theo từng trang (chữ / scan / lớp OCR của máy scan / trắng), Word (chữ, ảnh dán), zip/rar, bảng mã tiếng Việt |
 | `dcs_text.py` | chữ của Word (.docx, .doc kể cả bảng) và PDF có chữ; đổi font TCVN3 (.VnTime, .VnTimeH viết hoa) và VNI sang Unicode |
 | `dcs_build.py` | gộp hai cổng, chọn nguồn nội dung, dựng HTML chuẩn v1 (`prov-*` khi có ≥ 2 Điều), ghi `plan.jsonl` |
+| `dcs_ocr.py` | đọc bản scan (case `ocr`) bằng OCR: Screen AI (`DCS_OCR_URL`), bỏ dấu ký số / chân trang tên file / số trang / vụn chữ con dấu, nối dòng thành đoạn, bỏ bản trùng (bản ký số + bản thường của cùng văn bản), một lượt soát bằng model chính tả (`DCS_SPELL_URL`, chỉ nhận sửa dấu và khoảng trắng); qua ngưỡng thì dựng HTML và đổi thành case `text` (`text_source: "ocr"`); cache theo văn bản trong `--cache-dir` |
 | `dcs_push.py` | đẩy theo kế hoạch; `push-results.jsonl` ghi kết quả (kèm lần chạy), chạy lại thì bỏ qua văn bản đã xong, bị từ chối (400/413/422) hay đã bỏ qua sau 5 lần chạy liên tiếp máy chủ lỗi (`gave_up`, thử lại khi metadata đổi) |
 | `test_dcs.py` | `python3 -I -m unittest discover -s scripts/dangcongsan -p 'test_*.py'` |
 
@@ -26,6 +27,7 @@ Mỗi văn bản có đúng một **case**:
 | case | Khi nào | Đẩy thế nào |
 |---|---|---|
 | `text` | mọi phần đều có chữ thật: Word, hoặc PDF sinh từ máy (Aspose…) | `POST /system/legal-documents/push`, mode `full`: dòng danh mục (chưa xác minh) và toàn văn vào kho **"Văn bản của Đảng"** |
+| `ocr` → `text` | bản scan đọc bằng OCR (`dcs_ocr.py`) và qua ngưỡng: ≥ 300 ký tự/trang, ≥ 95 % từ có trong từ điển lấy từ các văn bản Đảng gõ sẵn, không trang nào đọc lỗi/lặp, số hiệu ở đầu bản OCR trùng số hiệu trên trang | như `text` (mode `full`); toàn văn vào kho cũng **đóng đề nghị** của văn bản trong hàng chờ TVPL. Không qua ngưỡng: lý do ghi ở `entry["ocr"]["held"]`, văn bản giữ case `ocr` |
 | `ocr` | có phần là bản scan: không có lớp chữ, hoặc có lớp OCR của máy scan (PaperPort, OmniPage…; lớp này **không bao giờ** được dùng vì toàn lỗi kiểu "QUYET D!NH chfrc näng") | mặc định: `push` mode `catalogue` + `request_full_text`: dòng danh mục và một **đề nghị trong hàng chờ** (nguồn `dangcongsan_no_text`) để **extension TVPL** lấy chữ gõ sẵn trên TVPL, không OCR, không phải duyệt từng bản nháp. `--ocr`: `POST /system/legal-documents/push-scan` (PDF ghép theo thứ tự → bản nháp OCR SuperAdmin duyệt) — chỉ dùng cho văn bản extension đánh dấu "không có trên TVPL" |
 | `catalogue` | không có file, link hỏng (404 ở nguồn), file không dùng được | như `ocr` mặc định: dòng danh mục + đề nghị trong hàng chờ cho extension |
 | `skip` | văn bản Nhà nước lọt vào danh sách (`1225/QĐ-TTg`, `35/2021/QH15`), văn bản không số | không đẩy |
@@ -70,13 +72,15 @@ S=scripts/dangcongsan
 /tmp/dcs-venv/bin/python -I $S/dcs_classify.py $D/run/records.jsonl $D/run/classified.jsonl
 /tmp/dcs-venv/bin/python -I $S/dcs_classify.py $D/run-org/records.jsonl $D/run-org/classified.jsonl
 /tmp/dcs-venv/bin/python -I $S/dcs_build.py $D/run/classified.jsonl $D/run-org/classified.jsonl --out-dir $D/build
+DCS_OCR_URL=http://<ip screenai-ocr>:8004/v1 /tmp/dcs-venv/bin/python -I $S/dcs_ocr.py $D/build --cache-dir $D/ocr-cache
 /tmp/dcs-venv/bin/python -I $S/dcs_push.py $D/build --dry-run
 WERAG_API_KEY=sk-... /tmp/dcs-venv/bin/python -I $S/dcs_push.py $D/build --case text --limit 5
 ```
 
 Cập nhật văn bản mới chạy theo lịch trong container `dcs-sync`
 (`deploy/dcs-sync`, mặc định 4 giờ một lần): tải lại 3 trang danh sách đầu
-(`--refresh-pages 3`) rồi classify → build → push. Văn bản đã đẩy thành công
+(`--refresh-pages 3`) rồi classify → build → OCR (tối đa `DCS_OCR_MAX_DOCS`
+văn bản mới mỗi lần, mặc định 40) → push. Văn bản đã đẩy thành công
 được bỏ qua.
 
 Trước khi đẩy lần đầu: tạo kho công khai tên đúng **"Văn bản của Đảng"**

@@ -59,6 +59,12 @@ func TestLegalCatalogRepository(t *testing.T) {
 	if err != nil || len(got) != 3 || got[0].ID != "nd" {
 		t.Fatalf("title search newest first: %+v %v", got, err)
 	}
+	// The title that is the words ranks before newer documents that only
+	// mention them (the Nghị định guiding the Luật).
+	got, err = repo.SearchByTitle(ctx, []string{"Luật", "Đất", "đai"}, 5)
+	if err != nil || len(got) != 3 || got[0].ID != "new" || got[1].ID != "old" || got[2].ID != "nd" {
+		t.Fatalf("title search named document first: %+v %v", got, err)
+	}
 
 	rels := []*types.LegalDocumentRelation{
 		{FromID: "new", ToID: "old", Relation: types.LegalRelationExpires},

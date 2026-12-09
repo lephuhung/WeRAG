@@ -78,6 +78,17 @@ const (
 	// change never rewrites history: each turn keeps the cost it was
 	// stamped with.
 	UsageMetricCostMicroVND = "cost_micro_vnd"
+	// UsageMetricMCPChargedTokens is what personal MCP calls (/mcp with a
+	// personal token) charged: their data tokens times mcp.token_multiplier.
+	// The same amount is added to "tokens", so it draws on the package's
+	// token quota; this counter is the part the plan's mcp.daily_tokens
+	// cap reads.
+	UsageMetricMCPChargedTokens = "mcp_charged_tokens"
+	// UsageMetricMCPDataTokens is the raw size of what those calls
+	// returned (cl100k count of the text), before the multiplier.
+	UsageMetricMCPDataTokens = "mcp_data_tokens"
+	// UsageMetricMCPCalls counts the charged personal MCP calls.
+	UsageMetricMCPCalls = "mcp_calls"
 
 	// UsageTimezone is the calendar used for period keys. Deployments are
 	// provincial Vietnamese units, so "today" means today in Vietnam
@@ -141,6 +152,13 @@ func UsageTenantScopeID(tenantID uint64) string { return strconv.FormatUint(tena
 // other tenant row. No organization has this id.
 const UsagePersonalPaidTenantScopeID = "personal"
 
+// UsageSystemAdminTenantScopeID is the tenant-scope counter row that collects
+// SuperAdmin turns platform-wide. It is kept off every organization's counters
+// (pool limit, usage page, member report) yet summed into the platform totals
+// with every other tenant row (PlatformTotals = SumByPeriod over scope
+// "tenant"). No organization has this id.
+const UsageSystemAdminTenantScopeID = "system-admin"
+
 // UsagePeriodTotals are the metrics of one scope in one period.
 type UsagePeriodTotals struct {
 	PeriodKey        string `json:"period_key"`
@@ -163,6 +181,12 @@ type UsagePeriodTotals struct {
 	// tenant's consumption. Every response to anyone else goes through
 	// WithoutCost, and omitempty keeps the zero off the wire.
 	CostMicroVND int64 `json:"cost_micro_vnd,omitempty"`
+	// MCPChargedTokens is the share of Tokens charged for personal MCP
+	// calls (data x multiplier), MCPDataTokens their raw size and MCPCalls
+	// their number.
+	MCPChargedTokens int64 `json:"mcp_charged_tokens"`
+	MCPDataTokens    int64 `json:"mcp_data_tokens"`
+	MCPCalls         int64 `json:"mcp_calls"`
 }
 
 // WithoutCost returns t with the operator's cost removed, for any caller
@@ -202,6 +226,12 @@ func (t *UsagePeriodTotals) AddMetric(metric string, value int64) {
 		t.CacheMissTokens += value
 	case UsageMetricCostMicroVND:
 		t.CostMicroVND += value
+	case UsageMetricMCPChargedTokens:
+		t.MCPChargedTokens += value
+	case UsageMetricMCPDataTokens:
+		t.MCPDataTokens += value
+	case UsageMetricMCPCalls:
+		t.MCPCalls += value
 	}
 }
 
@@ -226,6 +256,9 @@ type UsageSummary struct {
 	// Entitlement is the subscription governing the caller's turns, nil
 	// when there is none.
 	Entitlement *UsageEntitlement `json:"entitlement,omitempty"`
+	// MCPTokenMultiplier is mcp.token_multiplier: a personal MCP call is
+	// charged its data tokens times this.
+	MCPTokenMultiplier int64 `json:"mcp_token_multiplier"`
 }
 
 // UsageStats is the platform-wide slice of the SystemAdmin dashboard:

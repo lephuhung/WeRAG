@@ -454,7 +454,7 @@ func newBillingFixture(t *testing.T) *billingFixture {
 		},
 		ints: map[string]int64{types.BillingOrderTTLMinutesSettingKey: 48 * 60},
 	}
-	svc := NewUsageBillingService(repo, catalog, planRepo, nil, nil, settings).(*usageBillingService)
+	svc := NewUsageBillingService(repo, catalog, planRepo, nil, nil, settings, nil).(*usageBillingService)
 	svc.now = func() time.Time { return billingNow }
 	return &billingFixture{svc: svc, repo: repo, plans: planRepo}
 }

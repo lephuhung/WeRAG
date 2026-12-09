@@ -39,12 +39,15 @@ func NewLegalRequestHandler(svc interfaces.LegalRequestService) *LegalRequestHan
 // @Description  requested first. status is requested (default), fetched,
 // @Description  reviewing, added, rejected or all; counts holds the total per
 // @Description  status; an item's draft is the OCR draft of a scanned PDF.
+// @Description  doc_type keeps one document type (the catalogue row's, else
+// @Description  the request's); type_counts holds the total per type of the status.
 // @Tags         Rà soát pháp lý
 // @Produce      json
 // @Param        status    query  string  false  "requested, fetched, reviewing, added, rejected or all"
+// @Param        doc_type  query  string  false  "Document type (Thông tư, Nghị định…)"
 // @Param        page      query  int     false  "Page"
 // @Param        page_size query  int     false  "Page size"
-// @Success      200       {object} map[string]interface{} "Items, total and counts"
+// @Success      200       {object} map[string]interface{} "Items, total, counts and type_counts"
 // @Router       /system/legal-requests [get]
 func (h *LegalRequestHandler) ListLegalRequests(c *gin.Context) {
 	ctx := c.Request.Context()
@@ -58,16 +61,19 @@ func (h *LegalRequestHandler) ListLegalRequests(c *gin.Context) {
 		size = 50
 	}
 	status := c.DefaultQuery("status", types.LegalRequestRequested)
-	items, total, counts, err := h.svc.List(ctx, status, (page.GetPage()-1)*size, size)
+	res, err := h.svc.List(ctx, status, c.Query("doc_type"), (page.GetPage()-1)*size, size)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
 		c.Error(err)
 		return
 	}
-	if items == nil {
-		items = []*types.LegalRequestItem{}
+	if res.Items == nil {
+		res.Items = []*types.LegalRequestItem{}
 	}
-	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items, "total": total, "counts": counts}})
+	if res.TypeCounts == nil {
+		res.TypeCounts = []types.LegalRequestTypeCount{}
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": res})
 }
 
 // DecideLegalRequest godoc

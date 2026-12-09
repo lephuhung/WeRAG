@@ -75,6 +75,30 @@ export const BACKUP_STATUS_PATH = "/platform/admin?section=backups";
 export const KIND_SEARCH_INDEX_ALERT = "search_index_alert";
 /** The SuperAdmin runtime page holding the index card. */
 export const SEARCH_INDEX_PATH = "/platform/admin?section=queues";
+/** A package the person can renew (their own, or their organization's as
+ * its admin) ends soon (14, 7 and 1 day(s) before its last usable day) or
+ * has ended (payload: { subscription_id, plan_id, plan_name, scope_type,
+ * org_name?, ends_at, days_left }; the days are counted when shown, from
+ * ends_at; link: the renew page). */
+export const KIND_PACKAGE_EXPIRING = "package_expiring";
+export const KIND_PACKAGE_EXPIRED = "package_expired";
+
+/** Security notices of the account owner (payload: at, ip, user_agent,
+ * lock_minutes): password changed / reset by mail / reset by a SuperAdmin,
+ * two-step verification turned off, sign-in locked after wrong attempts. */
+export const SECURITY_KINDS = [
+  "security_password_changed",
+  "security_password_reset",
+  "security_password_reset_admin",
+  "security_2fa_disabled",
+  "security_login_locked",
+] as const;
+export type SecurityKind = (typeof SECURITY_KINDS)[number];
+
+export function isSecurityKind(kind: string): kind is SecurityKind {
+  return (SECURITY_KINDS as readonly string[]).includes(kind);
+}
+export type PackageNoticeState = "expiring" | "lastDay" | "expired";
 export const BACKUP_PROBLEMS = ["failed", "stale", "missing", "unreadable"] as const;
 export type BackupProblem = (typeof BACKUP_PROBLEMS)[number];
 /** A job's note longer than this is cut in the body. */
@@ -88,6 +112,47 @@ const BACKUP_NOTE_MAX = 120;
  * source_revision: of image_stale, the importer revision the vbpl-sync image
  * runs (absent: none recorded) and the source's. */
 export const KIND_LEGAL_SYNC_ALERT = "legal_sync_alert";
+
+/** SuperAdmins: the result of one nightly vbpl.vn sync, one notice per run
+ * whatever it brought (payload: { run_id, status, step, started_at, error?,
+ * new_documents, new_by_type, documents: [{ document_number, title }],
+ * queued_auto_ingest, queued_text_changed, validity_updated,
+ * relations_added, fetch_failed, … }; link: the admin dashboard). */
+export const KIND_LEGAL_SYNC_NIGHTLY = "legal_sync_nightly";
+
+/** What a legal_sync_nightly notice says, read from its payload. */
+export type LegalSyncNightlyNotice = {
+  /** the night's start (ISO) */
+  startedAt: string;
+  failed: boolean;
+  /** the step a failed run stopped at, "" if none */
+  step: string;
+  error: string;
+  newDocuments: number;
+  /** số hiệu (or a cut title) of the new documents the notice names */
+  documents: string[];
+  /** the run recorded its validity changes (false: the two below unknown) */
+  validityRecorded: boolean;
+  /** documents whose validity was adjusted / that became fully expired */
+  validityChanged: number;
+  expired: number;
+  changedDocuments: string[];
+  expiredDocuments: string[];
+  queuedAutoIngest: number;
+  queuedTextChanged: number;
+  relationsAdded: number;
+  fetchFailed: number;
+};
+
+/** The sign-in email of the account was changed, or moved back (payload:
+ * email, reverted). Optional texts: a reader without them keeps the
+ * stored (Vietnamese) text. */
+export const KIND_EMAIL_CHANGED = "email_changed";
+/** A referral reward (thưởng giới thiệu) was added to the person's reward
+ * balance (payload: amount_vnd, referee_name (masked), order_code; link:
+ * the referral page, which is also where a notice without a link goes). */
+export const KIND_REFERRAL_REWARD = "referral_reward";
+export const REFERRAL_PAGE_LINK = "/platform/system/workspace/referrals";
 /** The SuperAdmin page of the legal data workers. */
 export const LEGAL_SYNC_STATUS_PATH = "/platform/admin?section=legal-documents&view=sync";
 export const LEGAL_SYNC_WORKERS = [
@@ -290,6 +355,51 @@ export interface NotificationTexts {
   legalSyncProblem: (problem: LegalSyncProblem, step: string, at: string, hours: number, rev?: { image: number; source: number }) => string;
   /** an ISO time in Vietnam time ("14h05 - 16/10/2026"); "" when invalid */
   dateTime: (iso: string) => string;
+  /** a package notice's title; plan without its leading "gói", org "" for
+   * a personal package, days = usable days left now (expiring) */
+  packageTitle: (state: PackageNoticeState, plan: string, org: string, days: number) => string;
+  /** a package notice's body; lastDay = its last usable day, formatted */
+  packageBody: (state: PackageNoticeState, lastDay: string) => string;
+  /** the last usable day of a package ending at endsAt (ISO), formatted; "" when invalid */
+  lastDay: (endsAt: string) => string;
+  /** the word a plan name may start with ("gói" / "package") */
+  planWord: string;
+  /** a security notice in the reader's language; at = its time formatted,
+   * ip "" when unknown, minutes = the lock length (security_login_locked).
+   * Optional: without it the stored (Vietnamese) text is shown. */
+  security?: (kind: SecurityKind, at: string, ip: string, minutes: number) => { title: string; body: string };
+  /** a legal_sync_nightly notice in the reader's language (optional:
+   * without it the stored Vietnamese text is shown) */
+  legalSyncNightly?: (r: LegalSyncNightlyNotice) => { title: string; body: string };
+  /** an email_changed notice in the reader's language (optional) */
+  emailChanged?: (email: string, reverted: boolean) => { title: string; body: string };
+  /** a referral_reward notice in the reader's language (optional) */
+  referralReward?: (amountVnd: number, refereeName: string) => { title: string; body: string };
+}
+
+/** Usable days of a package ending at endsAt (the Vietnam midnight after
+ * its last day), today and the last day both counted, as the renewal banner
+ * counts (plan-banner usableDaysLeft): 1 = today is the last day, 0 or less
+ * = over; null when endsAt is not a time. */
+export function usableDaysLeft(now: Date, endsAt: string): number | null {
+  const end = Date.parse(endsAt);
+  if (!Number.isFinite(end)) return null;
+  const vn = 7 * 60 * 60 * 1000;
+  const day = 24 * 60 * 60 * 1000;
+  const today = Math.floor((now.getTime() + vn) / day);
+  const lastDay = Math.floor((end - 1 + vn) / day);
+  return lastDay - today + 1;
+}
+
+/** name without a leading word ("Gói cơ bản" → "cơ bản"), so "Gói {plan}"
+ * never reads "Gói Gói cơ bản" (billing-order planNameAfterWord). */
+function stripPlanWord(name: string, word: string): string {
+  const n = name.trim();
+  const w = word.trim();
+  if (!w) return n;
+  const rest = n.slice(w.length);
+  if (n.slice(0, w.length).toLocaleLowerCase("vi") === w.toLocaleLowerCase("vi") && /^\s+\S/.test(rest)) return rest.trim();
+  return n;
 }
 
 type QueueItem = { ref: string; title: string; count: number; plan: string; amount: number; org: string; untitled: boolean };
@@ -422,6 +532,43 @@ function legalSyncWorkerText(w: LegalSyncWorkerAlert, texts: NotificationTexts):
   return s;
 }
 
+/** The notice of a legal_sync_nightly payload; null without its night. */
+function legalSyncNightlyNotice(n: Pick<NotificationLike, "payload">): LegalSyncNightlyNotice | null {
+  const p = n.payload;
+  const startedAt = typeof p?.started_at === "string" ? p.started_at : "";
+  if (!p || !startedAt) return null;
+  // số hiệu of a list's documents, a cut title when a document has none
+  const refs = (key: string) =>
+    (Array.isArray(p[key]) ? (p[key] as unknown[]) : []).flatMap((d) => {
+      if (!d || typeof d !== "object") return [];
+      const o = d as Record<string, unknown>;
+      const number = typeof o.document_number === "string" ? o.document_number.trim() : "";
+      const title = typeof o.title === "string" ? o.title.trim() : "";
+      return number ? [number] : title ? [cut(title, 40)] : [];
+    });
+  const count = (k: string) => payloadNumber(n, k);
+  const documents = refs("documents");
+  const changedDocuments = refs("changed_documents");
+  const expiredDocuments = refs("expired_documents");
+  return {
+    startedAt,
+    failed: p.status === "failed",
+    step: typeof p.step === "string" ? p.step : "",
+    error: typeof p.error === "string" ? p.error.trim() : "",
+    newDocuments: Math.max(count("new_documents"), documents.length),
+    documents,
+    validityRecorded: p.validity_recorded === true,
+    validityChanged: Math.max(count("validity_changed"), changedDocuments.length),
+    expired: Math.max(count("expired"), expiredDocuments.length),
+    changedDocuments,
+    expiredDocuments,
+    queuedAutoIngest: count("queued_auto_ingest"),
+    queuedTextChanged: count("queued_text_changed"),
+    relationsAdded: count("relations_added"),
+    fetchFailed: count("fetch_failed"),
+  };
+}
+
 /** The suggestions an abbreviation_pending digest names, newest first. */
 function abbreviationItems(n: Pick<NotificationLike, "payload">): { short: string; full: string; proper: boolean }[] {
   const raw = n.payload?.items;
@@ -454,6 +601,7 @@ export function notificationText(
   n: NotificationLike,
   texts: NotificationTexts,
   dest?: { hint: NotificationHint; orgName?: string },
+  now: Date = new Date(),
 ): { title: string; body: string } {
   if (n.kind === KIND_ABBREVIATION_PENDING) {
     const items = abbreviationItems(n);
@@ -498,6 +646,26 @@ export function notificationText(
       return { title: texts.legalSyncAlertTitle(workers.length), body: workers.map((w) => legalSyncWorkerText(w, texts)).join("; ") };
     }
   }
+  if (n.kind === KIND_LEGAL_SYNC_NIGHTLY && texts.legalSyncNightly) {
+    const r = legalSyncNightlyNotice(n);
+    if (r) return texts.legalSyncNightly(r);
+  }
+  if (n.kind === KIND_PACKAGE_EXPIRING || n.kind === KIND_PACKAGE_EXPIRED) {
+    const plan = stripPlanWord(payloadString(n, "plan_name"), texts.planWord);
+    const endsAt = payloadString(n, "ends_at");
+    const last = texts.lastDay(endsAt);
+    const days = usableDaysLeft(now, endsAt);
+    if (plan && last && days !== null) {
+      // counted now, not when the notice was written: it reads like the
+      // banner on any later day, and "ended" once the package is over
+      const state: PackageNoticeState = n.kind === KIND_PACKAGE_EXPIRED || days <= 0 ? "expired" : days === 1 ? "lastDay" : "expiring";
+      return { title: texts.packageTitle(state, plan, payloadString(n, "org_name").trim(), days), body: texts.packageBody(state, last) };
+    }
+  }
+  if (isSecurityKind(n.kind) && texts.security) {
+    const at = texts.dateTime(payloadString(n, "at"));
+    if (at) return texts.security(n.kind, at, payloadString(n, "ip"), payloadNumber(n, "lock_minutes"));
+  }
   if (n.kind === KIND_LEGAL_REQUEST_ADDED) {
     const number = payloadString(n, "document_number").trim();
     const docTitle = payloadString(n, "title").trim();
@@ -513,6 +681,14 @@ export function notificationText(
       }[hintKind];
       return { title: texts.legalAddedTitle(doc), body: docTitle && docTitle !== doc ? `${docTitle}. ${hint}` : hint };
     }
+  }
+  if (n.kind === KIND_REFERRAL_REWARD && texts.referralReward) {
+    const amount = payloadNumber(n, "amount_vnd");
+    if (amount > 0) return texts.referralReward(amount, payloadString(n, "referee_name").trim());
+  }
+  if (n.kind === KIND_EMAIL_CHANGED && texts.emailChanged) {
+    const email = payloadString(n, "email").trim();
+    if (email) return texts.emailChanged(email, n.payload?.reverted === true);
   }
   return { title: n.title, body: n.body };
 }
@@ -540,9 +716,15 @@ export function resolveTarget(
   n: NotificationLike,
   ctx: { origin: string; currentTenantId: number | null; memberships: MembershipLike[]; isGuest: boolean },
 ): { path: string; hint: NotificationHint; orgName: string } {
-  const path = safeAppLink(n.link, ctx.origin);
+  const path = safeAppLink(n.link || (n.kind === KIND_REFERRAL_REWARD ? REFERRAL_PAGE_LINK : ""), ctx.origin);
   const hint = defaultHint(n);
   if (!path) return { path: "", hint, orgName: "" };
+  // a Tổ chức package of another organization than the one worked in: its
+  // renew page would open on the current organization's shop
+  if ((n.kind === KIND_PACKAGE_EXPIRING || n.kind === KIND_PACKAGE_EXPIRED) && payloadString(n, "scope_type") === "tenant") {
+    const other = otherOrg(n, ctx.currentTenantId, ctx.memberships, ctx.isGuest);
+    return other.differs ? { path: "", hint: "otherOrg", orgName: other.orgName } : { path, hint, orgName: "" };
+  }
   if (!path.startsWith("/platform/chat/")) return { path, hint, orgName: "" };
   const other = otherOrg(n, ctx.currentTenantId, ctx.memberships, ctx.isGuest);
   if (!other.differs) return { path, hint, orgName: "" };

@@ -665,6 +665,8 @@ function RunRow({ run, now, t, locale }: { run: LegalSyncRun; now: number; t: T;
     ([k, v]) =>
       k !== "steps" &&
       k !== "schedule" &&
+      // the validity changes' lists: the dashboard's nightly card shows them
+      k !== "validity" &&
       !(invariants && INVARIANT_OWN_KEYS.has(k)) &&
       !(k in GROUP_LABEL && v && typeof v === "object"),
   );

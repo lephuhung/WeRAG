@@ -79,6 +79,10 @@ type SystemHandler struct {
 	searchIndexHealth *service.SearchIndexHealth
 	// startup snapshot for GET /system/capabilities; bound in router.NewRouter.
 	deploymentCapabilities DeploymentCapabilitiesData
+	// verificationMailer mails activation links for the SuperAdmin
+	// "resend" action; nil means mail is not wired (the action reports
+	// that outgoing mail is not configured).
+	verificationMailer verificationMailer
 }
 
 // NewSystemHandler creates a new system handler
@@ -97,8 +101,9 @@ func NewSystemHandler(cfg *config.Config,
 	sandboxConfigSvc *service.TenantSandboxConfigService,
 	searchIndexHealth *service.SearchIndexHealth,
 	invitationSvc interfaces.TenantInvitationService,
+	accountEmail *service.AccountEmailService,
 ) *SystemHandler {
-	return &SystemHandler{
+	h := &SystemHandler{
 		cfg:            cfg,
 		neo4jDriver:    neo4jDriver,
 		documentReader: documentReader,
@@ -116,6 +121,10 @@ func NewSystemHandler(cfg *config.Config,
 		sandboxConfigSvc:   sandboxConfigSvc,
 		searchIndexHealth:  searchIndexHealth,
 	}
+	if accountEmail != nil {
+		h.verificationMailer = accountEmail
+	}
+	return h
 }
 
 type platformAPIKeyCreateRequest struct {
@@ -267,6 +276,18 @@ func (h *SystemHandler) emitAdminAudit(
 	target *types.User,
 	details map[string]any,
 ) {
+	h.emitAdminAuditOutcome(ctx, action, types.AuditOutcomeSuccess, target, details)
+}
+
+// emitAdminAuditOutcome is emitAdminAudit with an explicit outcome (denied
+// for refused attempts).
+func (h *SystemHandler) emitAdminAuditOutcome(
+	ctx context.Context,
+	action types.AuditAction,
+	outcome types.AuditOutcome,
+	target *types.User,
+	details map[string]any,
+) {
 	if h.auditSvc == nil {
 		return
 	}
@@ -286,7 +307,7 @@ func (h *SystemHandler) emitAdminAudit(
 		ActorRole:   systemAuditActorRole(ctx),
 		Action:      action,
 		TargetType:  "user",
-		Outcome:     types.AuditOutcomeSuccess,
+		Outcome:     outcome,
 		Details:     detailsJSON,
 	}
 	if target != nil {
@@ -980,32 +1001,38 @@ func (h *SystemHandler) PromoteUserToSystemAdmin(c *gin.Context) {
 		return
 	}
 
-	if user.IsSystemAdmin {
-		// Idempotent: re-promoting an existing system admin is a no-op
-		// success. We still emit an audit row so probing the endpoint
-		// leaves a forensic trail (idempotent=true marks it as noop).
-		h.emitAdminAudit(ctx, types.AuditActionSystemAdminPromoted, user, map[string]any{
-			"target_email":    user.Email,
-			"target_username": user.Username,
-			"idempotent":      true,
-		})
-		c.JSON(http.StatusOK, user.ToUserInfo())
+	callerID, _ := types.UserIDFromContext(ctx)
+	promoted, changed, err := h.userSvc.PromoteSystemAdmin(ctx, user.ID, callerID)
+	switch {
+	case err == nil:
+	case errors.Is(err, repository.ErrUserLocked):
+		// A locked account must be unlocked first: promoting it would
+		// grant a role nobody can use and hide the lock behind a badge.
+		userStatusError(c, http.StatusBadRequest, codeAccountLocked, "The account is locked; unlock it first")
 		return
-	}
-	user.IsSystemAdmin = true
-	if err := h.userSvc.UpdateUser(ctx, user); err != nil {
-		logger.Errorf(ctx, "Error promoting user %s to system admin: %v", req.UserID, err)
+	case errors.Is(err, repository.ErrActorNotActiveSystemAdmin):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: system administrator required"})
+		return
+	case errors.Is(err, repository.ErrUserNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
+		return
+	default:
+		logger.Errorf(ctx, "Error promoting user %s to system admin: %v", user.ID, err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to promote user"})
 		return
 	}
 
-	logger.Infof(ctx, "User %s (ID: %s) promoted to system admin", user.Username, user.ID)
-	h.emitAdminAudit(ctx, types.AuditActionSystemAdminPromoted, user, map[string]any{
-		"target_email":    user.Email,
-		"target_username": user.Username,
-		"idempotent":      false,
+	// Re-promoting an existing system admin is a no-op success; the audit
+	// row still leaves a trail (idempotent=true marks it as noop).
+	if changed {
+		logger.Infof(ctx, "User %s (ID: %s) promoted to system admin", promoted.Username, promoted.ID)
+	}
+	h.emitAdminAudit(ctx, types.AuditActionSystemAdminPromoted, promoted, map[string]any{
+		"target_email":    promoted.Email,
+		"target_username": promoted.Username,
+		"idempotent":      !changed,
 	})
-	c.JSON(http.StatusOK, user.ToUserInfo())
+	c.JSON(http.StatusOK, promoted.ToUserInfo())
 }
 
 // RevokeSystemAdminRequest defines the request for revoking system admin privileges
@@ -1079,6 +1106,9 @@ func (h *SystemHandler) RevokeSystemAdmin(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": "Cannot revoke the last remaining system administrator",
 		})
+		return
+	case errors.Is(err, repository.ErrActorNotActiveSystemAdmin):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Forbidden: system administrator required"})
 		return
 	case errors.Is(err, repository.ErrUserNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": "User not found"})
@@ -1159,6 +1189,11 @@ func (h *SystemHandler) ListSystemAdmins(c *gin.Context) {
 // show which workspaces the account belongs to and at what role.
 type SystemUserItem struct {
 	*types.UserInfo
+	// EmailVerifiedAt is when the address was confirmed; null = not yet.
+	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	// LastLoginAt is the last successful sign-in; null = never signed in.
+	// SuperAdmin only (tenant member lists do not show it).
+	LastLoginAt *time.Time         `json:"last_login_at"`
 	Memberships []types.Membership `json:"memberships"`
 }
 
@@ -1172,13 +1207,16 @@ type ListSystemUsersResponse struct {
 // @Summary      List all users
 // @Description  Retrieve a paginated list of every user account — system
 // @Description  admins and regular users alike (SystemAdmin only). Supports
-// @Description  `offset`/`limit` (default 50, max 200) and an optional `q`
-// @Description  username/email filter.
+// @Description  `offset`/`limit` (default 50, max 200), an optional `q`
+// @Description  username/email filter and an optional `status` filter
+// @Description  (active | unverified | disabled | idle = not locked and not
+// @Description  signed in for 90 days).
 // @Tags         Quản trị hệ thống
 // @Produce      json
 // @Param        offset query int    false "Page offset" default(0)
 // @Param        limit  query int    false "Page size (max 200)" default(50)
 // @Param        q      query string false "Filter by username or email"
+// @Param        status query string false "Filter by account state: active, unverified, disabled, idle"
 // @Success      200  {object}  ListSystemUsersResponse  "Users retrieved successfully"
 // @Failure      403  {object}  map[string]interface{}  "Forbidden: not a system admin"
 // @Router       /system/admin/users [get]
@@ -1202,8 +1240,13 @@ func (h *SystemHandler) ListSystemUsers(c *gin.Context) {
 		limit = 200
 	}
 	query := c.Query("q")
+	status := types.UserStatusFilter(strings.TrimSpace(c.Query("status")))
+	if !status.IsValid() {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "status must be one of active, unverified, disabled, idle"})
+		return
+	}
 
-	users, total, err := h.userSvc.ListUsers(ctx, offset, limit, query)
+	users, total, err := h.userSvc.ListUsers(ctx, offset, limit, query, status)
 	if err != nil {
 		logger.Errorf(ctx, "Error listing users: %v", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to list users"})
@@ -1212,11 +1255,7 @@ func (h *SystemHandler) ListSystemUsers(c *gin.Context) {
 
 	infos := make([]*SystemUserItem, 0, len(users))
 	for _, u := range users {
-		memberships := h.userSvc.BuildLoginMemberships(ctx, u, nil)
-		infos = append(infos, &SystemUserItem{
-			UserInfo:    u.ToUserInfo(),
-			Memberships: memberships,
-		})
+		infos = append(infos, h.systemUserItem(ctx, u))
 	}
 
 	c.JSON(http.StatusOK, ListSystemUsersResponse{
@@ -2130,7 +2169,7 @@ func (h *SystemHandler) GetSystemParseDefaults(c *gin.Context) {
 
 // GetSystemUITheme godoc
 // @Summary      Get the platform-wide UI theme
-// @Description  Returns {"theme": "elevenlabs"|"anthropic"} via the 3-tier
+// @Description  Returns {"theme": "elevenlabs"|"anthropic"|"white"} via the 3-tier
 // @Description  system-setting resolver. Public (no auth) so the login page
 // @Description  and the Word add-in apply the same theme.
 // @Tags         Hệ thống

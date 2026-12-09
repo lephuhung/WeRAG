@@ -162,7 +162,7 @@ func (s *LegalDraftService) openRequestFor(ctx context.Context, docID string) st
 	if s.requests == nil {
 		return ""
 	}
-	if rows, _, err := s.requests.List(ctx, types.LegalRequestRequested, 0, 500); err == nil {
+	if rows, _, err := s.requests.List(ctx, types.LegalRequestRequested, "", 0, 500); err == nil {
 		for _, r := range rows {
 			if r.LegalDocumentID == docID {
 				return r.ID
@@ -271,25 +271,10 @@ func (s *LegalDraftService) createDraft(ctx context.Context, draft *types.LegalD
 // storeAndOCR stores the draft's PDF in the platform organization and OCRs
 // it: while the caller waits for a short scan, in the background otherwise.
 func (s *LegalDraftService) storeAndOCR(ctx context.Context, draft *types.LegalDocumentDraft, pdf []byte, storeName string) (*types.LegalDocumentDraft, error) {
-	ref, err := s.files.SaveBytes(ctx, pdf, types.PlatformTenantID, storeName, false)
-	if err != nil {
-		return s.failDraft(ctx, draft, "Không lưu được bản PDF: "+err.Error()), nil
+	pages, failed, err := s.storePDF(ctx, draft, pdf, storeName)
+	if failed != nil || err != nil {
+		return failed, err
 	}
-	if s.catalog != nil {
-		if err := s.catalog.Bind(ctx, ref, types.ResourceOwnerLegalDraft, draft.ID, types.ResourceRelationSourceFile); err != nil {
-			logger.Warnf(ctx, "[LegalDraft] bind PDF of draft %s: %v", draft.ID, err)
-		}
-	}
-	pages := docmeasure.MeasureFile(".pdf", pdf).Pages
-	draft.PDFRef, draft.PDFBytes, draft.Status = ref, int64(len(pdf)), types.LegalDraftOCR
-	draft.OCRPages = pages
-	if err := s.drafts.Update(ctx, draft.ID, map[string]any{
-		"pdf_ref": ref, "pdf_bytes": draft.PDFBytes, "status": draft.Status, "ocr_pages": pages,
-	}); err != nil {
-		return nil, err
-	}
-	logger.Infof(ctx, "[LegalDraft] draft %s of %s (%s): PDF %s, %d bytes, %d pages", draft.ID, draft.LegalDocumentID,
-		draft.DocumentNumber, draft.PDFFileName, len(pdf), pages)
 
 	// OCR outlives the request: a detached context with its own deadline
 	ocrCtx := context.WithoutCancel(ctx)
@@ -305,6 +290,54 @@ func (s *LegalDraftService) storeAndOCR(ctx context.Context, draft *types.LegalD
 	}
 	draft.OCRMarkdown = ""
 	return draft, nil
+}
+
+// storeWithText stores the PDF of a draft whose text the feed already read
+// (its own OCR of the scan) and makes the draft ready with that text: no OCR
+// here. A text too thin to review fails the draft like an empty OCR.
+func (s *LegalDraftService) storeWithText(ctx context.Context, draft *types.LegalDocumentDraft, pdf []byte, storeName,
+	markdown, engine string,
+) (*types.LegalDocumentDraft, error) {
+	pages, failed, err := s.storePDF(ctx, draft, pdf, storeName)
+	if failed != nil || err != nil {
+		return failed, err
+	}
+	if ParsedTextTooThin(markdown) {
+		return s.failDraft(ctx, draft, "Chữ gửi kèm bản scan gần như trống"), nil
+	}
+	if err := s.finishOCR(ctx, draft, markdown, pages, engine, map[string]any{"read_by_feed": true}, time.Now()); err != nil {
+		// not stored: the feed is told (it pushes again), the draft does not
+		// stay in the OCR stage with its request taken out of the queue
+		return s.failDraft(ctx, draft, "Không lưu được chữ của bản scan: "+err.Error()), nil
+	}
+	draft.OCRMarkdown = "" // stored; the answer stays small, as after an OCR
+	return draft, nil
+}
+
+// storePDF saves the draft's PDF and moves it to the OCR stage. failed is the
+// draft marked failed when the PDF could not be saved.
+func (s *LegalDraftService) storePDF(ctx context.Context, draft *types.LegalDocumentDraft, pdf []byte, storeName string,
+) (pages int, failed *types.LegalDocumentDraft, err error) {
+	ref, err := s.files.SaveBytes(ctx, pdf, types.PlatformTenantID, storeName, false)
+	if err != nil {
+		return 0, s.failDraft(ctx, draft, "Không lưu được bản PDF: "+err.Error()), nil
+	}
+	if s.catalog != nil {
+		if err := s.catalog.Bind(ctx, ref, types.ResourceOwnerLegalDraft, draft.ID, types.ResourceRelationSourceFile); err != nil {
+			logger.Warnf(ctx, "[LegalDraft] bind PDF of draft %s: %v", draft.ID, err)
+		}
+	}
+	pages = docmeasure.MeasureFile(".pdf", pdf).Pages
+	draft.PDFRef, draft.PDFBytes, draft.Status = ref, int64(len(pdf)), types.LegalDraftOCR
+	draft.OCRPages = pages
+	if err := s.drafts.Update(ctx, draft.ID, map[string]any{
+		"pdf_ref": ref, "pdf_bytes": draft.PDFBytes, "status": draft.Status, "ocr_pages": pages,
+	}); err != nil {
+		return 0, nil, err
+	}
+	logger.Infof(ctx, "[LegalDraft] draft %s of %s (%s): PDF %s, %d bytes, %d pages", draft.ID, draft.LegalDocumentID,
+		draft.DocumentNumber, draft.PDFFileName, len(pdf), pages)
+	return pages, nil, nil
 }
 
 // runOCR reads the PDF into the draft: ready with its text, or failed.
@@ -336,19 +369,29 @@ func (s *LegalDraftService) runOCR(ctx context.Context, draft *types.LegalDocume
 	}
 	// pages the OCR looped on are read again; what stays broken is flagged
 	markdown, repair := s.repairDegeneratePages(ctx, markdown, pdf, draft.PDFFileName)
-	reportJSON, _ := json.Marshal(repair)
-	draft.OCRMarkdown, draft.OCRPages, draft.OCREngine, draft.Status, draft.Error = markdown, pages, engine, types.LegalDraftReady, ""
-	draft.OCRReport = types.JSON(reportJSON)
+	if err := s.finishOCR(ctx, draft, markdown, pages, engine, repair, started); err != nil {
+		s.failDraft(ctx, draft, "Không lưu được kết quả OCR: "+err.Error())
+	}
+}
+
+// finishOCR makes the draft ready with its text and tells the reviewers.
+func (s *LegalDraftService) finishOCR(ctx context.Context, draft *types.LegalDocumentDraft, markdown string, pages int,
+	engine string, report any, started time.Time,
+) error {
+	reportJSON, _ := json.Marshal(report)
 	if err := s.drafts.Update(ctx, draft.ID, map[string]any{
 		"ocr_markdown": markdown, "ocr_pages": pages, "ocr_engine": engine, "status": types.LegalDraftReady, "error": "",
 		"ocr_report": types.JSON(reportJSON),
 	}); err != nil {
 		logger.Warnf(ctx, "[LegalDraft] storing OCR of draft %s: %v", draft.ID, err)
-		return
+		return err
 	}
+	draft.OCRMarkdown, draft.OCRPages, draft.OCREngine, draft.Status, draft.Error = markdown, pages, engine, types.LegalDraftReady, ""
+	draft.OCRReport = types.JSON(reportJSON)
 	logger.Infof(ctx, "[LegalDraft] draft %s OCRed: %d pages, %d chars, engine %s, %s", draft.ID, pages,
 		len([]rune(markdown)), engine, time.Since(started).Round(time.Second))
 	s.Notices.LegalDraftReady(ctx, draft)
+	return nil
 }
 
 // failDraft records a failure; the draft's requests go back to the queue.
@@ -474,7 +517,23 @@ func (s *LegalDraftService) Get(ctx context.Context, id string) (*types.LegalDra
 	if d.RequestID != "" && s.requests != nil {
 		item.Request, _ = s.requests.Get(ctx, d.RequestID)
 	}
+	s.nameEditors(ctx, item)
 	return item, nil
+}
+
+// nameEditors fills the names of the drafts' editor and approver.
+func (s *LegalDraftService) nameEditors(ctx context.Context, items ...*types.LegalDraftItem) {
+	if s.feed == nil {
+		return
+	}
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.ReviewedBy, it.ApprovedBy)
+	}
+	names := legalUserNames(ctx, s.feed.db, ids...)
+	for _, it := range items {
+		it.ReviewedByName, it.ApprovedByName = names[it.ReviewedBy], names[it.ApprovedBy]
+	}
 }
 
 // List pages drafts by status ("" or "all" = every status).
@@ -502,6 +561,7 @@ func (s *LegalDraftService) List(ctx context.Context, status string, offset, lim
 		}
 		items = append(items, item)
 	}
+	s.nameEditors(ctx, items...)
 	return items, total, nil
 }
 
@@ -756,10 +816,7 @@ func (s *LegalDraftService) Structure(ctx context.Context, id string) (*types.Le
 	if err != nil {
 		return nil, apperrors.NewConflictError("the draft document cannot be read: " + err.Error())
 	}
-	report := AnalyzeLegalDraft(paras)
-	if row := s.catalogueRow(ctx, d); isFeedDraft(d, row) {
-		allowNoArticles(report, draftDocType(d, row))
-	}
+	report, _, _ := s.analyzeDraft(ctx, d, paras, "")
 	report.Revision = ws.Revision
 	s.storeStructure(ctx, d.ID, report)
 	return report, nil
@@ -775,8 +832,29 @@ func (s *LegalDraftService) storeStructure(ctx context.Context, id string, repor
 	}
 }
 
+// analyzeDraft is the structure report of the draft's paragraphs: the
+// legal structure (fewer Điều allowed for a feed draft) and the identity
+// check against the catalogue row, with the reviewer's identity choice
+// ("" while reviewing). Returns the catalogue row (nil when none) and
+// whether the draft came from a legal feed.
+func (s *LegalDraftService) analyzeDraft(ctx context.Context, d *types.LegalDocumentDraft, paras []LegalDraftParagraph,
+	identityChoice string,
+) (*types.LegalDraftStructure, *types.LegalDocument, bool) {
+	report := AnalyzeLegalDraft(paras)
+	row := s.catalogueRow(ctx, d)
+	feedDraft := isFeedDraft(d, row)
+	if feedDraft {
+		allowNoArticles(report, draftDocType(d, row))
+	}
+	checkLegalDraftIdentity(report, paras, row, identityChoice)
+	return report, row, feedDraft
+}
+
 // Approve converts the reviewed draft to vbpl-style HTML and ingests it.
-func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*types.LegalDraftApproveResult, error) {
+// opts.Identity settles a header that disagrees with the catalogue row:
+// "keep" approves both as they are, "fix_catalogue" corrects the row to the
+// text, last, once every other check has passed.
+func (s *LegalDraftService) Approve(ctx context.Context, id string, opts types.LegalDraftApproveOptions) (*types.LegalDraftApproveResult, error) {
 	d, err := s.load(ctx, id)
 	if err != nil {
 		return nil, err
@@ -788,10 +866,18 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 	default:
 		return nil, apperrors.NewConflictError("only a draft opened for review can be approved (status " + d.Status + ")")
 	}
-	kbID = strings.TrimSpace(kbID)
+	kbID := strings.TrimSpace(opts.KnowledgeBaseID)
 	if kbID == "" {
 		return nil, apperrors.NewBadRequestError("knowledge_base_id is required")
 	}
+	identityChoice := strings.TrimSpace(opts.Identity)
+	switch identityChoice {
+	case "", types.LegalDraftIdentityFixCatalogue, types.LegalDraftIdentityKeep:
+	default:
+		return nil, apperrors.NewBadRequestError("identity must be \"" + types.LegalDraftIdentityFixCatalogue + "\", \"" +
+			types.LegalDraftIdentityKeep + "\" or empty")
+	}
+	fixCatalogue := identityChoice == types.LegalDraftIdentityFixCatalogue
 	if s.feed == nil {
 		return nil, apperrors.NewServiceUnavailableError("the vbpl.vn feed is not available")
 	}
@@ -809,20 +895,42 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 	if err != nil {
 		return nil, apperrors.NewConflictError("the draft document cannot be read: " + err.Error())
 	}
-	report := AnalyzeLegalDraft(paras)
-	row := s.catalogueRow(ctx, d)
-	feedDraft := isFeedDraft(d, row)
+	check := identityChoice
+	if fixCatalogue {
+		check = "" // the mismatch stays blocking until the row is corrected
+	}
+	report, row, feedDraft := s.analyzeDraft(ctx, d, paras, check)
+	if identityChoice != types.LegalDraftIdentityKeep {
+		// (a report with "keep" applied would show the draft ready to the
+		// next reviewer although nothing was decided yet)
+		s.storeStructure(ctx, d.ID, report)
+	}
+	if identityChoice != "" {
+		// the choice was made on the values of the last check: the text
+		// must still print them (no correction to values nobody saw)
+		if err := sameIdentity(report.Identity, opts.ExpectedNumber, opts.ExpectedDate); err != nil {
+			return nil, err
+		}
+	}
+	if fixCatalogue {
+		if report.Blocking > report.IdentityBlocking {
+			return nil, apperrors.NewBadRequestError(legalDraftNotReadyPrefix + blockingMessages(report)).WithDetails(report)
+		}
+	} else if !report.Ready {
+		return nil, apperrors.NewBadRequestError(legalDraftNotReadyPrefix + blockingMessages(report)).WithDetails(report)
+	}
 	if feedDraft {
-		allowNoArticles(report, draftDocType(d, row))
+		// refusals that do not depend on the identity, before the catalogue changes
+		if err := feedDraftRefusal(d, row, kb); err != nil {
+			return nil, err
+		}
 	}
-	s.storeStructure(ctx, d.ID, report)
-	if !report.Ready {
-		return nil, apperrors.NewBadRequestError("the draft is not ready to approve: " + blockingMessages(report)).
-			WithDetails(report)
-	}
+	// the Điều the ingested text is split into (none for a plain text)
+	plain := feedDraft && feedDraftPlain(report)
+	articles := len(report.Articles)
 	var html []byte
-	if feedDraft && len(report.Articles) == 0 {
-		html = BuildLegalDraftPlainHTML(firstNonEmpty(d.Title, d.DocumentNumber), paras)
+	if plain {
+		articles = 0
 	} else {
 		html = BuildLegalDraftHTML(paras)
 		converted, err := vbpl.ConvertBytes(html)
@@ -840,11 +948,25 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 			})
 		}
 	}
+	if fixCatalogue && report.IdentityBlocking > 0 {
+		if row, err = s.fixCatalogueIdentity(ctx, d, row, report.Identity, caller); err != nil {
+			return nil, err
+		}
+		report, _, _ = s.analyzeDraft(ctx, d, paras, "")
+		s.storeStructure(ctx, d.ID, report)
+		if !report.Ready {
+			return nil, apperrors.NewBadRequestError(legalDraftNotReadyPrefix + blockingMessages(report)).WithDetails(report)
+		}
+	}
+	if plain {
+		// built after a correction: the title carries the number
+		html = BuildLegalDraftPlainHTML(firstNonEmpty(d.Title, d.DocumentNumber), paras)
+	}
 
 	now := time.Now()
 	var res *LegalIngestResult
 	if feedDraft {
-		res, err = s.approveFeedDraft(ctx, d, row, kb, grantCtx, html, len(report.Articles), caller)
+		res, err = s.approveFeedDraft(ctx, d, row, kb, grantCtx, html, articles, caller)
 		if err != nil {
 			return nil, legalDraftError(ctx, "ingest", d.LegalDocumentID, err)
 		}
@@ -880,7 +1002,22 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 	}); err != nil {
 		logger.Warnf(ctx, "[LegalDraft] marking draft %s approved: %v", d.ID, err)
 	}
-	out := &types.LegalDraftApproveResult{Result: res.Result, KnowledgeID: res.KnowledgeID, Articles: len(report.Articles)}
+	if identityChoice == types.LegalDraftIdentityKeep && report.Identity != nil {
+		// the reviewer approved a header that disagrees with the catalogue:
+		// the report says so (not the earlier blocking one), and the log keeps it
+		s.storeStructure(ctx, d.ID, report)
+		if id := report.Identity; id.NumberMismatch || id.DateMismatch || id.NumberMissing {
+			WriteLegalFeedLog(ctx, s.feed.db, LegalFeedActor{TenantID: caller.TenantID, UserID: caller.UserID, Channel: types.ChannelWeb},
+				LegalFeedEntry{
+					Action: legalDraftIdentityKeptAction, VBPLID: d.LegalDocumentID, KnowledgeID: res.KnowledgeID,
+					KnowledgeBaseID: kb.ID, DocumentNumber: d.DocumentNumber,
+					Reason: "Duyệt bản nháp OCR " + d.ID + ": đầu văn bản khác danh mục, người duyệt chọn giữ nguyên",
+					Detail: map[string]any{"draft_id": d.ID, "user_id": caller.UserID, "text_number": id.TextNumber,
+						"text_date": id.TextDate, "catalogue_number": id.CatalogueNumber, "catalogue_date": id.CatalogueDate},
+				})
+		}
+	}
+	out := &types.LegalDraftApproveResult{Result: res.Result, KnowledgeID: res.KnowledgeID, Articles: articles}
 	if d.RequestID != "" && s.requests != nil {
 		if _, err := s.requests.Decide(ctx, d.RequestID, types.LegalRequestAdded, caller.UserID, LegalDraftApprovedNote,
 			res.KnowledgeID, kb.ID); err != nil {
@@ -893,7 +1030,7 @@ func (s *LegalDraftService) Approve(ctx context.Context, id, kbID string) (*type
 		}
 	}
 	logger.Infof(ctx, "[LegalDraft] draft %s approved by %s: %s %s in %s (%d articles)", d.ID, caller.UserID,
-		res.Result, res.KnowledgeID, kb.ID, len(report.Articles))
+		res.Result, res.KnowledgeID, kb.ID, articles)
 	d.OCRMarkdown = ""
 	out.Draft = d
 	return out, nil

@@ -83,6 +83,14 @@ func DaysUntilLastUsableDayVN(now, endsAt time.Time) int {
 	return int(b.Sub(a).Hours() / 24)
 }
 
+// UsableDaysLeftVN counts the days a package can still be used, today and
+// the last usable day both included (1 = today is the last day, 0 or less =
+// already over): the count the web's renewal banner shows, so every notice
+// names the same number.
+func UsableDaysLeftVN(now, endsAt time.Time) int {
+	return DaysUntilLastUsableDayVN(now, endsAt) + 1
+}
+
 // DueExpiryReminder returns the reminder threshold due for daysLeft (the
 // smallest of SubscriptionExpiryReminderDays not below it), or 0 when none
 // is due. A package bought with 5 days left gets the 7-day reminder, never

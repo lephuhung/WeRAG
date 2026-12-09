@@ -41,9 +41,10 @@ func guestGuard(plans *rolePlanRepo, counters *countingRepo) *usageGuard {
 		now: func() time.Time { return guardNow }}
 }
 
-// A Guest in the portal gets the guest package on the first turn, counted
-// against their own counters; the portal's own subscription is never read.
-func TestUsageGuardGuestGetsGuestPackageInPortal(t *testing.T) {
+// The guest plan is retired: a Guest in the portal without a package of
+// their own is refused (no package) and nothing is created for them; the
+// portal's own subscription is never read.
+func TestUsageGuardGuestWithoutPackageRefusedInPortal(t *testing.T) {
 	plans := &rolePlanRepo{adminPlanRepo: adminPlanRepo{
 		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{
 			// a stray portal subscription must not apply
@@ -51,27 +52,28 @@ func TestUsageGuardGuestGetsGuestPackageInPortal(t *testing.T) {
 		}},
 		plans: []*types.UsagePlan{poolPlan(), guestPlan()},
 	}}
-	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
-		"guest/guest-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 9}},
-		// questions asked as a member (seat or personal package) do not count here
-		"user/guest-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 50}},
-	}}
-	g := guestGuard(plans, counters)
-
-	require.NoError(t, checkTurn(g, portalCtx(), testPortalID, "guest-1"))
-	sub := plans.active["user/guest-1"]
-	require.NotNil(t, sub, "the guest subscription is created on the first lookup")
-	require.Equal(t, types.UsageGuestPlanID, sub.PlanID)
-	require.Equal(t, types.UsageScopeUser, sub.ScopeType)
-
+	g := guestGuard(plans, &countingRepo{})
+	err := checkTurn(g, portalCtx(), testPortalID, "guest-1")
+	require.Equal(t, types.UsageDenialNoSubscription, denialReason(t, err))
+	require.Nil(t, plans.active["user/guest-1"], "no guest subscription is created")
 	ent, err := g.Entitlement(portalCtx(), testPortalID, "guest-1")
 	require.NoError(t, err)
-	require.Equal(t, types.UsageGuestPlanCode, ent.PlanCode)
-	require.Equal(t, types.UsageScopeUser, ent.CountedScope)
+	require.Nil(t, ent)
+}
 
-	counters.rows["guest/guest-1"][0].Value = 10
-	err = checkTurn(g, portalCtx(), testPortalID, "guest-1")
-	require.Equal(t, types.UsageDenialLimit, denialReason(t, err))
+// A guest-plan subscription left from before the plan was retired counts
+// for nothing in the portal either.
+func TestUsageGuardLegacyGuestPackageRefusedInPortal(t *testing.T) {
+	plans := &rolePlanRepo{adminPlanRepo: adminPlanRepo{
+		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{
+			"user/guest-1": {ID: "sub-g", PlanID: types.UsageGuestPlanID, Mode: "pool", Status: "active", Plan: guestPlan()},
+		}},
+		plans: []*types.UsagePlan{guestPlan()},
+	}}
+	g := guestGuard(plans, &countingRepo{})
+	err := checkTurn(g, portalCtx(), testPortalID, "guest-1")
+	require.Equal(t, types.UsageDenialNoSubscription, denialReason(t, err))
+	require.Empty(t, plans.closed)
 }
 
 // A package the Guest bought wins over the guest plan.
@@ -132,36 +134,23 @@ func TestUsageGuardGuestPackageIgnoredOutsidePortal(t *testing.T) {
 }
 
 // A plan someone else coded "guest" is never taken for the guest plan: the
-// guard finds it by the seeded id only.
+// guard knows it by the seeded id only, so a subscription to it is an
+// ordinary package, in the portal too.
 func TestUsageGuardGuestPlanFoundByIDNotCode(t *testing.T) {
 	other := &types.UsagePlan{ID: "plan-other", Code: types.UsageGuestPlanCode, ScopeKind: "user", Mode: "pool"}
-	seeded := guestPlan()
-	seeded.Code = "guest-chat"
 	plans := &rolePlanRepo{adminPlanRepo: adminPlanRepo{
-		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{}},
-		plans:             []*types.UsagePlan{other, seeded},
+		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{
+			"user/user-2": {ID: "sub-o", PlanID: "plan-other", Mode: "pool", Status: "active", Plan: other},
+		}},
+		plans: []*types.UsagePlan{other, guestPlan()},
 	}}
 	g := guestGuard(plans, &countingRepo{})
-	require.NoError(t, checkTurn(g, portalCtx(), testPortalID, "guest-1"))
-	require.Equal(t, types.UsageGuestPlanID, plans.active["user/guest-1"].PlanID)
-
-	// a personal subscription to the other "guest" plan is an ordinary package
-	plans.active["user/user-2"] = &types.UsageSubscription{ID: "sub-o", PlanID: "plan-other", Mode: "pool",
-		Status: "active", Plan: other}
 	ent, err := g.Entitlement(context.Background(), 10003, "user-2")
 	require.NoError(t, err)
 	require.Equal(t, "plan-other", ent.PlanID)
+	require.NoError(t, checkTurn(g, portalCtx(), testPortalID, "user-2"))
 }
 
-// Without the guest plan (deleted by a SuperAdmin) a Guest is refused.
-func TestUsageGuardGuestWithoutPlanRefused(t *testing.T) {
-	plans := &rolePlanRepo{adminPlanRepo: adminPlanRepo{
-		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{}},
-	}}
-	g := guestGuard(plans, &countingRepo{})
-	err := checkTurn(g, portalCtx(), testPortalID, "guest-1")
-	require.Equal(t, types.UsageDenialNoSubscription, denialReason(t, err))
-}
 
 // A former Guest promoted to SuperAdmin swaps the guest package for the
 // system-admin one instead of keeping 10 questions a day.
@@ -182,34 +171,48 @@ func TestUsageGuardSystemAdminReplacesGuestPackage(t *testing.T) {
 	require.Equal(t, []string{"sub-g"}, plans.closed)
 }
 
-// A Guest whose bought package expired falls back to the guest plan instead
-// of being stuck on "expired"; the bought subscription is left for renewal.
-func TestUsageGuardGuestExpiredPackageFallsBackToGuestPlan(t *testing.T) {
+// A Guest whose package (bought or the sign-up gift) ended is refused as
+// "expired" until they renew: no guest plan stands in. The subscription is
+// left as it is for the renewal.
+func TestUsageGuardGuestExpiredPackageRefused(t *testing.T) {
 	ended := guardNow.Add(-time.Hour)
-	own := &types.UsagePlan{ID: "plan-own", Code: "ca-nhan", ScopeKind: "user", Mode: "pool"}
+	own := &types.UsagePlan{ID: "plan-own", Code: "ca-nhan", Name: "Gói cơ bản", ScopeKind: "user", Mode: "pool"}
 	plans := &rolePlanRepo{adminPlanRepo: adminPlanRepo{
 		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{
 			"user/guest-1": {ID: "sub-own", PlanID: "plan-own", Mode: "pool", Status: "active", EndsAt: &ended, Plan: own},
 		}},
 		plans: []*types.UsagePlan{own, guestPlan()},
 	}}
-	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
-		"guest/guest-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 3}},
-	}}
-	g := guestGuard(plans, counters)
+	g := guestGuard(plans, &countingRepo{})
 	ent, err := g.Entitlement(portalCtx(), testPortalID, "guest-1")
 	require.NoError(t, err)
-	require.False(t, ent.Expired)
-	require.Equal(t, types.UsageGuestPlanCode, ent.PlanCode)
-	require.Len(t, ent.Limits, 1)
-	require.Equal(t, int64(3), ent.Limits[0].Used)
-	require.NoError(t, checkTurn(g, portalCtx(), testPortalID, "guest-1"))
-	require.Equal(t, "sub-own", plans.active["user/guest-1"].ID, "the bought subscription is kept")
+	require.True(t, ent.Expired)
+	require.Equal(t, "sub-own", ent.SubscriptionID)
+	require.Equal(t, "Gói cơ bản", ent.PlanName)
+	require.Equal(t, types.UsageDenialExpired, denialReason(t, checkTurn(g, portalCtx(), testPortalID, "guest-1")))
+	require.Equal(t, "sub-own", plans.active["user/guest-1"].ID, "the subscription is kept for the renewal")
 	require.Empty(t, plans.closed)
 
-	// outside the portal the expired package still reads as expired
-	err = checkTurn(g, context.Background(), 10003, "guest-1")
-	require.Equal(t, types.UsageDenialExpired, denialReason(t, err))
+	// outside the portal too
+	require.Equal(t, types.UsageDenialExpired, denialReason(t, checkTurn(g, context.Background(), 10003, "guest-1")))
+}
+
+// Portal turns of a package are read from the guest scope the meter writes.
+func TestUsageGuardPortalPackageReadsGuestCounters(t *testing.T) {
+	own := &types.UsagePlan{ID: "plan-own", Code: "ca-nhan", ScopeKind: "user", Mode: "pool",
+		Limits: types.UsageLimits{{Metric: types.UsageMetricQuestions, Period: types.UsagePeriodDay, Limit: 5}}}
+	plans := &rolePlanRepo{adminPlanRepo: adminPlanRepo{
+		fakeUsagePlanRepo: fakeUsagePlanRepo{active: map[string]*types.UsageSubscription{
+			"user/guest-1": {ID: "sub-own", PlanID: "plan-own", Mode: "pool", Status: "active", Plan: own},
+		}},
+		plans: []*types.UsagePlan{own},
+	}}
+	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
+		"guest/guest-1": {{Metric: "questions", PeriodKey: "2026-10-13", Value: 5}},
+		"user/guest-1":  {{Metric: "questions", PeriodKey: "2026-10-13", Value: 1}},
+	}}
+	g := guestGuard(plans, counters)
+	require.Equal(t, types.UsageDenialLimit, denialReason(t, checkTurn(g, portalCtx(), testPortalID, "guest-1")))
 }
 
 // Portal turns are metered under the guest scope, never the user scope a

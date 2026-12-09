@@ -10,6 +10,9 @@ export interface PlanCaps {
   "context.history_tokens"?: number;
   "session.max_turns"?: number;
   "session.max_tokens"?: number;
+  /** Charged MCP tokens a person may use per day; absent = no cap (MCP
+   * itself is in every plan, like the Word add-in). */
+  "mcp.daily_tokens"?: number;
 }
 
 const CAP_KEYS: (keyof PlanCaps)[] = [
@@ -18,6 +21,7 @@ const CAP_KEYS: (keyof PlanCaps)[] = [
   "context.history_tokens",
   "agent.turn_token_cap",
   "agent.max_iterations",
+  "mcp.daily_tokens",
 ];
 
 /** The known caps of a plan's raw features object (GET /billing/plans):
@@ -54,5 +58,7 @@ export function capLines(
   if (c["context.history_tokens"]) lines.push(t("pricing.capHistory", { n: num(c["context.history_tokens"]) }));
   if (c["agent.turn_token_cap"]) lines.push(t("pricing.capAgentTokens", { n: num(c["agent.turn_token_cap"]) }));
   if (c["agent.max_iterations"]) lines.push(t("pricing.capAgentSteps", { n: num(c["agent.max_iterations"]) }));
+  // MCP is in every plan; only an optional daily cap is worth a line
+  if (c["mcp.daily_tokens"]) lines.push(t("pricing.capMCPDaily", { n: num(c["mcp.daily_tokens"]) }));
   return lines;
 }

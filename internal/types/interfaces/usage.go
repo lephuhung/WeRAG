@@ -18,6 +18,9 @@ type UsageCounterRepository interface {
 	GetMany(ctx context.Context, scopeType string, scopeIDs, periodKeys []string) ([]*types.UsageCounter, error)
 	// SumByPeriod sums every scope of scopeType for one period, per metric.
 	SumByPeriod(ctx context.Context, scopeType, periodKey string) ([]*types.UsageCounter, error)
+	// SumDays sums the day rows (YYYY-MM-DD) of one scope from fromDay to
+	// toDay inclusive, per metric; the quota cycles read it.
+	SumDays(ctx context.Context, scopeType, scopeID string, metrics []string, fromDay, toDay string) (map[string]int64, error)
 	// DeleteScope removes every counter row of one scope. Only lifetime
 	// scopes are reset this way (a session whose messages were cleared);
 	// organization and person rows are history and never deleted.
@@ -61,6 +64,11 @@ type UsageMeter interface {
 	// usage. The tokens join the token quota (metric "tokens") and are
 	// also kept apart as "ocr_tokens"/"ocr_pages".
 	RecordOCRUsage(ctx context.Context, tenantID uint64, userID, sessionID string, pages int, usage types.VLMUsage)
+	// RecordMCPUsage counts one charged personal MCP call: chargedTokens
+	// (dataTokens x mcp.token_multiplier) join the token quota ("tokens")
+	// and "mcp_charged_tokens"; dataTokens go to "mcp_data_tokens", and
+	// "mcp_calls" grows by one (also for an empty result). Same scopes as RecordOCRUsage, no session.
+	RecordMCPUsage(ctx context.Context, tenantID uint64, userID string, dataTokens, chargedTokens int64)
 	// ResetSession zeroes a session's lifetime counters, after its messages
 	// were cleared: the per-session caps then count from the new start.
 	ResetSession(ctx context.Context, sessionID string)
@@ -163,6 +171,19 @@ type UsageGuard interface {
 	Entitlement(ctx context.Context, tenantID uint64, userID string) (*types.UsageEntitlement, error)
 	// Enforced reports the usage.enforce setting.
 	Enforced(ctx context.Context) bool
+	// CheckMCPCall decides whether a personal MCP call (/mcp with a
+	// personal token) may run, and with which mcp.token_multiplier. With
+	// usage.enforce off it allows. Otherwise it refuses, with the same 429
+	// a chat turn gets, a caller without a current package, without a
+	// seat, or with a limit used up, and, with reason mcp_daily_limit, a
+	// person whose charged MCP tokens today reached the plan's optional
+	// mcp.daily_tokens (unset or 0 = no daily cap). MCP needs no plan
+	// switch: every package includes it. It reserves no question. A
+	// storage failure is logged and lets the call through.
+	CheckMCPCall(ctx context.Context, tenantID uint64, userID string) (*types.UsageMCPGrant, error)
+	// MCPTokenMultiplier is mcp.token_multiplier clamped to its range: what
+	// CheckMCPCall grants, for display.
+	MCPTokenMultiplier(ctx context.Context) int64
 	// PreviewSession resolves the plan CheckTurn would apply to a turn of
 	// sessionID, and the session's lifetime counters, without counting,
 	// refusing or creating anything (read-only; for display). capMode only

@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Modal } from "@/components/modal";
+import { Select } from "@/components/select";
 import { IconRefresh } from "@/components/icons";
 import { useToast } from "@/components/toast";
 import { ConsolePage } from "@/components/settings/console-page";
@@ -34,6 +35,7 @@ import {
   type LegalRequestFilter,
   type LegalRequestItem,
   type LegalRequestPortal,
+  type LegalRequestTypeCount,
 } from "@/lib/api/legal-requests";
 import {
   fetchDraftForRequest,
@@ -131,6 +133,9 @@ export default function LegalRequestsSection({
   const { t, locale } = useT();
   const toast = useToast();
   const [filter, setFilter] = useState<LegalRequestFilter>("requested");
+  // one document type ("" = any), with the counts per type of the status
+  const [docType, setDocType] = useState("");
+  const [typeCounts, setTypeCounts] = useState<LegalRequestTypeCount[]>([]);
   const [items, setItems] = useState<LegalRequestItem[]>([]);
   const [total, setTotal] = useState(0);
   const [counts, setCounts] = useState<LegalRequestCounts | null>(null);
@@ -143,10 +148,11 @@ export default function LegalRequestsSection({
     setLoading(true);
     setError("");
     try {
-      const res = await listLegalRequests({ status: filter, page, pageSize: PAGE_SIZE });
+      const res = await listLegalRequests({ status: filter, docType, page, pageSize: PAGE_SIZE });
       const list = res.data?.items ?? [];
       setItems(list);
       setTotal(res.data?.total ?? 0);
+      setTypeCounts(res.data?.type_counts ?? []);
       if (res.data?.counts) {
         setCounts(res.data.counts);
         onCounts?.(res.data.counts);
@@ -159,7 +165,7 @@ export default function LegalRequestsSection({
     } finally {
       setLoading(false);
     }
-  }, [filter, page, t, onCounts, onDenied]);
+  }, [filter, docType, page, t, onCounts, onDenied]);
 
   useEffect(() => {
     void load();
@@ -168,6 +174,15 @@ export default function LegalRequestsSection({
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const countOf = (k: LegalRequestFilter): number | null =>
     counts ? (k === "all" ? countTotal(counts) : (counts[k] ?? 0)) : null;
+  // the picked type stays listed (0) when the status has none of it
+  const typeList =
+    docType && !typeCounts.some((c) => c.doc_type === docType)
+      ? [...typeCounts, { doc_type: docType, count: 0 }]
+      : typeCounts;
+  const typeOptions = [
+    { value: "", label: t("lreq.type.all") },
+    ...typeList.map((c) => ({ value: c.doc_type, label: `${c.doc_type} (${c.count})`, keywords: c.doc_type })),
+  ];
 
   return (
     <ConsolePage size="wide">
@@ -200,24 +215,40 @@ export default function LegalRequestsSection({
         </Notice>
       )}
 
-      <PillGroup ariaLabel={t("common.filters")} className="mb-5 flex-wrap">
-        {FILTERS.map((f) => {
-          const n = countOf(f.key);
-          return (
-            <Pill
-              key={f.key}
-              active={filter === f.key}
-              onClick={() => {
-                setFilter(f.key);
-                setPage(1);
-              }}
-            >
-              {t(f.labelKey)}
-              {n !== null && <span className="ml-1 tabular-nums text-muted-soft">({n})</span>}
-            </Pill>
-          );
-        })}
-      </PillGroup>
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <PillGroup ariaLabel={t("common.filters")} className="flex-wrap">
+          {FILTERS.map((f) => {
+            const n = countOf(f.key);
+            return (
+              <Pill
+                key={f.key}
+                active={filter === f.key}
+                onClick={() => {
+                  setFilter(f.key);
+                  setPage(1);
+                }}
+              >
+                {t(f.labelKey)}
+                {n !== null && <span className="ml-1 tabular-nums text-muted-soft">({n})</span>}
+              </Pill>
+            );
+          })}
+        </PillGroup>
+        <div className="w-full sm:ml-auto sm:w-[240px]">
+          <Select
+            ariaLabel={t("lreq.type.label")}
+            value={docType}
+            onChange={(v) => {
+              setDocType(v);
+              setPage(1);
+            }}
+            options={typeOptions}
+            searchable
+            searchPlaceholder={t("lreq.type.search")}
+            className="h-8 text-[13px]"
+          />
+        </div>
+      </div>
 
       <DataTable<LegalRequestItem>
         columns={[
@@ -337,7 +368,11 @@ function RequestCells({
             {title}
           </div>
         )}
-        {doc?.issuer && <div className="caption mt-0.5 truncate text-muted">{doc.issuer}</div>}
+        {doc?.issuer && (
+          <div className="caption mt-0.5 line-clamp-1 text-muted" title={doc.issuer}>
+            {doc.issuer}
+          </div>
+        )}
         {doc?.url && (
           <a
             href={doc.url}
@@ -387,7 +422,7 @@ function RequestCells({
               {t(`lreq.state.${item.status}` as LocaleKey)}
             </span>
             <span className="caption tabular-nums text-muted">
-              {[formatDateTime(item.decided_at, locale), item.decided_by].filter(Boolean).join(" · ")}
+              {[formatDateTime(item.decided_at, locale), item.decided_by_name || item.decided_by].filter(Boolean).join(" · ")}
             </span>
             {draft?.status === "approved" && (
               <span className="badge-pill badge-success inline-block w-fit text-[10px]">
@@ -569,7 +604,7 @@ function DecisionDialog({
         </div>
 
         {action === "ingest" && !pdfOnly && (
-          <div className="flex flex-col gap-1">
+          <div>
             <FieldLabel htmlFor="lreq-kb">{t("lreq.f.kb")}</FieldLabel>
             {kbs === null ? (
               <span className="caption text-muted">{t("common.loading")}</span>
@@ -590,7 +625,7 @@ function DecisionDialog({
                 ))}
               </select>
             )}
-            <span className="caption text-muted-soft">{t("lreq.ingestHint")}</span>
+            <span className="caption mt-1 block text-muted-soft">{t("lreq.ingestHint")}</span>
           </div>
         )}
 
@@ -613,7 +648,7 @@ function DecisionDialog({
         )}
 
         {action !== "ingest" && (
-          <div className="flex flex-col gap-1">
+          <div>
             <FieldLabel htmlFor="lreq-note" required={action === "reject"}>
               {action === "reject" ? t("lreq.f.noteRequired") : t("lreq.f.noteOptional")}
             </FieldLabel>
@@ -627,18 +662,18 @@ function DecisionDialog({
               onChange={(e) => setNote(e.target.value)}
             />
             {action === "reject" && note.trim() === "" && (
-              <span className="caption text-error">{t("common.required")}</span>
+              <span className="caption mt-1 block text-error">{t("common.required")}</span>
             )}
-            {action === "reject" && <span className="caption text-muted-soft">{t("lreq.rejectHint")}</span>}
+            {action === "reject" && <span className="caption mt-1 block text-muted-soft">{t("lreq.rejectHint")}</span>}
           </div>
         )}
 
         {action === "added" && (
-          <div className="flex flex-col gap-1">
+          <div>
             <FieldLabel htmlFor="lreq-knowledge-id">{t("lreq.f.knowledgeId")}</FieldLabel>
             <input
               id="lreq-knowledge-id"
-              className="input h-9 font-mono text-[13px]"
+              className="input h-9 py-0 font-mono text-[13px]"
               value={knowledgeId}
               onChange={(e) => setKnowledgeId(e.target.value)}
             />

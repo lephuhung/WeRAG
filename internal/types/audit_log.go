@@ -22,6 +22,16 @@ const (
 	// Details: order_code, total_vnd, telegram_user_id, chat_id.
 	AuditActionOrderConfirmedTelegram AuditAction = "billing.order_confirmed_telegram"
 	AuditActionOrderCancelledTelegram AuditAction = "billing.order_cancelled_telegram"
+	// AuditActionImageRebuildTelegram fires when a SuperAdmin queues an
+	// image rebuild with the "Dựng lại image" button of a Telegram alert
+	// (same guard as the order buttons). Details: job_id, services,
+	// telegram_user_id, chat_id.
+	AuditActionImageRebuildTelegram AuditAction = "system.image_rebuild_telegram"
+	// AuditActionSyncRerunTelegram fires when a SuperAdmin queues a manual
+	// run of a failed or stale sync with the "Chạy lại đồng bộ" button of
+	// a Telegram alert (same guard). Details: job_id, service,
+	// telegram_user_id, chat_id.
+	AuditActionSyncRerunTelegram AuditAction = "system.sync_rerun_telegram"
 	// AuditActionMemberRemoved fires when an Owner / Admin removes a
 	// tenant_members row. Distinct from MemberLeft so an audit reader
 	// can tell "kicked out" from "left voluntarily".
@@ -117,6 +127,22 @@ const (
 	// marks a no-op hit on an already-existing identity.
 	// TenantID=0 (system-scope).
 	AuditActionSystemUserCreated AuditAction = "system.user_created"
+	// AuditActionSystemUserDisabled / Enabled fire when a SuperAdmin locks
+	// or unlocks an account via PUT /api/v1/system/admin/users/:id/active.
+	// Details carry {target_email, target_username, reason, changed};
+	// a lock also records sessions_revoked=true. TenantID=0.
+	AuditActionSystemUserDisabled AuditAction = "system.user_disabled"
+	AuditActionSystemUserEnabled  AuditAction = "system.user_enabled"
+	// AuditActionSystemUserLockRefused (outcome denied) records a refused
+	// lock/unlock: self-lock, last active SuperAdmin, or an actor no longer
+	// an active SuperAdmin. Details carry {requested_active, refused_code}.
+	AuditActionSystemUserLockRefused AuditAction = "system.user_lock_refused"
+	// AuditActionSystemUserEmailVerified fires when a SuperAdmin marks an
+	// account's address as confirmed without the activation link.
+	AuditActionSystemUserEmailVerified AuditAction = "system.user_email_verified"
+	// AuditActionSystemUserVerificationSent fires when a SuperAdmin mails
+	// a fresh activation link to an unconfirmed account.
+	AuditActionSystemUserVerificationSent AuditAction = "system.user_verification_sent"
 	// AuditActionSystemTenantProvisioned fires when a SystemAdmin creates a
 	// organization together with its first Tenant Admin. Details carry
 	// tenant_id, tenant_name and whether the admin account was created.

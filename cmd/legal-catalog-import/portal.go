@@ -147,6 +147,17 @@ func updateListOnlyValidity(
 		if len(changes) == 0 {
 			continue
 		}
+		next := *cur
+		if st, ok := changes["status"].(string); ok {
+			next.Status = st
+		}
+		if t, ok := changes["effective_on"].(time.Time); ok {
+			next.EffectiveOn = &t
+		}
+		if t, ok := changes["expired_on"].(time.Time); ok {
+			next.ExpiredOn = &t
+		}
+		validity.note(cur, &next)
 		if cur.ReviewedAt != nil {
 			after := *cur
 			if s, ok := changes["status"].(string); ok {

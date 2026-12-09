@@ -9,8 +9,14 @@
 import { useMemo } from "react";
 import { IconErrorCircleFilled, IconInfoCircle, IconInfoCircleFilled, IconRefresh } from "@/components/icons";
 import { useT, type LocaleKey } from "@/lib/i18n";
-import { formatDateTime } from "@/lib/datetime";
-import { headingLead, type LegalDraftHeading, type LegalDraftStructure, type LegalDraftWarning } from "@/lib/api/legal-drafts";
+import { formatDate, formatDateTime } from "@/lib/datetime";
+import {
+  headingLead,
+  type LegalDraftHeading,
+  type LegalDraftIdentity,
+  type LegalDraftStructure,
+  type LegalDraftWarning,
+} from "@/lib/api/legal-drafts";
 
 const WARNING_CODES = new Set([
   "too_few_articles",
@@ -21,7 +27,36 @@ const WARNING_CODES = new Set([
   "subdivision_rejected",
   "page_marker",
   "ocr_suspect",
+  "identity_number_mismatch",
+  "identity_number_later",
+  "identity_number_missing",
+  "identity_date_mismatch",
+  "identity_date_missing",
 ]);
+
+/** The short title of a warning code (the code itself when unknown). */
+export function warningTitle(code: string, t: (k: LocaleKey) => string): string {
+  return WARNING_CODES.has(code) ? t(`ldraft.w.${code}` as LocaleKey) : code;
+}
+
+type Translate = (k: LocaleKey, vars?: Record<string, string | number>) => string;
+
+/** The text of a warning in the UI language: identity warnings are built
+ * here from the report's identity (the server writes Vietnamese), others
+ * keep the server's message. */
+export function warningMessage(w: LegalDraftWarning, identity: LegalDraftIdentity | null | undefined, t: Translate): string {
+  if (!identity || !w.code.startsWith("identity_")) return w.message;
+  const none = t("ldraft.approve.idNone");
+  const vars = {
+    text: (w.code.includes("date") ? formatDate(identity.text_date) : identity.text_number) || none,
+    catalogue: (w.code.includes("date") ? formatDate(identity.catalogue_date) : identity.catalogue_number) || none,
+    // number_later: where the catalogued document starts
+    n: (w.paragraphs?.[1] ?? -1) + 1,
+  };
+  const key = `ldraft.idmsg.${w.code.slice("identity_".length)}` as LocaleKey;
+  const msg = t(key, vars);
+  return msg === key ? w.message : msg;
+}
 
 const SEVERITIES = ["error", "warning", "info"] as const;
 
@@ -131,7 +166,13 @@ export function LegalDraftStructurePanel({
         const body = (
           <ul className="flex flex-col gap-1.5">
             {list.map((w, i) => (
-              <WarningRow key={`${w.code}-${w.paragraph}-${i}`} warning={w} severity={sev} onGoTo={onGoTo} />
+              <WarningRow
+                key={`${w.code}-${w.paragraph}-${i}`}
+                warning={w}
+                message={warningMessage(w, structure.identity, t)}
+                severity={sev}
+                onGoTo={onGoTo}
+              />
             ))}
           </ul>
         );
@@ -188,10 +229,12 @@ export function LegalDraftStructurePanel({
 
 function WarningRow({
   warning: w,
+  message,
   severity,
   onGoTo,
 }: {
   warning: LegalDraftWarning;
+  message: string;
   severity: (typeof SEVERITIES)[number];
   onGoTo: (index: number) => void;
 }) {
@@ -215,10 +258,10 @@ function WarningRow({
         <SeverityIcon className={`mt-[1px] h-3.5 w-3.5 shrink-0 ${severityIconCls}`} />
         <span>
           <span className="sr-only">{severityLabel}: </span>
-          {WARNING_CODES.has(w.code) ? t(`ldraft.w.${w.code}` as LocaleKey) : w.code}
+          {warningTitle(w.code, t)}
         </span>
       </div>
-      {w.message && <div className={`mt-0.5 text-[12px] leading-snug ${severity === "info" ? "text-muted" : "text-body"}`}>{w.message}</div>}
+      {message && <div className={`mt-0.5 text-[12px] leading-snug ${severity === "info" ? "text-muted" : "text-body"}`}>{message}</div>}
       {positions.length > 0 && (
         <div className="mt-1 flex flex-wrap gap-1">
           {positions.map((p) => (

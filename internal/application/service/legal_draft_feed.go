@@ -8,6 +8,7 @@ import (
 	"html"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
 	"github.com/Tencent/WeKnora/internal/logger"
@@ -40,6 +41,9 @@ type LegalFeedDraftMeta struct {
 	SourceURL   string `json:"source_url"`
 	SourceDocID string `json:"source_doc_id"`
 	FileName    string `json:"file_name,omitempty"`
+	// ReviewNote is what the feed asks the reviewer to check (why its own
+	// reading was not published directly), shown on the draft.
+	ReviewNote string `json:"review_note,omitempty"`
 }
 
 // LegalFeedDraftInput is one scan a feed pushes: the PDF (main document and
@@ -49,7 +53,17 @@ type LegalFeedDraftInput struct {
 	PDF      []byte
 	FileName string
 	Metadata map[string]string
+	// OCRMarkdown is the text the feed already read from the scan (its own
+	// OCR): the draft is ready with it at once, no OCR here. "" = OCR here.
+	OCRMarkdown string
+	// OCREngine names the feed's OCR ("screenai-ocr + spellcheck-…").
+	OCREngine string
+	// ReviewNote: see LegalFeedDraftMeta.ReviewNote.
+	ReviewNote string
 }
+
+// LegalFeedDraftTextMaxRunes bounds the text a feed sends with its scan.
+const LegalFeedDraftTextMaxRunes = 1 << 20
 
 // LegalFeedDraftResult answers a pushed scan.
 type LegalFeedDraftResult struct {
@@ -125,6 +139,9 @@ func (s *LegalDraftService) PushFeedDraft(ctx context.Context, in LegalFeedDraft
 	if len(in.PDF) > LegalFeedDraftMaxBytes {
 		return nil, apperrors.NewBadRequestError(fmt.Sprintf("file is larger than %d MB", LegalFeedDraftMaxBytes>>20))
 	}
+	if utf8.RuneCountInString(in.OCRMarkdown) > LegalFeedDraftTextMaxRunes {
+		return nil, apperrors.NewBadRequestError("ocr_markdown is too long")
+	}
 	row, meta, created, err := s.Push.draftRow(ctx, in.Metadata)
 	if err != nil {
 		return nil, err
@@ -152,7 +169,8 @@ func (s *LegalDraftService) PushFeedDraft(ctx context.Context, in LegalFeedDraft
 	if fileName == "" || !strings.HasSuffix(strings.ToLower(fileName), ".pdf") {
 		fileName = strings.ReplaceAll(row.DocumentNumber, "/", "-") + ".pdf"
 	}
-	src, _ := json.Marshal(LegalFeedDraftMeta{Source: meta.feed, SourceURL: meta.feedURL, SourceDocID: meta.feedDocID, FileName: in.FileName})
+	src, _ := json.Marshal(LegalFeedDraftMeta{Source: meta.feed, SourceURL: meta.feedURL, SourceDocID: meta.feedDocID,
+		FileName: in.FileName, ReviewNote: legalCap(strings.TrimSpace(in.ReviewNote), 1000)})
 	by := actor.UserID
 	if by == "" {
 		by = legalCap(actor.EndpointID, 36)
@@ -173,7 +191,15 @@ func (s *LegalDraftService) PushFeedDraft(ctx context.Context, in LegalFeedDraft
 		Detail: map[string]any{"feed": meta.feed, "feed_doc_id": meta.feedDocID, "feed_url": meta.feedURL, "draft_id": draft.ID,
 			"pdf_bytes": len(in.PDF), "catalogue_created": created},
 	})
-	res.Draft, err = s.storeAndOCR(ctx, draft, in.PDF, "legal_draft_"+row.ID+".pdf")
+	if text := strings.TrimSpace(in.OCRMarkdown); text != "" {
+		engine := legalCap(strings.TrimSpace(in.OCREngine), 64)
+		if engine == "" {
+			engine = meta.feed
+		}
+		res.Draft, err = s.storeWithText(ctx, draft, in.PDF, "legal_draft_"+row.ID+".pdf", text, engine)
+	} else {
+		res.Draft, err = s.storeAndOCR(ctx, draft, in.PDF, "legal_draft_"+row.ID+".pdf")
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -200,26 +226,49 @@ func isFeedDraft(d *types.LegalDocumentDraft, row *types.LegalDocument) bool {
 	return len(d.SourceMeta) > 0 && string(d.SourceMeta) != "null" || row != nil && row.IsFeedRow()
 }
 
-// allowNoArticles lets a feed draft without any Điều be approved: the
-// too_few_articles error becomes a warning when no Điều was found at all
-// and the type is not one made of Điều.
+// allowNoArticles lets a feed draft with fewer Điều than a structured text
+// needs (none, or a short Quyết định of one or two) be approved: the
+// too_few_articles error becomes a warning when the type is not one made of
+// Điều (and one or two Điều do not sit under Phần/Chương/Mục headings), and
+// the draft is ingested as full text without Điều (feedDraftPlain, called
+// only once the report is ready).
 func allowNoArticles(report *types.LegalDraftStructure, docType string) {
-	if report == nil || len(report.Articles) > 0 || legalDraftArticleTypes[strings.TrimSpace(docType)] {
+	if report == nil || len(report.Articles) >= legalDraftMinArticles || legalDraftArticleTypes[strings.TrimSpace(docType)] {
 		return
+	}
+	// one or two Điều beside a Phần/Chương/Mục: Điều headings were misread
+	// (an attached Quy chế), not a short text
+	if len(report.Articles) > 0 {
+		for _, h := range report.Headings {
+			if h.Kind != "dieu" {
+				return
+			}
+		}
 	}
 	report.Blocking = 0
 	for i := range report.Warnings {
 		w := &report.Warnings[i]
 		if w.Code == "too_few_articles" {
 			w.Severity, w.Blocking = legalDraftSeverityWarning, false
-			w.Message = "Không có Điều nào: văn bản được nạp như toàn văn không chia Điều (Kết luận, Thông báo, Hướng dẫn…). " +
-				"Nếu văn bản có Điều, sửa để mỗi Điều bắt đầu một đoạn bằng \"Điều N.\""
+			if len(report.Articles) == 0 {
+				w.Message = "Không có Điều nào: văn bản được nạp như toàn văn không chia Điều (Kết luận, Thông báo, Hướng dẫn…). " +
+					"Nếu văn bản có Điều, sửa để mỗi Điều bắt đầu một đoạn bằng \"Điều N.\""
+			} else {
+				w.Message = fmt.Sprintf("Chỉ có %d Điều (cần ít nhất %d để chia theo Điều): văn bản được nạp như toàn văn không chia Điều. "+
+					"Nếu còn Điều bị đọc sai, sửa để mỗi Điều bắt đầu một đoạn bằng \"Điều N.\"", len(report.Articles), legalDraftMinArticles)
+			}
 		}
 		if w.Blocking {
 			report.Blocking++
 		}
 	}
 	report.Ready = report.Blocking == 0
+}
+
+// feedDraftPlain: a feed draft with too few Điều for a structured text is
+// ingested as full text without Điều.
+func feedDraftPlain(report *types.LegalDraftStructure) bool {
+	return report != nil && len(report.Articles) < legalDraftMinArticles
 }
 
 // BuildLegalDraftPlainHTML is the HTML of a reviewed draft without Điều:
@@ -238,31 +287,49 @@ func BuildLegalDraftPlainHTML(title string, all []LegalDraftParagraph) []byte {
 	return []byte(b.String())
 }
 
+// feedDraftSource is what the feed said about the draft's scan (its source
+// the row's when the feed named none).
+func feedDraftSource(d *types.LegalDocumentDraft, row *types.LegalDocument) LegalFeedDraftMeta {
+	var src LegalFeedDraftMeta
+	if len(d.SourceMeta) > 0 {
+		_ = json.Unmarshal(d.SourceMeta, &src)
+	}
+	if src.Source == "" && row != nil {
+		src.Source = row.Source
+	}
+	return src
+}
+
+// feedDraftRefusal is why a feed draft cannot be ingested into kb (nil when
+// it can): no catalogue row, a document wholly expired, a Party document
+// outside the Party KB.
+func feedDraftRefusal(d *types.LegalDocumentDraft, row *types.LegalDocument, kb *types.KnowledgeBase) error {
+	if row == nil {
+		return apperrors.NewConflictError("dòng danh mục " + d.LegalDocumentID + " của bản nháp không còn")
+	}
+	if strings.HasPrefix(strings.TrimSpace(row.Status), LegalExpiredStatusPrefix) {
+		return apperrors.NewBadRequestError(fmt.Sprintf("văn bản %s \"%s\": văn bản hết hiệu lực toàn bộ không nạp toàn văn",
+			row.DocumentNumber, row.Status))
+	}
+	src := feedDraftSource(d, row)
+	party := LegalPartyFeeds[src.Source] || vietnamese_legal.IsPartyDocumentNumber(row.DocumentNumber)
+	if party && strings.TrimSpace(kb.Name) != LegalPartyKBName {
+		return apperrors.NewBadRequestError(fmt.Sprintf("văn bản của Đảng %s nạp vào kho %q, không vào %q",
+			row.DocumentNumber, LegalPartyKBName, kb.Name))
+	}
+	return nil
+}
+
 // approveFeedDraft ingests a reviewed feed draft: the catalogue row's
 // metadata and the feed's address, into the KB the SuperAdmin chose (a
 // Party document only into LegalPartyKBName).
 func (s *LegalDraftService) approveFeedDraft(ctx context.Context, d *types.LegalDocumentDraft, row *types.LegalDocument,
 	kb *types.KnowledgeBase, grantCtx context.Context, content []byte, articles int, caller types.Caller,
 ) (*LegalIngestResult, error) {
-	if row == nil {
-		return nil, apperrors.NewConflictError("dòng danh mục " + d.LegalDocumentID + " của bản nháp không còn")
+	if err := feedDraftRefusal(d, row, kb); err != nil {
+		return nil, err
 	}
-	if strings.HasPrefix(strings.TrimSpace(row.Status), LegalExpiredStatusPrefix) {
-		return nil, apperrors.NewBadRequestError(fmt.Sprintf("văn bản %s \"%s\": văn bản hết hiệu lực toàn bộ không nạp toàn văn",
-			row.DocumentNumber, row.Status))
-	}
-	var src LegalFeedDraftMeta
-	if len(d.SourceMeta) > 0 {
-		_ = json.Unmarshal(d.SourceMeta, &src)
-	}
-	if src.Source == "" {
-		src.Source = row.Source
-	}
-	party := LegalPartyFeeds[src.Source] || vietnamese_legal.IsPartyDocumentNumber(row.DocumentNumber)
-	if party && strings.TrimSpace(kb.Name) != LegalPartyKBName {
-		return nil, apperrors.NewBadRequestError(fmt.Sprintf("văn bản của Đảng %s nạp vào kho %q, không vào %q",
-			row.DocumentNumber, LegalPartyKBName, kb.Name))
-	}
+	src := feedDraftSource(d, row)
 	now := time.Now()
 	md := map[string]string{
 		"external_id": row.ID, "source": src.Source, "source_url": src.SourceURL, "source_doc_id": src.SourceDocID,

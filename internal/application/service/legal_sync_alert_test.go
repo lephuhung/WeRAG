@@ -24,7 +24,7 @@ type legalSyncAlertEnv struct {
 // process (their heartbeats are process-wide: reset here and after).
 func newLegalSyncAlertEnv(t *testing.T) *legalSyncAlertEnv {
 	q := newQueueNoticeEnv(t, nil)
-	require.NoError(t, q.db.AutoMigrate(&types.LegalSyncRun{}))
+	require.NoError(t, q.db.AutoMigrate(&types.LegalSyncRun{}, &types.ImageRebuildJob{}))
 	e := &legalSyncAlertEnv{queueNoticeEnv: q, now: time.Date(2026, 11, 12, 9, 0, 0, 0, time.UTC)}
 	e.monitor = NewLegalSyncMonitor(q.db, repository.NewLegalSyncRunRepository(q.db), nil).
 		WithAlerts(repository.NewUserRepository(q.db), q.notices, nil)

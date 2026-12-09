@@ -191,12 +191,21 @@ func (r *legalRequestRepository) ListByNumberKey(
 	return rows, err
 }
 
+// legalRequestTypeExpr is a request's document type: the catalogue row's
+// when it has one (vbpl.vn is the standard), else the type the request was
+// recorded with.
+const legalRequestTypeExpr = `COALESCE(NULLIF(TRIM((SELECT d.doc_type FROM legal_documents d
+	WHERE d.id = legal_document_requests.legal_document_id)), ''), TRIM(legal_document_requests.doc_type), '')`
+
 func (r *legalRequestRepository) List(
-	ctx context.Context, status string, offset, limit int,
+	ctx context.Context, status, docType string, offset, limit int,
 ) ([]*types.LegalDocumentRequest, int64, error) {
 	q := r.db.WithContext(ctx).Model(&types.LegalDocumentRequest{})
 	if status != "" {
 		q = q.Where("status = ?", status)
+	}
+	if docType = strings.TrimSpace(docType); docType != "" {
+		q = q.Where(legalRequestTypeExpr+" = ?", docType)
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
@@ -384,6 +393,21 @@ func (r *legalRequestRepository) CountByStatus(ctx context.Context) (map[string]
 		out[row.Status] = row.N
 	}
 	return out, err
+}
+
+func (r *legalRequestRepository) CountByDocType(ctx context.Context, status string) ([]types.LegalRequestTypeCount, error) {
+	q := r.db.WithContext(ctx).Model(&types.LegalDocumentRequest{}).Select(legalRequestTypeExpr + " AS doc_type")
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	var rows []types.LegalRequestTypeCount
+	err := r.db.WithContext(ctx).Table("(?) AS t", q).
+		Select("doc_type, COUNT(*) AS count").Where("doc_type <> ''").
+		Group("doc_type").Order("count DESC").Order("doc_type").Scan(&rows).Error
+	if rows == nil {
+		rows = []types.LegalRequestTypeCount{}
+	}
+	return rows, err
 }
 
 func (r *legalRequestRepository) KnowledgeNamed(ctx context.Context, kbIDs []string, needles []string) (bool, error) {

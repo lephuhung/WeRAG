@@ -67,3 +67,39 @@ func TestMeUsageHidesTheOperatorCost(t *testing.T) {
 		t.Fatalf("synthetic principal sees the cost: %s", body)
 	}
 }
+
+// multiplierGuard reports a package-free caller and a set multiplier.
+type multiplierGuard struct {
+	interfaces.UsageGuard
+	multiplier int64
+}
+
+func (multiplierGuard) Enforced(context.Context) bool { return true }
+func (multiplierGuard) Entitlement(context.Context, uint64, string) (*types.UsageEntitlement, error) {
+	return nil, nil
+}
+func (g multiplierGuard) MCPTokenMultiplier(context.Context) int64 { return g.multiplier }
+
+// /me/usage carries mcp.token_multiplier, so the MCP page can say what a
+// lookup costs; the default when no guard is wired.
+func TestMeUsageCarriesTheMCPMultiplier(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		guard interfaces.UsageGuard
+		want  string
+	}{
+		{multiplierGuard{multiplier: 4}, `"mcp_token_multiplier":4`},
+		{nil, `"mcp_token_multiplier":2`},
+	} {
+		engine := gin.New()
+		engine.GET("/me/usage", NewMeUsageHandler(costlyMeter{}, tc.guard).Get)
+		req := httptest.NewRequest(http.MethodGet, "/me/usage", nil)
+		ctx := context.WithValue(req.Context(), types.TenantIDContextKey, uint64(10003))
+		ctx = context.WithValue(ctx, types.UserIDContextKey, "u1")
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req.WithContext(ctx))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), tc.want) {
+			t.Fatalf("status %d body %s, want %s", rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+}

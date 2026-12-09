@@ -41,6 +41,20 @@ const nextConfig: NextConfig = {
       // short-lived read grants (the legal draft review's original PDF);
       // nginx proxies them in the Docker image
       { source: "/r/:path*", destination: `${backend}/r/:path*` },
+      // MCP for outside agents (nginx proxies it in the Docker image)
+      { source: "/mcp", destination: `${backend}/mcp` },
+      { source: "/mcp/:endpoint", destination: `${backend}/mcp/:endpoint` },
+      // OAuth discovery for MCP clients (the /api/v1/oauth/* endpoints ride
+      // on the /api rewrite); nginx proxies them in the Docker image
+      { source: "/.well-known/oauth-protected-resource", destination: `${backend}/.well-known/oauth-protected-resource` },
+      {
+        source: "/.well-known/oauth-protected-resource/mcp",
+        destination: `${backend}/.well-known/oauth-protected-resource/mcp`,
+      },
+      {
+        source: "/.well-known/oauth-authorization-server",
+        destination: `${backend}/.well-known/oauth-authorization-server`,
+      },
       { source: "/asr/:path*", destination: `${asr}/:path*` },
     ];
   },

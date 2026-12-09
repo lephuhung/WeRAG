@@ -53,7 +53,8 @@ func (s *usageBillingService) lastPaidPlanOrder(ctx context.Context, sub *types.
 	var best *types.UsageOrder
 	for _, o := range orders {
 		// add-on and seat orders price part of a period, not the plan's month
-		if o.Kind == types.UsageOrderKindAddon || o.Kind == types.UsageOrderKindSeats ||
+		// a refunded order's time was taken back (usage_refund.go)
+		if o.Kind == types.UsageOrderKindAddon || o.Kind == types.UsageOrderKindSeats || o.RefundedAt != nil ||
 			o.SubscriptionID == nil || *o.SubscriptionID != sub.ID {
 			continue
 		}
@@ -350,7 +351,8 @@ func (s *usageBillingService) paidOrdersBySub(
 	}
 	out := map[string][]*types.UsageOrder{}
 	for _, o := range orders {
-		if o.SubscriptionID == nil {
+		// a refunded order's time was taken back: it credits nothing
+		if o.SubscriptionID == nil || o.RefundedAt != nil {
 			continue
 		}
 		out[*o.SubscriptionID] = append(out[*o.SubscriptionID], o)
@@ -461,7 +463,7 @@ func (s *usageBillingService) addonCreditLine(
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return line, err
 		}
-		if err == nil && o.Status == types.UsageOrderPaid && o.SubscriptionID != nil {
+		if err == nil && o.Status == types.UsageOrderPaid && o.RefundedAt == nil && o.SubscriptionID != nil {
 			if _, ok := chain[*o.SubscriptionID]; !ok {
 				// outside the chain (an older order without the replaced
 				// package recorded): only the fewest units carried count

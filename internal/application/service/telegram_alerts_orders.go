@@ -96,8 +96,12 @@ func telegramOrderRow(code string) []telegram.Button {
 	}
 }
 
-// digestButtons: the new-orders digest gets one row per order it names.
+// digestButtons: the new-orders digest gets one row per order it names; a
+// sync alert the rebuild row and / or the re-run row, as they apply.
 func (a *TelegramAlerts) digestButtons(n types.UserNotification) [][]telegram.Button {
+	if n.Kind == types.UserNotificationLegalSyncAlert {
+		return append(a.rebuildButtons(n), a.syncRerunButtons(n)...)
+	}
 	if n.Kind != types.UserNotificationPaymentOrderPending || a.orderService() == nil || len(n.Payload) == 0 {
 		return nil
 	}
@@ -180,15 +184,33 @@ func (a *TelegramAlerts) handleCallback(ctx context.Context, c *telegram.Client,
 	switch act {
 	case tgActConfirmAsk, tgActCancelAsk:
 		valid = telegramOrderCodeRe.MatchString(arg)
-	case tgActConfirm, tgActCancel, tgActDismiss:
+	case tgActConfirm, tgActCancel, tgActDismiss, tgActRebuild, tgActRebuildDismiss:
+		valid = telegramNonceRe.MatchString(arg)
+	case tgActRebuildAsk, tgActSyncRerunAsk:
+		valid = arg == tgRebuildArg
+	case tgActSyncRerun:
+		valid = telegramSyncRerunArgRe.MatchString(arg)
+	case tgActSyncRerunDismiss:
 		valid = telegramNonceRe.MatchString(arg)
 	}
 	if !valid {
 		answer("", false)
 		return
 	}
+	rebuild := act == tgActRebuildAsk || act == tgActRebuild || act == tgActRebuildDismiss
+	rerun := act == tgActSyncRerunAsk || act == tgActSyncRerun || act == tgActSyncRerunDismiss
+	what, todo := "xử lý được đơn", "duyệt đơn"
 	orders := a.orderService()
-	if orders == nil {
+	if rebuild || rerun {
+		what, todo = "dựng lại được image", "dựng lại image"
+		if rerun {
+			what, todo = "chạy lại được đồng bộ", "chạy lại đồng bộ"
+		}
+		if a.rebuildService() == nil {
+			answer("Bot chưa sẵn sàng "+todo+".", true)
+			return
+		}
+	} else if orders == nil {
 		answer("Bot chưa sẵn sàng xử lý đơn hàng.", true)
 		return
 	}
@@ -203,17 +225,25 @@ func (a *TelegramAlerts) handleCallback(ctx context.Context, c *telegram.Client,
 		return
 	}
 	if admin == nil {
-		logger.Warnf(ctx, "[TelegramAlerts] order button %q refused: Telegram user %d in chat %d is not a linked SuperAdmin",
+		logger.Warnf(ctx, "[TelegramAlerts] button %q refused: Telegram user %d in chat %d is not a linked SuperAdmin",
 			act, q.From.ID, chatID)
 		if a.receivesOnly(ctx, q.From.ID) {
 			// a SuperAdmin's chat linked with an ordinary code: say how to fix it
-			answer("Telegram này đang liên kết bằng mã thường nên chỉ nhận tin. Để duyệt đơn: Quản trị hệ thống → Thông báo → Telegram → \"Liên kết Telegram của tôi\", rồi bấm Start lại với bot.", true)
+			answer("Telegram này đang liên kết bằng mã thường nên chỉ nhận tin. Để "+todo+": Quản trị hệ thống → Thông báo → Telegram → \"Liên kết Telegram của tôi\", rồi bấm Start lại với bot.", true)
 			return
 		}
-		answer("Chỉ SuperAdmin đã liên kết Telegram của chính mình (mã \"Liên kết Telegram của tôi\") mới xử lý được đơn.", true)
+		answer("Chỉ SuperAdmin đã liên kết Telegram của chính mình (mã \"Liên kết Telegram của tôi\") mới "+what+".", true)
 		return
 	}
 	name := telegramUserName(admin)
+	if rebuild {
+		a.handleRebuild(ctx, c, q, act, arg, admin, answer)
+		return
+	}
+	if rerun {
+		a.handleSyncRerun(ctx, c, q, act, arg, admin, answer)
+		return
+	}
 	if act == tgActConfirmAsk || act == tgActCancelAsk {
 		a.askOrder(ctx, c, q, orders, act, arg, name, answer)
 		return
@@ -452,7 +482,7 @@ func (a *TelegramAlerts) closeOneMessage(ctx context.Context, token, id, code, s
 		if len(kept) == len(rows) {
 			return nil // closed meanwhile
 		}
-		text := telegramAppendLine(m.Text, "— "+code+": "+state)
+		text := telegramAppendLine(m.Text, telegram.EscapeHTML("— "+code+": "+state))
 		if m.Status == types.TelegramMessageSent && m.MessageID != nil && token != "" {
 			if err := a.editWithRetry(ctx, token, m.ChatID, *m.MessageID, text, kept); err != nil {
 				return err
@@ -473,7 +503,7 @@ func (a *TelegramAlerts) closeOneMessage(ctx context.Context, token, id, code, s
 func (a *TelegramAlerts) editWithRetry(ctx context.Context, token string, chatID, msgID int64, text string, rows [][]telegram.Button) error {
 	c := a.client(token)
 	for attempt := 0; ; attempt++ {
-		err := c.EditMessage(ctx, chatID, msgID, text, rows)
+		err := c.EditMessageHTML(ctx, chatID, msgID, text, rows)
 		api := telegram.AsAPIError(err)
 		switch {
 		case err == nil:
@@ -494,14 +524,11 @@ func telegramNothingToEdit(description string) bool {
 		strings.Contains(d, "message can't be edited")
 }
 
-// telegramAppendLine adds line under text, cutting the body (not the new
-// line) when the message would be too long.
+// telegramAppendLine adds line under text (both HTML), cutting the body
+// (not the new line) when the message would be too long.
 func telegramAppendLine(text, line string) string {
 	room := telegram.MaxTextRunes - len([]rune(line)) - 2
-	if body := []rune(text); len(body) > room {
-		text = string(body[:room-1]) + "…"
-	}
-	return text + "\n" + line
+	return telegram.CutHTML(text, room) + "\n" + line
 }
 
 // telegramRowOf: the button row belongs to order code.

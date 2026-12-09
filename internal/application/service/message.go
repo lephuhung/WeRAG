@@ -1302,8 +1302,16 @@ func isWebSearchReference(ref *types.SearchResult) bool {
 }
 
 func (s *messageService) hideUnreadableReferences(ctx context.Context, messages []*types.Message) {
+	s.newReferenceFilter(ctx)(messages)
+}
+
+// newReferenceFilter is hideUnreadableReferences as a function that keeps
+// its permission and document lookups between calls: a caller filtering
+// many pages of one session (the conversation export) checks each
+// knowledge base and document once.
+func (s *messageService) newReferenceFilter(ctx context.Context) func([]*types.Message) {
 	if s.kbAccessGrantService == nil {
-		return
+		return func([]*types.Message) {}
 	}
 	permissions := access.NewKBPermissions(ctx, s.kbAccessGrantService)
 	knowledgeKB := map[string]string{}
@@ -1333,27 +1341,29 @@ func (s *messageService) hideUnreadableReferences(ctx context.Context, messages 
 		knowledgeKB[ref.KnowledgeID] = id
 		return id, true
 	}
-	for _, message := range messages {
-		if message == nil || len(message.KnowledgeReferences) == 0 {
-			continue
+	return func(messages []*types.Message) {
+		for _, message := range messages {
+			if message == nil || len(message.KnowledgeReferences) == 0 {
+				continue
+			}
+			kept := message.KnowledgeReferences[:0:0]
+			for _, ref := range message.KnowledgeReferences {
+				if ref == nil {
+					continue
+				}
+				kbID, bound := kbOf(ref)
+				if !bound {
+					kept = append(kept, ref)
+					continue
+				}
+				if kbID == "" {
+					continue
+				}
+				if ok, err := permissions.Check(kbID, 0, types.KBPermissionViewer); err == nil && ok {
+					kept = append(kept, ref)
+				}
+			}
+			message.KnowledgeReferences = kept
 		}
-		kept := message.KnowledgeReferences[:0:0]
-		for _, ref := range message.KnowledgeReferences {
-			if ref == nil {
-				continue
-			}
-			kbID, bound := kbOf(ref)
-			if !bound {
-				kept = append(kept, ref)
-				continue
-			}
-			if kbID == "" {
-				continue
-			}
-			if ok, err := permissions.Check(kbID, 0, types.KBPermissionViewer); err == nil && ok {
-				kept = append(kept, ref)
-			}
-		}
-		message.KnowledgeReferences = kept
 	}
 }

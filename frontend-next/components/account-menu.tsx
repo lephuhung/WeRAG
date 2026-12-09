@@ -18,6 +18,7 @@ import { SETTINGS_REDIRECTED_EVENT, consumeSettingsRedirect } from "@/lib/settin
 import { SettingsModal } from "@/components/settings-modal";
 import { HELP_PATH, WordAddinInstallModal } from "@/components/help/word-addin-install-modal";
 import { UsagePlanPill } from "@/components/usage-plan-pill";
+import { quotaPeriod } from "@/lib/usage-meter";
 import { ADMIN_PATH } from "@/components/admin/admin-routes";
 import {
   IconBook,
@@ -206,6 +207,7 @@ export function AccountMenu({
       : isGuest
         ? t("acct.roleGuest")
         : t("acct.roleMember");
+  const quotaRange = usage?.entitlement ? quotaPeriod(usage.entitlement.limits) : null;
 
   return (
     <div className="relative" ref={rootRef}>
@@ -371,6 +373,9 @@ export function AccountMenu({
                       </span>
                     </div>
                   ))}
+                  {quotaRange && (
+                    <div className="text-[11.5px] text-muted">{t("usg.quotaPeriod", { from: quotaRange.from, to: quotaRange.to })}</div>
+                  )}
                 </div>
               ) : usage.enforced && !isSystemAdmin ? (
                 <div className="caption mt-1.5 border-t border-hairline pt-1.5 text-error">{t("acct.planNone")}</div>

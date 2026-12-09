@@ -96,6 +96,9 @@ type LegalCandidatesCard struct {
 	Reference  LegalReference
 	Total      int
 	Candidates []*types.LegalDocument
+	// ByTitle: the documents matched title words (Reference.Text holds
+	// them), not a number.
+	ByTitle bool
 }
 
 // legalTopicStopWords are folded words of a question that say nothing
@@ -181,6 +184,19 @@ func LegalCandidatesFromDocs(query, reference string, docs []*types.LegalDocumen
 	return &LegalCandidatesCard{Query: query, Reference: ref, Total: len(docs), Candidates: docs}
 }
 
+// LegalCandidatesFromTitle builds the card from documents check_legal_status
+// found by title words alone.
+func LegalCandidatesFromTitle(query, title string, docs []*types.LegalDocument) *LegalCandidatesCard {
+	if len(docs) < 2 {
+		return nil
+	}
+	title = strings.Join(strings.Fields(norm.NFC.String(title)), " ")
+	return &LegalCandidatesCard{
+		Query: norm.NFC.String(query), Reference: LegalReference{Text: title},
+		Total: len(docs), Candidates: docs, ByTitle: true,
+	}
+}
+
 // Resend is the question to send when doc is picked: the reference as
 // written becomes the full số hiệu.
 func (c *LegalCandidatesCard) Resend(doc *types.LegalDocument) string {
@@ -190,6 +206,9 @@ func (c *LegalCandidatesCard) Resend(doc *types.LegalDocument) string {
 	}
 	if c.Reference.Text != "" && strings.Contains(c.Query, c.Reference.Text) {
 		return strings.Replace(c.Query, c.Reference.Text, full, 1)
+	}
+	if strings.TrimSpace(c.Query) == "" {
+		return full
 	}
 	return strings.TrimSpace(c.Query) + " (" + full + ")"
 }
@@ -224,7 +243,14 @@ func (c *LegalCandidatesCard) Data() map[string]interface{} {
 // number or số hiệu.
 func (c *LegalCandidatesCard) Message() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "“%s” bạn đang nói đến văn bản nào? Danh mục có %d văn bản mang số này", c.Reference.Text, c.Total)
+	switch ref := strings.TrimSpace(c.Reference.Text); {
+	case ref == "":
+		fmt.Fprintf(&b, "Bạn đang nói đến văn bản nào? Danh mục có %d văn bản phù hợp", c.Total)
+	case c.ByTitle:
+		fmt.Fprintf(&b, "“%s” bạn đang nói đến văn bản nào? Danh mục có %d văn bản có tên chứa các từ này", ref, c.Total)
+	default:
+		fmt.Fprintf(&b, "“%s” bạn đang nói đến văn bản nào? Danh mục có %d văn bản mang số này", ref, c.Total)
+	}
 	if c.Total > len(c.Candidates) {
 		fmt.Fprintf(&b, " (mới nhất %d)", len(c.Candidates))
 	}

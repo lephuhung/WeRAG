@@ -17,6 +17,7 @@ import (
 
 type fakeLegalRequestService struct {
 	status        string
+	docType       string
 	offset, limit int
 	decidedID     string
 	decision      *types.LegalRequestDecision
@@ -28,13 +29,14 @@ type fakeLegalRequestService struct {
 	claimErr      error
 }
 
-func (f *fakeLegalRequestService) List(_ context.Context, status string, offset, limit int) ([]*types.LegalRequestItem, int64, map[string]int64, error) {
-	f.status, f.offset, f.limit = status, offset, limit
+func (f *fakeLegalRequestService) List(_ context.Context, status, docType string, offset, limit int) (*types.LegalRequestPage, error) {
+	f.status, f.docType, f.offset, f.limit = status, docType, offset, limit
 	row := &types.LegalDocumentRequest{ID: "r1", NumberKey: "53/2022/ND-CP", DocumentNumber: "53/2022/NĐ-CP",
 		LegalDocumentID: "155366", Status: types.LegalRequestRequested, RequestCount: 3}
-	return []*types.LegalRequestItem{{LegalDocumentRequest: row, SuggestedKBID: "kb-nd",
-			Document: &types.LegalRequestDocument{ID: "155366", Title: "Quy định chi tiết", URL: "https://vbpl.vn/van-ban/chi-tiet/155366"}}},
-		1, map[string]int64{"requested": 1, "added": 0, "rejected": 2}, nil
+	return &types.LegalRequestPage{Items: []*types.LegalRequestItem{{LegalDocumentRequest: row, SuggestedKBID: "kb-nd",
+		Document: &types.LegalRequestDocument{ID: "155366", Title: "Quy định chi tiết", URL: "https://vbpl.vn/van-ban/chi-tiet/155366"}}},
+		Total: 1, Counts: map[string]int64{"requested": 1, "added": 0, "rejected": 2},
+		TypeCounts: []types.LegalRequestTypeCount{{DocType: "Nghị định", Count: 1}}}, nil
 }
 
 func (f *fakeLegalRequestService) Decide(_ context.Context, id string, d *types.LegalRequestDecision) (*types.LegalRequestItem, error) {
@@ -93,6 +95,10 @@ func TestLegalRequestHandlerList(t *testing.T) {
 			Items  []map[string]any `json:"items"`
 			Total  int64            `json:"total"`
 			Counts map[string]int64 `json:"counts"`
+			Types  []struct {
+				DocType string `json:"doc_type"`
+				Count   int64  `json:"count"`
+			} `json:"type_counts"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
@@ -104,11 +110,14 @@ func TestLegalRequestHandlerList(t *testing.T) {
 		item["suggested_kb_id"] != "kb-nd" || item["document"].(map[string]any)["url"] != "https://vbpl.vn/van-ban/chi-tiet/155366" {
 		t.Fatalf("body = %s", w.Body.String())
 	}
+	if len(body.Data.Types) != 1 || body.Data.Types[0].DocType != "Nghị định" || body.Data.Types[0].Count != 1 {
+		t.Fatalf("type_counts = %s", w.Body.String())
+	}
 
 	w = httptest.NewRecorder()
-	newLegalRequestRouter(svc).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/system/legal-requests?status=all", nil))
-	if w.Code != http.StatusOK || svc.status != "all" {
-		t.Fatalf("status all: %d %q", w.Code, svc.status)
+	newLegalRequestRouter(svc).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/system/legal-requests?status=all&doc_type=Th%C3%B4ng+t%C6%B0", nil))
+	if w.Code != http.StatusOK || svc.status != "all" || svc.docType != "Thông tư" {
+		t.Fatalf("status all: %d %q %q", w.Code, svc.status, svc.docType)
 	}
 	w = httptest.NewRecorder()
 	newLegalRequestRouter(svc).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/system/legal-requests/public-knowledge-bases", nil))

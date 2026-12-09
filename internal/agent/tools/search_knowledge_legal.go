@@ -27,6 +27,24 @@ func (t *SearchKnowledgeTool) WithLegalCatalog(svc interfaces.LegalCatalogServic
 	return t
 }
 
+// WithNamedLegalOnly uses the catalogue for documents the query names by
+// số hiệu (their copy is searched and kept, a missing one is noted) but not
+// for legal expansion: the MCP tools, whose callers pay per returned token
+// and look related documents up themselves (legal_find_related).
+func (t *SearchKnowledgeTool) WithNamedLegalOnly(svc interfaces.LegalCatalogService) *SearchKnowledgeTool {
+	t.legalCatalog = svc
+	t.noLegalExpansion = true
+	return t
+}
+
+// WithNamedLegalSource adds text the named số hiệu are read from, besides
+// the query: grep_chunks passes its raw pattern, since the keyword query it
+// searches with has split "02/2026/NQ-HĐND" into words.
+func (t *SearchKnowledgeTool) WithNamedLegalSource(text string) *SearchKnowledgeTool {
+	t.namedLegalSource = text
+	return t
+}
+
 // WithCurrentWording sets the lookup that returns, by chunk id, the text of
 // legal chunks with in-place phrase amendments applied; the model reads that
 // text, the references keep the stored one.
@@ -103,7 +121,7 @@ func (t *SearchKnowledgeTool) expandLegalRelations(
 	kbList []*types.KnowledgeBase, kbTypeMap map[string]string, searchTargets types.SearchTargets,
 	final []*searchResultWithMeta, topK int, vectorThreshold, keywordThreshold float64,
 ) ([]*searchResultWithMeta, string) {
-	if t.legalCatalog == nil || len(final) == 0 {
+	if t.legalCatalog == nil || t.noLegalExpansion || len(final) == 0 {
 		return final, ""
 	}
 	held := make(map[string]bool, len(final))

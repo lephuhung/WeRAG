@@ -76,6 +76,39 @@ func (h *LegalSyncHandler) ListLegalSyncRuns(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": runs}})
 }
 
+// ListLegalSyncNightly godoc
+// @Summary      Nightly vbpl.vn sync results
+// @Description  The latest runs of the nightly vbpl.vn sync, newest first,
+// @Description  each with the documents it added to the catalogue (all
+// @Description  counted, by type; the newest issued listed, docs per run
+// @Description  0–50, default 20) and its counts of what it queued and
+// @Description  updated. limit 1–60 (default 30).
+// @Tags         Rà soát pháp lý
+// @Produce      json
+// @Param        limit  query  int  false  "1–60, default 30"
+// @Param        docs   query  int  false  "0–50, default 20"
+// @Success      200  {object}  map[string]interface{}
+// @Security     Bearer
+// @Router       /system/legal-sync/nightly [get]
+func (h *LegalSyncHandler) ListLegalSyncNightly(c *gin.Context) {
+	limit, _ := strconv.Atoi(c.Query("limit"))
+	docs := 20
+	if v := strings.TrimSpace(c.Query("docs")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			c.Error(errors.NewBadRequestError("docs must be a whole number from 0"))
+			return
+		}
+		docs = min(n, service.LegalSyncNightlyPageDocs)
+	}
+	items, err := h.monitor.Nightly(c.Request.Context(), limit, docs)
+	if err != nil {
+		c.Error(errors.NewInternalServerError("legal sync nightly").WithDetails(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"items": items}})
+}
+
 // RunLegalInvariants godoc
 // @Summary      Run the legal data check now
 // @Description  Takes a snapshot of the legal tables' counts, compares it
@@ -275,4 +308,95 @@ func (h *LegalSyncHandler) FinishLegalSyncRun(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"success": true})
+}
+
+// ClaimImageRebuild godoc
+// @Summary      Take the next image rebuild (host runner)
+// @Description  For scripts/image-rebuild-runner.sh on the Docker host: hands
+// @Description  over the oldest job a SuperAdmin queued from the Telegram
+// @Description  alert (now running): {id, kind, services}; kind "rebuild"
+// @Description  (build and recreate the services) or "sync_run" (run the one
+// @Description  sync service's sync.sh once); 204 when none.
+// @Description  API key of the platform organization (ingest) or a human
+// @Description  SuperAdmin.
+// @Tags         Rà soát pháp lý
+// @Produce      json
+// @Success      200  {object}  map[string]interface{}
+// @Success      204
+// @Security     ApiKeyAuth
+// @Router       /system/image-rebuilds/claim [post]
+func (h *LegalSyncHandler) ClaimImageRebuild(c *gin.Context) {
+	if err := legalSyncReportAllowed(c.Request.Context()); err != nil {
+		c.Error(err)
+		return
+	}
+	job, err := h.monitor.ClaimImageRebuild(c.Request.Context())
+	if err != nil {
+		c.Error(errors.NewInternalServerError("image rebuild").WithDetails(err.Error()))
+		return
+	}
+	if job == nil {
+		c.Status(http.StatusNoContent)
+		return
+	}
+	kind := job.Kind
+	if kind == "" {
+		kind = types.ImageRebuildKindRebuild
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{
+		"id": job.ID, "kind": kind, "services": strings.Split(job.Services, ","),
+	}})
+}
+
+// imageRebuildFinish is the body of FinishImageRebuild.
+type imageRebuildFinish struct {
+	Status           string `json:"status"`
+	Commit           string `json:"commit"`
+	ImporterRevision int    `json:"importer_revision"`
+	Log              string `json:"log"`
+}
+
+// FinishImageRebuild godoc
+// @Summary      Report an image rebuild's result (host runner)
+// @Description  JSON {status: ok|failed, commit, importer_revision, log}; the
+// @Description  log keeps its last 8 KB (a sync_run job keeps no commit or
+// @Description  importer revision). The SuperAdmin who asked is told in
+// @Description  the Telegram chat. 404 when the job is not running.
+// @Tags         Rà soát pháp lý
+// @Accept       json
+// @Produce      json
+// @Param        id   path  int  true  "job id"
+// @Success      200  {object}  map[string]interface{}
+// @Security     ApiKeyAuth
+// @Router       /system/image-rebuilds/{id}/finish [post]
+func (h *LegalSyncHandler) FinishImageRebuild(c *gin.Context) {
+	if err := legalSyncReportAllowed(c.Request.Context()); err != nil {
+		c.Error(err)
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.Error(errors.NewBadRequestError("invalid job id"))
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, legalSyncReportBodyMax)
+	var body imageRebuildFinish
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.Error(errors.NewBadRequestError("invalid rebuild report").WithDetails(err.Error()))
+		return
+	}
+	job, err := h.monitor.FinishImageRebuild(c.Request.Context(), id, strings.TrimSpace(body.Status), body.Commit,
+		body.ImporterRevision, body.Log)
+	switch {
+	case stderrors.Is(err, service.ErrImageRebuildInput):
+		c.Error(errors.NewBadRequestError(err.Error()))
+		return
+	case stderrors.Is(err, service.ErrImageRebuildJob):
+		c.Error(errors.NewNotFoundError(err.Error()))
+		return
+	case err != nil:
+		c.Error(errors.NewInternalServerError("image rebuild").WithDetails(err.Error()))
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"success": true, "data": gin.H{"id": job.ID, "status": job.Status}})
 }

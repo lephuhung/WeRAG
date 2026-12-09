@@ -61,7 +61,7 @@ func TelegramOrderExpiringWithin(window time.Duration) time.Duration {
 // the settings page.
 type TelegramAlertKind struct {
 	Kind  string `json:"kind"`
-	Group string `json:"group"` // billing, review, incident
+	Group string `json:"group"` // billing, review, incident, report
 	// Label names the kind in Vietnamese (the resolution messages); the
 	// pages use their own dictionary.
 	Label string `json:"label"`
@@ -79,6 +79,8 @@ func TelegramAlertKinds() []TelegramAlertKind {
 		{Kind: TelegramAlertOrderExpiring, Group: "billing", Label: "đơn sắp hết hạn thanh toán"},
 		{Kind: TelegramAlertOrderExpired, Group: "billing", Label: "đơn quá hạn đã tự hủy"},
 		{Kind: TelegramAlertOrderPaymentHeld, Group: "billing", Label: "tiền chuyển vào đơn đã đóng"},
+		{Kind: TelegramAlertRefundRequested, Group: "billing", Label: "yêu cầu hoàn tiền mới"},
+		{Kind: TelegramAlertRefundMessage, Group: "billing", Label: "tin nhắn mới về hoàn tiền"},
 		{Kind: UserNotificationAbbreviationPending, Group: "review", Label: "từ viết tắt chờ duyệt", Resolvable: true},
 		{Kind: UserNotificationLegalRequestPending, Group: "review", Label: "văn bản pháp luật người dùng yêu cầu", Resolvable: true},
 		{Kind: UserNotificationLegalDraftReady, Group: "review", Label: "bản OCR chờ duyệt", Resolvable: true},
@@ -87,6 +89,7 @@ func TelegramAlertKinds() []TelegramAlertKind {
 		{Kind: UserNotificationBackupAlert, Group: "incident", Label: "sự cố sao lưu", Resolvable: true},
 		{Kind: UserNotificationLegalSyncAlert, Group: "incident", Label: "sự cố đồng bộ dữ liệu pháp luật", Resolvable: true},
 		{Kind: UserNotificationSearchIndexAlert, Group: "incident", Label: "sự cố chỉ mục tìm kiếm", Resolvable: true},
+		{Kind: UserNotificationLegalSyncNightly, Group: "report", Label: "kết quả đồng bộ văn bản hằng đêm"},
 	}
 }
 

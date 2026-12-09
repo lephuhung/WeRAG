@@ -86,6 +86,27 @@ func (r *messageRepository) GetMessagesBySession(
 	return messages, nil
 }
 
+// exportMessageColumns are the columns ListSessionMessagesForExport reads.
+var exportMessageColumns = []string{
+	"id", "session_id", "request_id", "role", "content", "knowledge_references",
+	"is_completed", "created_at", "agent_id", "agent_tenant_id", "execution_context",
+}
+
+// ListSessionMessagesForExport pages a session's user and assistant
+// messages for the conversation export. The rows of a long chat carry tens
+// of kilobytes of agent steps each, so only the columns the export uses
+// are read, and nothing is attached.
+func (r *messageRepository) ListSessionMessagesForExport(
+	ctx context.Context, sessionID string, offset, limit int,
+) ([]*types.Message, error) {
+	var messages []*types.Message
+	err := r.db.WithContext(ctx).Model(&types.Message{}).Select(exportMessageColumns).
+		Where("session_id = ? AND role IN ?", sessionID, []string{"user", "assistant"}).
+		Order("created_at ASC, id ASC").Offset(offset).Limit(limit).
+		Find(&messages).Error
+	return messages, err
+}
+
 // GetRecentMessagesBySession retrieves recent messages for a session
 func (r *messageRepository) GetRecentMessagesBySession(
 	ctx context.Context, sessionID string, limit int,

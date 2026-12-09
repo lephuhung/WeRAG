@@ -126,6 +126,10 @@ func (b *queueBilling) CreateOrder(_ context.Context, req types.UsageQuoteReques
 	case "zero":
 		// 0 đồng: never confirmed by a transfer, waits for a SuperAdmin
 		o.TotalVND = 0
+	case "addon":
+		// an add-on bought on top of the current plan (not that plan again)
+		o.PlanName, o.Kind, o.TotalVND = "Gói nâng cao", types.UsageOrderKindAddon, 99000
+		o.Addons = types.UsageOrderAddonLines{{Name: "Tư vấn doanh nghiệp nhỏ – thuế", AgentID: "ag1", AmountVND: 99000}}
 	case "credit":
 		// a plan change the credit of the replaced subscription pays: paid
 		// at once
@@ -685,4 +689,18 @@ func TestQueueNoticeBatchCountsDistinctItems(t *testing.T) {
 	e.notifier.LegalDraftReady(ctx, d)
 	require.Equal(t, 1, e.payload(t, "sa1", types.UserNotificationLegalRequestPending).Count)
 	require.Equal(t, 1, e.payload(t, "sa1", types.UserNotificationLegalDraftReady).Count)
+}
+
+// An add-on order is told as what it buys, as its email and Telegram alert
+// say it, not as the plan it is bought on.
+func TestQueueNoticeAddonOrderSaysTheAddon(t *testing.T) {
+	e := newQueueNoticeEnv(t, nil)
+	billing := NewBillingQueueNotifications(&queueBilling{db: e.db}, e.notifier)
+	_, err := billing.CreateOrder(context.Background(), types.UsageQuoteRequest{}, "addon", "member")
+	require.NoError(t, err)
+	kind := types.UserNotificationPaymentOrderPending
+	want := "Trợ lý chuyên ngành: Tư vấn doanh nghiệp nhỏ – thuế"
+	require.Equal(t, want, e.payload(t, "sa1", kind).Items[0].Plan)
+	require.Equal(t, "DHaddon · "+want+" · 99.000 đ · Sở Tư pháp addon", e.unread(t, "sa1", kind).Body)
+	require.NotContains(t, e.unread(t, "sa1", kind).Body, "Gói nâng cao")
 }

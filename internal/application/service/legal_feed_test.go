@@ -24,6 +24,7 @@ type feedKnowledge struct {
 	created  []string
 	lastMeta map[string]string
 	lastType string
+	lastBody string
 }
 
 func (f *feedKnowledge) CreateKnowledgeFromFile(_ context.Context, kbID string, fh *multipart.FileHeader,
@@ -31,6 +32,11 @@ func (f *feedKnowledge) CreateKnowledgeFromFile(_ context.Context, kbID string, 
 ) (*types.Knowledge, error) {
 	f.created = append(f.created, kbID+"|"+name+"|"+meta["external_id"]+"|"+channel)
 	f.lastMeta, f.lastType = meta, fh.Header.Get("Content-Type")
+	if r, err := fh.Open(); err == nil {
+		body, _ := io.ReadAll(r)
+		_ = r.Close()
+		f.lastBody = string(body)
+	}
 	return &types.Knowledge{ID: "k-new", KnowledgeBaseID: kbID, Title: name}, nil
 }
 

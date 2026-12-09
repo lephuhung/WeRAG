@@ -1357,8 +1357,8 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 
 	if mode == qaModeAgent {
 		if err := h.rejectIfOtherAgentRunLive(ctx, reqCtx); err != nil {
-			// refused before its question was saved: free the reserved place
-			types.UsageTurnGrantFromContext(ctx).ReleaseReservation()
+			// refused before its question was saved: free the reserved places
+			types.UsageTurnGrantFromContext(ctx).ReleaseAll()
 			if reqCtx.c != nil && !reqCtx.skipSSE {
 				_ = reqCtx.c.Error(err)
 			} else {
@@ -1381,7 +1381,7 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 			},
 		}); err != nil {
 			logger.Errorf(ctx, "Failed to emit agent query event: %v", err)
-			types.UsageTurnGrantFromContext(ctx).ReleaseReservation()
+			types.UsageTurnGrantFromContext(ctx).ReleaseAll()
 			return
 		}
 	}
@@ -1397,6 +1397,7 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	// it frees the place now rather than at the reservation's expiry.
 	types.UsageTurnGrantFromContext(ctx).ReleaseReservation()
 	if err := persistErr; err != nil {
+		types.UsageTurnGrantFromContext(ctx).ReleaseTokenReservation()
 		if reqCtx.c != nil && !reqCtx.skipSSE {
 			_ = reqCtx.c.Error(errors.NewInternalServerError(err.Error()))
 		} else {
@@ -1426,6 +1427,7 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	// Setup SSE stream
 	streamCtx := h.setupSSEStream(reqCtx, generateTitle, mode)
 	if streamCtx.liveRunFailed {
+		types.UsageTurnGrantFromContext(ctx).ReleaseTokenReservation()
 		if streamCtx.cancel != nil {
 			streamCtx.cancel()
 		}
@@ -1493,6 +1495,9 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	asyncDone := make(chan struct{})
 	go func() {
 		defer close(asyncDone)
+		// the turn is over and its usage saved (the completion below, or
+		// KnowledgeQA's final answer): free the place held for its tokens
+		defer types.UsageTurnGrantFromContext(ctx).ReleaseTokenReservation()
 		defer func() {
 			if r := recover(); r != nil {
 				buf := make([]byte, 10240)
@@ -1534,6 +1539,12 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 						updateCtx, streamCtx.assistantMessage, reqCtx.query, reqCtx.userMessageID,
 					)
 				} else {
+					// A follow-up kicked below runs its own usage check while
+					// this run is still completing: free this run's tokens
+					// place first, or near a limit the follow-up is refused
+					// (limit_reserved) against the very run it follows and its
+					// claimed rows are left without a run.
+					types.UsageTurnGrantFromContext(ctx).ReleaseTokenReservation()
 					kicked := h.kickNextRunFromSteerBacklog(updateCtx, reqCtx, streamCtx)
 					h.completeAssistantMessage(
 						updateCtx, streamCtx.assistantMessage, reqCtx.query, reqCtx.userMessageID,
@@ -1652,7 +1663,7 @@ func (h *Handler) executeQA(reqCtx *qaRequestContext, mode qaMode, generateTitle
 	// Handle SSE events (blocking)
 	shouldWaitForTitle := generateTitle && reqCtx.session.Title == ""
 	h.handleAgentEventsForSSE(ctx, reqCtx.c, sessionID, reqCtx.assistantMessage.ID,
-		reqCtx.requestID, streamCtx.eventBus, shouldWaitForTitle, reqCtx.resourceRewriter)
+		reqCtx.requestID, streamCtx.eventBus, shouldWaitForTitle, reqCtx.resourceRewriter, asyncDone)
 }
 
 // runVLMAnalysisIfNeeded runs VLM image analysis within the async goroutine,

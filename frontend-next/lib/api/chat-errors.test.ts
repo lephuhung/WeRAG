@@ -59,13 +59,14 @@ describe("chatErrorKey", () => {
   it("names the usage-package refusal", () => {
     assert.equal(chatErrorKey(new ChatStreamError(429, 1006, "no package", "no_subscription")), "chat.err.usage.noSubscription");
     assert.equal(chatErrorKey(new ChatStreamError(429, 1006, "limit", "limit_exhausted")), "chat.err.usage.limit");
+    assert.equal(chatErrorKey(new ChatStreamError(429, 1006, "held", "limit_reserved")), "chat.err.usage.limitReserved");
     assert.equal(chatErrorKey(new ChatStreamError(429, 1006, "seat", "no_seat")), "chat.err.usage.noSeat");
     assert.equal(chatErrorKey(new ChatStreamError(429, 1006, "expired", "expired")), "chat.err.usage.expired");
     // an "expired" refusal that carries a start date: not started yet
     const notStarted = parseErrorEnvelope(JSON.stringify({ error: { code: 1006, message: "x", details: { reason: "expired", starts_at: "2026-11-09T17:00:00Z" } } }));
     assert.equal(notStarted.reason, "not_started");
     assert.equal(chatErrorKey(new ChatStreamError(429, 1006, "x", notStarted.reason)), "chat.err.usage.notStarted");
-    assert.equal(chatErrorTextKey("chat.err.usage.notStarted", true), "chat.err.guest.unavailable");
+    assert.equal(chatErrorTextKey("chat.err.usage.notStarted", true), "chat.err.usage.notStarted");
     // the stream error carries the start date: the sentence names it (GMT+7)
     assert.equal(notStarted.startsAt, "2026-11-09T17:00:00Z");
     const withDate = new ChatStreamError(429, 1006, "x", "not_started", undefined, notStarted.startsAt);
@@ -73,9 +74,9 @@ describe("chatErrorKey", () => {
       key: "chat.err.usage.notStartedOn",
       vars: { date: "10/11/2026" },
     });
-    // no date (another error kind): the dateless sentence; a guest keeps its own
+    // no date (another error kind): the dateless sentence; a guest's package bought ahead reads the same
     assert.deepEqual(chatErrorText("chat.err.usage.notStarted", false, new Error("x")), { key: "chat.err.usage.notStarted" });
-    assert.deepEqual(chatErrorText("chat.err.usage.notStarted", true, withDate), { key: "chat.err.guest.unavailable" });
+    assert.deepEqual(chatErrorText("chat.err.usage.notStarted", true, withDate), { key: "chat.err.usage.notStartedOn", vars: { date: "10/11/2026" } });
   });
   it("recognizes the per-session cap", () => {
     const e = new ChatStreamError(429, 1006, "session limit reached", "session_limit");
@@ -118,8 +119,12 @@ describe("organization required", () => {
 describe("chatErrorTextKey", () => {
   it("gives a guest its own usage texts", () => {
     assert.equal(chatErrorTextKey("chat.err.usage.limit", true), "chat.err.guest.usageLimit");
-    assert.equal(chatErrorTextKey("chat.err.usage.noSubscription", true), "chat.err.guest.unavailable");
-    assert.equal(chatErrorTextKey("chat.err.usage.expired", true), "chat.err.guest.unavailable");
+    // the guest plan is retired: no package / an expired one → buy or renew
+    assert.equal(chatErrorTextKey("chat.err.usage.noSubscription", true), "chat.err.usage.noSubscriptionSelf");
+    assert.equal(chatErrorTextKey("chat.err.usage.expired", true), "chat.err.usage.expiredBuy");
+    assert.equal(chatErrorTextKey("chat.err.usage.noSeat", true), "chat.err.guest.unavailable");
+    assert.deepEqual(chatErrorText("chat.err.usage.expired", true, new Error("x")), { key: "chat.err.usage.expiredBuy", action: "billing" });
+    assert.deepEqual(chatErrorText("chat.err.usage.noSubscription", true, new Error("x")), { key: "chat.err.usage.noSubscriptionSelf", action: "billing" });
     assert.equal(chatErrorTextKey("chat.err.turnRunning", true), "chat.err.turnRunning");
     assert.equal(chatErrorTextKey(null, true), null);
   });
@@ -181,6 +186,13 @@ describe("chatErrorText by role", () => {
     // the ApiError path reads the same details
     const api = new ApiError(429, "x", JSON.parse(body));
     assert.equal(chatErrorText("chat.err.usage.limit", false, api, admin, now).key, "chat.err.usage.limitDetailBuy");
+    // resets_at, when sent, names the end of the quota cycle
+    const cycle = parseErrorEnvelope(JSON.stringify({ error: { code: 1006, message: "x", details: {
+      reason: "limit_exhausted", metric: "tokens", period: "month", limit: 1000, used: 1000, resets_at: "2026-12-26T17:00:00Z" } } }));
+    assert.equal(cycle.usage?.resetsAt, "2026-12-26T17:00:00Z");
+    const c = new ChatStreamError(429, 1006, "x", cycle.reason);
+    c.usage = cycle.usage;
+    assert.deepEqual(chatErrorText("chat.err.usage.limit", false, c, member, now).vars, { limit: "1.000", date: "27/12/2026" });
     // no details: the plain sentence
     assert.deepEqual(chatErrorText("chat.err.usage.limit", false, err("limit_exhausted"), admin, now), { key: "chat.err.usage.limitBuy", action: "billing" });
   });

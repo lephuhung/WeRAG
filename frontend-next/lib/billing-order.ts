@@ -181,7 +181,8 @@ export function orderSummaryParts(
 
 /** Whether money changed hands for a paid order: a 0-đồng one (a credit or
  * a promo covered it) was confirmed, not paid, so its time reads
- * "confirmed at". */
-export function orderWasPaidFor(o: Pick<UsageOrder, "total_vnd">): boolean {
-  return o.total_vnd > 0;
+ * "confirmed at". The referral reward balance (reward_vnd) is the buyer's
+ * own money: an order it paid in full was paid for. */
+export function orderWasPaidFor(o: Pick<UsageOrder, "total_vnd"> & { reward_vnd?: number }): boolean {
+  return o.total_vnd + (o.reward_vnd ?? 0) > 0;
 }

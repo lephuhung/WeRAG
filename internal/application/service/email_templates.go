@@ -258,10 +258,12 @@ func planNameAfterWord(name, word string) string {
 }
 
 // expiryReminderEmail reminds that a package ends soon.
-func expiryReminderEmail(planName, scopeLabel string, endsAt time.Time, daysLeft int, buyLink string) emailContent {
+// usableDays counts today and the last usable day (types.UsableDaysLeftVN),
+// like the web's renewal banner.
+func expiryReminderEmail(planName, scopeLabel string, endsAt time.Time, usableDays int, buyLink string) emailContent {
 	last := formatDateVN(types.LastUsableDayVN(endsAt))
-	when := fmt.Sprintf("còn %d ngày", daysLeft)
-	if daysLeft == 0 {
+	when := fmt.Sprintf("còn %d ngày", usableDays)
+	if usableDays <= 1 {
 		when = "hôm nay là ngày cuối"
 	}
 	// "Gói %s" with a plan named "Gói cơ bản" must not read "Gói Gói cơ bản"

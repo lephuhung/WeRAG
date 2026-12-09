@@ -59,6 +59,19 @@ var noAuthAPI = map[string][]string{
 	// Word add-in browser sign-in: the add-in has no token yet.
 	"/api/v1/auth/device/start": {"POST"},
 	"/api/v1/auth/device/poll":  {"POST"},
+	// Mailed one-time links: the caller has no session yet (activating a
+	// sign-up address, resetting a forgotten password). Guarded by the
+	// token in the mail and the IP rate limit.
+	"/api/v1/auth/email/verify":    {"POST"},
+	"/api/v1/auth/email/resend":    {"POST"},
+	"/api/v1/auth/password/forgot": {"POST"},
+	"/api/v1/auth/password/reset":  {"POST"},
+	// Account self-service links: the new address of an email change, the
+	// revert link mailed to the old one, the deletion link of an account
+	// without password.
+	"/api/v1/auth/email/change/confirm":         {"POST"},
+	"/api/v1/auth/email/revert":                 {"POST"},
+	"/api/v1/auth/email/delete-account/confirm": {"POST"},
 	// IM platforms commonly issue a HEAD request
 	// before GET to validate Content-Type / Content-Length when rendering
 	// image previews — both verbs must be allowed for image links to work.
@@ -120,11 +133,30 @@ var tenantOptionalRoutes = []tenantOptionalRoute{
 	// Validity lookup in the platform legal catalogue: public law, the same
 	// for everyone, so a Guest looks it up too (LegalLookupAccess limits it).
 	{scope: routeScopeIdentity, path: "/api/v1/legal-lookup", methods: []string{http.MethodGet}},
+	// Its type-ahead, under the same guard and limits.
+	{scope: routeScopeIdentity, path: "/api/v1/legal-lookup/suggest", methods: []string{http.MethodGet}},
+	// The catalogue map drawn from a lookup result: the whole public legal
+	// catalogue, same audience and limits (its KB copies are filtered to
+	// readable KBs downstream, so a Guest sees platform public ones only).
+	{scope: routeScopeIdentity, path: "/api/v1/legal-graph/explore", methods: []string{http.MethodGet}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/logout", methods: []string{http.MethodPost}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/change-password", methods: []string{http.MethodPost}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/validate", methods: []string{http.MethodGet}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/switch-tenant", methods: []string{http.MethodPost}},
 	{scope: routeScopeIdentity, path: "/api/v1/auth/2fa/", prefix: true},
+	// The caller's own sign-in sessions (list, sign out one, the others).
+	{scope: routeScopeIdentity, path: "/api/v1/auth/sessions", prefix: true},
+	// Word add-in / extension browser sign-in (device-code): the signed-in
+	// user who approves on /word-login does so as an identity, not inside a
+	// workspace. Without this a tenantless account (no-org / personal) is
+	// refused with TENANT_REQUIRED and the page shows "code wrong or expired".
+	{scope: routeScopeIdentity, path: "/api/v1/auth/device/lookup", methods: []string{http.MethodGet}},
+	{scope: routeScopeIdentity, path: "/api/v1/auth/device/approve", methods: []string{http.MethodPost}},
+	// Own-data export, account deletion and email change (a Guest too).
+	{scope: routeScopeIdentity, path: "/api/v1/auth/me/export", methods: []string{http.MethodGet}},
+	{scope: routeScopeIdentity, path: "/api/v1/auth/me/delete", methods: []string{http.MethodPost}},
+	{scope: routeScopeIdentity, path: "/api/v1/auth/me/delete/preview", methods: []string{http.MethodGet}},
+	{scope: routeScopeIdentity, path: "/api/v1/auth/me/email", methods: []string{http.MethodPost}},
 	{scope: routeScopeIdentity, path: "/api/v1/me/invitations", prefix: true},
 	// The person's own in-app notifications (a Guest too).
 	{scope: routeScopeIdentity, path: "/api/v1/notifications", methods: []string{http.MethodGet}},

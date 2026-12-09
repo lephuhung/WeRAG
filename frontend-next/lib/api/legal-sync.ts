@@ -158,3 +158,76 @@ export function listLegalSyncRuns(params: {
   const qs = q.toString();
   return apiGet(`/api/v1/system/legal-sync/runs${qs ? `?${qs}` : ""}`);
 }
+
+/** One document a nightly vbpl.vn sync added to the catalogue. */
+export interface LegalSyncNightlyDocument {
+  id: string;
+  document_number: string;
+  title: string;
+  doc_type: string;
+  issuer?: string;
+  issued_on?: string;
+  status?: string;
+}
+
+/** One catalogued document whose validity a nightly import changed
+ * (dates yyyy-mm-dd, empty when unknown). */
+export interface LegalSyncValidityChange {
+  id: string;
+  document_number: string;
+  title: string;
+  doc_type?: string;
+  issued_on?: string;
+  old_status: string;
+  new_status: string;
+  old_effective_on?: string;
+  effective_on?: string;
+  old_expired_on?: string;
+  expired_on?: string;
+}
+
+/** The result of one nightly vbpl.vn sync run: the documents new in the
+ * catalogue (all counted, by type; the newest issued listed) and the run's
+ * counts of what it queued and updated. */
+export interface LegalSyncNightly {
+  run_id: number;
+  status: LegalSyncRunStatus;
+  step: string;
+  started_at: string;
+  finished_at?: string | null;
+  /** last line of a failed run's output */
+  error?: string;
+  new_documents: number;
+  /** by document type ("" = unknown) */
+  new_by_type: Record<string, number>;
+  documents: LegalSyncNightlyDocument[];
+  queued_auto_ingest: number;
+  queued_text_changed: number;
+  queued_no_full_text: number;
+  validity_updated: number;
+  relations_added: number;
+  relations_removed: number;
+  fetch_failed: number;
+  /** catalogue size after the import (0 when the run did not import) */
+  catalogue_size: number;
+  /** the run recorded which documents changed validity (importer revision
+   * 9+); false: the lists below are unknown, not empty */
+  validity_recorded: boolean;
+  /** documents whose status (or a date) was adjusted, and those that became
+   * fully expired; the lists name the newest issued of them */
+  validity_changed: number;
+  expired: number;
+  changed_documents: LegalSyncValidityChange[];
+  expired_documents: LegalSyncValidityChange[];
+}
+
+export function listLegalSyncNightly(params: {
+  limit?: number;
+  docs?: number;
+}): Promise<ApiEnvelope<{ items: LegalSyncNightly[] }>> {
+  const q = new URLSearchParams();
+  if (params.limit) q.set("limit", String(params.limit));
+  if (params.docs !== undefined) q.set("docs", String(params.docs));
+  const qs = q.toString();
+  return apiGet(`/api/v1/system/legal-sync/nightly${qs ? `?${qs}` : ""}`);
+}

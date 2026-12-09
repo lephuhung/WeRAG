@@ -160,7 +160,8 @@ func (h *LegalPushHandler) PushLegalScan(c *gin.Context) {
 		c.Error(errors.NewServiceUnavailableError("legal drafts are not available"))
 		return
 	}
-	limitUploadBody(c, service.LegalFeedDraftMaxBytes)
+	// the PDF plus the text the feed may send with it (ocr_markdown, ≤ 1 Mi runes)
+	limitUploadBody(c, service.LegalFeedDraftMaxBytes+4<<20)
 	fh, err := c.FormFile("file")
 	if err != nil {
 		c.Error(errors.NewBadRequestError("file is required"))
@@ -193,7 +194,8 @@ func (h *LegalPushHandler) PushLegalScan(c *gin.Context) {
 	if scope, isKey := types.TenantAPIKeyScopeFromContext(ctx); isKey {
 		actor.EndpointID, actor.UserID = "apikey:"+strconv.FormatUint(scope.KeyID, 10), ""
 	}
-	res, err := h.drafts.PushFeedDraft(ctx, service.LegalFeedDraftInput{PDF: content, FileName: fh.Filename, Metadata: meta}, actor)
+	res, err := h.drafts.PushFeedDraft(ctx, service.LegalFeedDraftInput{PDF: content, FileName: fh.Filename, Metadata: meta,
+		OCRMarkdown: c.PostForm("ocr_markdown"), OCREngine: c.PostForm("ocr_engine"), ReviewNote: c.PostForm("review_note")}, actor)
 	if err != nil {
 		logger.ErrorWithFields(ctx, err, nil)
 		c.Error(err)

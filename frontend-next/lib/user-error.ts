@@ -46,6 +46,8 @@ const STRING_CODE_KEYS: Record<string, LocaleKey> = {
   TENANT_REQUIRED: "chat.err.tenantRequired",
   TENANT_MEMBERSHIP_REQUIRED: "chat.err.tenantRequired",
   ACCOUNT_DISABLED: "auth.accountDisabled",
+  LOGIN_LOCKED: "auth.loginLockedShort",
+  LOGIN_BUSY: "auth.loginBusyRetry",
   FORK_SOURCE_BUSY: "err.forkSourceBusy",
 };
 
@@ -278,6 +280,11 @@ export function registerErrorKey(e: unknown): LocaleKey | null {
     return null;
   }
   const m = message.toLowerCase();
+  // mailed one-time links (verify-email, reset-password, resend)
+  if (m.includes("already been used") || m.includes("link is invalid")) return "auth.linkInvalid";
+  if (m.includes("link has expired")) return "auth.linkExpired";
+  if (m.includes("email is not configured") || m.includes("frontend_base_url")) return "auth.emailNotConfigured";
+  if (m.includes("accept the terms")) return "auth.err.acceptTerms";
   if (m.includes("password must be")) {
     return m.includes("uppercase") ? "auth.err.passwordRuleComplex" : "auth.err.passwordRule";
   }

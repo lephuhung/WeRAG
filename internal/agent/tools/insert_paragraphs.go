@@ -139,6 +139,10 @@ func (t *InsertParagraphsTool) Execute(ctx context.Context, args json.RawMessage
 	// Inserts after the same paragraph chain after one another, so they
 	// keep the requested order.
 	paras := doc.Paragraphs()
+	paraTexts := make([]string, len(paras))
+	for i, p := range paras {
+		paraTexts[i] = p.Text
+	}
 	vdoc := newVirtualDoc(paras)
 	lastAfter := map[int]int{} // anchor id → id of the last line inserted after it
 	var ops []DocumentOp
@@ -157,6 +161,19 @@ func (t *InsertParagraphsTool) Execute(ctx context.Context, args json.RawMessage
 			}
 			changes[i].Status, changes[i].Error = "failed", msg
 			continue
+		}
+		if msg == "" {
+			// a corrected copy of a neighbour is a disguised rewrite
+			for _, line := range lines {
+				if d := duplicateNeighbour(paraTexts, anchor, line); d >= 0 {
+					msg = errInsertDuplicate(d)
+					break
+				}
+			}
+			if msg != "" {
+				changes[i].Status, changes[i].Error = "failed", msg
+				continue
+			}
 		}
 		key := anchor // -1 = the start
 		at := anchor

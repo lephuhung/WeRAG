@@ -22,7 +22,9 @@
     "test:shortcut-label": "node --experimental-strip-types --test lib/shortcut-label.test.ts",
     "test:kb-delete": "node --experimental-strip-types --test lib/kb-delete.test.ts",
     "test:plan-checkout": "node --experimental-strip-types --test lib/plan-checkout.test.ts",
-    "test:personal-space": "node --experimental-strip-types --test lib/api/personal-space.test.ts"
+    "test:personal-space": "node --experimental-strip-types --test lib/api/personal-space.test.ts",
+    "test:referral": "node --experimental-strip-types --test lib/referral-ref.test.ts lib/referral-text.test.ts",
+    "test:mcp-connect": "node --experimental-strip-types --test lib/mcp-connect.test.ts lib/oauth-authorize.test.ts lib/copy-feedback.test.ts"
   },
   "dependencies": {
     "d3-force": "^3.0.0",

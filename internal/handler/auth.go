@@ -42,6 +42,11 @@ type AuthHandler struct {
 	// required for that endpoint; when nil the endpoint responds 503 so
 	// legacy test fixtures keep constructing the handler without it.
 	fileService interfaces.FileService
+	// accountEmail mails the sign-up activation link; nil (legacy test
+	// fixtures) means accounts are created confirmed.
+	accountEmail *service.AccountEmailService
+	// security audits device sign-ins (optional; UseAuthSecurity).
+	security *service.AuthSecurity
 }
 
 // NewAuthHandler creates a new auth handler instance with the provided services
@@ -60,6 +65,7 @@ func NewAuthHandler(configInfo *config.Config,
 	userService interfaces.UserService, tenantService interfaces.TenantService,
 	systemSettingSvc interfaces.SystemSettingService,
 	invitationSvc interfaces.TenantInvitationService,
+	accountEmail *service.AccountEmailService,
 	fileServices ...interfaces.FileService,
 ) *AuthHandler {
 	// Boot-time guard: a nil-or-empty Auth section silently disables the
@@ -78,6 +84,7 @@ func NewAuthHandler(configInfo *config.Config,
 		tenantService:    tenantService,
 		systemSettingSvc: systemSettingSvc,
 		invitationSvc:    invitationSvc,
+		accountEmail:     accountEmail,
 	}
 	if len(fileServices) > 0 {
 		h.fileService = fileServices[0]
@@ -173,6 +180,13 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		return
 	}
 
+	// Consent to the terms of use and the privacy policy is required
+	// (Decree 13/2023/NĐ-CP); the account records when and which version.
+	if !req.AcceptTerms {
+		c.Error(errors.NewValidationError(ErrTermsNotAccepted))
+		return
+	}
+
 	// Validate password against the runtime policy (DB system_settings
 	// first). Register itself does not enforce this because OIDC
 	// auto-provision uses an untyped random secret the user never types.
@@ -184,7 +198,11 @@ func (h *AuthHandler) Register(c *gin.Context) {
 	}
 
 	req.Username = secutils.SanitizeForLog(req.Username)
-	req.Email = secutils.SanitizeForLog(req.Email)
+	req.Email = strings.ToLower(secutils.SanitizeForLog(req.Email))
+	// The address is confirmed by the activation mail unless the
+	// deployment does not require (or cannot send) it.
+	verify := h.accountEmail != nil && h.accountEmail.VerificationRequired(ctx)
+	req.EmailVerified = !verify
 	// Call service to register user
 	user, err := h.userService.Register(ctx, &req)
 	if err != nil {
@@ -199,6 +217,15 @@ func (h *AuthHandler) Register(c *gin.Context) {
 		Success: true,
 		Message: "Registration successful",
 		User:    user,
+	}
+	if verify {
+		response.EmailVerificationRequired = true
+		if err := h.accountEmail.SendVerification(ctx, user); err != nil {
+			// The account exists; the user can ask for the mail again
+			// from the sign-in page, so this is a note, not a failure.
+			logger.Errorf(ctx, "Activation mail to %s failed: %v", secutils.SanitizeForLog(user.Email), err)
+			response.Message = "Registration successful, but the confirmation email could not be sent"
+		}
 	}
 
 	logger.Infof(ctx, "User registered successfully: %s", secutils.SanitizeForLog(user.Email))
@@ -239,10 +266,23 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	// Call service to authenticate user
 	response, err := h.userService.Login(ctx, &req)
+	var locked *service.LoginLockedError
+	if stderrors.As(err, &locked) {
+		logger.Warnf(ctx, "Login refused: temporarily locked")
+		writeLoginLocked(c, locked)
+		return
+	}
+	var busy *service.LoginBusyError
+	if stderrors.As(err, &busy) {
+		logger.Warnf(ctx, "Login refused: attempts still in flight")
+		writeLoginBusy(c, busy)
+		return
+	}
 	if err != nil {
+		// the credentials were not judged (database / token store down):
+		// a server error, not "wrong password"
 		logger.Errorf(ctx, "Failed to login user: %v", err)
-		appErr := errors.NewUnauthorizedError("Login failed").WithDetails(err.Error())
-		c.Error(appErr)
+		c.Error(errors.NewInternalServerError("Login failed, please try again"))
 		return
 	}
 
@@ -632,6 +672,9 @@ func (h *AuthHandler) GetCurrentUser(c *gin.Context) {
 			"memberships":         memberships,
 			"membership_state":    types.ResolveMembershipState(user.IsSystemAdmin, memberships),
 			"tenant_required":     tenant == nil,
+			// the address is unconfirmed and the next password sign-in
+			// would be refused: the app shows a reminder with a resend
+			"email_verification_pending": h.accountEmail != nil && h.accountEmail.LoginBlockedUnverified(ctx, user),
 			"capabilities": gin.H{
 				"can_create_tenant": canCreateTenant,
 			},
@@ -814,6 +857,10 @@ func (h *AuthHandler) ChangePassword(c *gin.Context) {
 	// Change password. Policy is enforced in the service after the old
 	// password is verified so a wrong current credential is not masked
 	// by a complexity error.
+	// the caller's own session stays signed in; every other is revoked
+	if bearer := requestBearerToken(c); bearer != "" {
+		ctx = service.WithCurrentSession(ctx, h.userService.CurrentSessionKey(ctx, user.ID, bearer))
+	}
 	err = h.userService.ChangePassword(ctx, user.ID, req.OldPassword, req.NewPassword)
 	if err != nil {
 		switch {
@@ -915,6 +962,10 @@ func (h *AuthHandler) SwitchTenant(c *gin.Context) {
 		return
 	}
 
+	// without a refresh token the new pair continues the bearer's session
+	if bearer := requestBearerToken(c); bearer != "" {
+		ctx = service.WithCurrentSession(ctx, h.userService.CurrentSessionKey(ctx, user.ID, bearer))
+	}
 	resp, err := h.userService.SwitchTenant(ctx, user, req.TenantID, req.RefreshToken)
 	if err != nil {
 		logger.Errorf(ctx, "SwitchTenant failed user=%s target=%d: %v", user.ID, req.TenantID, err)

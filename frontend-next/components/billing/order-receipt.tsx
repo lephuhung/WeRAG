@@ -89,6 +89,7 @@ function orderLines(o: UsageOrder | null): { lines: Line[]; totals: Line[] } {
   const totals: Line[] = [{ label: t("bill.subtotal"), amount: o.subtotal_vnd }];
   if (o.credit_vnd) totals.push({ label: t("bill.credit"), amount: o.credit_vnd, sign: "-" });
   if (o.discount_vnd > 0) totals.push({ label: `${t("bill.discount")}${o.promo_code ? ` (${o.promo_code})` : ""}`, amount: o.discount_vnd, sign: "-" });
+  if ((o.reward_vnd ?? 0) > 0) totals.push({ label: t("bill.rewardLine"), amount: o.reward_vnd ?? 0, sign: "-" });
   return { lines, totals };
 }
 
@@ -252,6 +253,12 @@ export function OrderReceiptPage({ code }: { code: string }) {
           {/* a 0-đồng order was confirmed, nothing was paid */}
           <dt className="text-neutral-500">{tr(orderWasPaidFor(o) ? "rcpt.paidAt" : "rcpt.confirmedAt")}</dt>
           <dd>{formatDateTime(o.paid_at, RECEIPT_LOCALE)}</dd>
+          {(o as typeof o & { refunded_at?: string | null }).refunded_at && (
+            <>
+              <dt className="text-neutral-500">{tr("rcpt.refunded")}</dt>
+              <dd>{formatDateTime((o as typeof o & { refunded_at?: string | null }).refunded_at ?? null, RECEIPT_LOCALE)}</dd>
+            </>
+          )}
           <dt className="text-neutral-500">{tr(o.kind === "addon" || o.kind === "seats" ? "rcpt.packageCurrent" : "rcpt.package")}</dt>
           <dd>{o.plan_name}</dd>
           {o.subscription_ends_at && (

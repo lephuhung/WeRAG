@@ -23,7 +23,9 @@ describe("plan checkout links", () => {
   it("reads scope and plan, refusing bad pairs", () => {
     assert.deepEqual(checkoutFromSearch("?scope=tenant&plan=abc"), { scope: "tenant", planId: "abc" });
     assert.equal(checkoutFromSearch("?scope=admin&plan=abc"), null);
-    assert.equal(checkoutFromSearch("?scope=user"), null);
+    // the scope alone (a renew link of a package that is not sold)
+    assert.deepEqual(checkoutFromSearch("?scope=user"), { scope: "user", planId: "" });
+    assert.equal(checkoutFromSearch("?plan=abc"), null);
     assert.equal(checkoutFromSearch(`?scope=user&plan=${"x".repeat(65)}`), null);
   });
 });

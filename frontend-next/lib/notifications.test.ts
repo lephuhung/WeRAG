@@ -17,6 +17,11 @@ import {
   KIND_BACKUP_ALERT,
   BACKUP_STATUS_PATH,
   KIND_SEARCH_INDEX_ALERT,
+  KIND_PACKAGE_EXPIRING,
+  KIND_PACKAGE_EXPIRED,
+  KIND_REFERRAL_REWARD,
+  REFERRAL_PAGE_LINK,
+  type PackageNoticeState,
   SEARCH_INDEX_PATH,
   type BackupProblem,
   KIND_LEGAL_SYNC_ALERT,
@@ -36,6 +41,9 @@ import {
   mergeFresh,
   toastKey,
   type NotificationLike,
+  type NotificationTexts,
+  type LegalSyncNightlyNotice,
+  KIND_LEGAL_SYNC_NIGHTLY,
 } from "./notifications.ts";
 
 const ORIGIN = "https://ai.example.vn";
@@ -84,6 +92,12 @@ const texts = {
   searchIndexAlertTitle: "Keyword search index needs a rebuild",
   searchIndexAlertBody: (segments: number, threshold: number, deleted: number) =>
     `${segments} segments (threshold ${threshold}), ${deleted} deleted documents still indexed`,
+  packageTitle: (state: PackageNoticeState, plan: string, org: string, days: number) =>
+    ({ expiring: `Your ${plan} package ends soon (${days} days left)`, lastDay: `Today is the last day of your ${plan} package`, expired: `Your ${plan} package has expired` })[state] +
+    (org ? ` (${org})` : ""),
+  packageBody: (state: PackageNoticeState, lastDay: string) => (state === "expired" ? `Expired at the end of ${lastDay}.` : `Usable until the end of ${lastDay}.`),
+  lastDay: (endsAt: string) => (Number.isFinite(Date.parse(endsAt)) ? new Date(Date.parse(endsAt) - 1 + 7 * 3600_000).toISOString().slice(0, 10) : ""),
+  planWord: "package",
   legalSyncAlertTitle: (count: number) => `Legal data collection problems: ${count}`,
   legalSyncWorker: (worker: LegalSyncAlertWorker) =>
     ({ vbpl_sync: "vbpl.vn nightly sync", dcs_sync: "Party documents sync", auto_ingest: "Auto-ingest", expired_retention: "Expired text removal", image_check: "Image check", invariants: "Data check" })[worker],
@@ -132,6 +146,12 @@ const textsVi = {
   searchIndexAlertTitle: "Chỉ mục tìm kiếm từ khoá cần dựng lại",
   searchIndexAlertBody: (segments: number, threshold: number, deleted: number) =>
     `${segments} segment (ngưỡng ${threshold}), còn ${deleted} bản ghi đã xoá trong chỉ mục`,
+  packageTitle: (state: PackageNoticeState, plan: string, org: string, days: number) =>
+    ({ expiring: `Gói ${plan} sắp hết hạn (còn ${days} ngày)`, lastDay: `Hôm nay là ngày cuối của gói ${plan}`, expired: `Gói ${plan} đã hết hạn` })[state] +
+    (org ? ` (${org})` : ""),
+  packageBody: (state: PackageNoticeState, lastDay: string) => (state === "expired" ? `Hết hạn vào cuối ngày ${lastDay}.` : `Dùng được đến hết ngày ${lastDay}.`),
+  lastDay: (endsAt: string) => (Number.isFinite(Date.parse(endsAt)) ? new Date(Date.parse(endsAt) - 1 + 7 * 3600_000).toISOString().slice(0, 10) : ""),
+  planWord: "gói",
   legalSyncAlertTitle: (count: number) => `Thu thập dữ liệu pháp lý gặp sự cố: ${count} việc`,
   legalSyncWorker: (worker: LegalSyncAlertWorker) =>
     ({ vbpl_sync: "Đồng bộ vbpl.vn", dcs_sync: "Đồng bộ văn bản của Đảng", auto_ingest: "Tự nạp văn bản", expired_retention: "Xóa toàn văn hết hiệu lực", image_check: "Kiểm tra image", invariants: "Kiểm tra dữ liệu" })[worker],
@@ -230,6 +250,26 @@ describe("notifications", () => {
     assert.deepEqual(notificationText(other, texts), { title: "Gói sắp hết hạn", body: "Còn 7 ngày" });
     assert.deepEqual(notificationText(n("e", { payload: {} }), texts), { title: n("e").title, body: n("e").body });
   });
+  it("renders package expiry notices from the payload, counting the days when shown", () => {
+    const now = new Date("2026-11-28T03:00:00Z"); // 10h00 - 28/11 VN
+    const payload = { plan_name: "Gói cơ bản", ends_at: "2026-12-05T17:00:00Z", days_left: 10, scope_type: "user" };
+    const soon = n("p1", { kind: KIND_PACKAGE_EXPIRING, payload });
+    // the leading plan word is dropped: never "Gói Gói cơ bản"; 28/11 → 05/12 = 8 usable days, as the banner says
+    assert.deepEqual(notificationText(soon, textsVi, undefined, now), { title: "Gói cơ bản sắp hết hạn (còn 8 ngày)", body: "Dùng được đến hết ngày 2026-12-05." });
+    assert.equal(notificationText(soon, texts, undefined, now).title, "Your Gói cơ bản package ends soon (8 days left)");
+    // read later: the count follows the day, then the notice reads "ended"
+    assert.equal(notificationText(soon, textsVi, undefined, new Date("2026-12-05T10:00:00Z")).title, "Hôm nay là ngày cuối của gói cơ bản");
+    assert.equal(notificationText(soon, textsVi, undefined, new Date("2026-12-05T17:30:00Z")).title, "Gói cơ bản đã hết hạn");
+    const org = n("p2", { kind: KIND_PACKAGE_EXPIRING, payload: { ...payload, ends_at: "2026-11-28T17:00:00Z", org_name: "Sở Tư pháp" } });
+    assert.equal(notificationText(org, textsVi, undefined, now).title, "Hôm nay là ngày cuối của gói cơ bản (Sở Tư pháp)");
+    const ended = n("p3", { kind: KIND_PACKAGE_EXPIRED, payload });
+    assert.deepEqual(notificationText(ended, textsVi, undefined, now), { title: "Gói cơ bản đã hết hạn", body: "Hết hạn vào cuối ngày 2026-12-05." });
+    // without the plan or a usable end: the stored (Vietnamese) words
+    const bare = n("p4", { kind: KIND_PACKAGE_EXPIRED, title: "Gói X đã hết hạn", body: "b", payload: { plan_name: "X", ends_at: "x" } });
+    assert.deepEqual(notificationText(bare, texts, undefined, now), { title: "Gói X đã hết hạn", body: "b" });
+  });
+
+
 
   it("never switches organization: another one's conversation opens the lookup", () => {
     const memberships = [{ tenant_id: 7, tenant_name: "Sở Tư pháp" }, { tenant_id: 9, tenant_name: "UBND tỉnh" }];
@@ -244,6 +284,13 @@ describe("notifications", () => {
       orgName: "",
     });
     assert.equal(resolveTarget(n("a", { link: "/\t/evil.example" }), ctx).path, "");
+    // a Tổ chức package notice opens the renew page only inside that organization
+    const renew = "/platform/system/workspace/billing?plan=p&scope=tenant";
+    const pkg = (tenant_id: number, scope_type = "tenant") =>
+      n("p", { kind: KIND_PACKAGE_EXPIRED, tenant_id, link: renew, payload: { scope_type, plan_name: "Cơ bản", ends_at: "2026-12-05T17:00:00Z" } });
+    assert.deepEqual(resolveTarget(pkg(7), ctx), { path: renew, hint: "lookup", orgName: "" });
+    assert.deepEqual(resolveTarget(pkg(9), ctx), { path: "", hint: "otherOrg", orgName: "UBND tỉnh" });
+    assert.equal(resolveTarget(pkg(0, "user"), ctx).path, renew);
     // the hint follows the click
     const target = resolveTarget(n("a", { tenant_id: 9 }), ctx);
     assert.equal(notificationText(n("a", { tenant_id: 9 }), texts, target).body, "Quy định chi tiết. It belongs to UBND tỉnh; look it up now.");
@@ -664,5 +711,134 @@ describe("legal sync alert", () => {
     for (const payload of [null, {}, { count: 1 }, { workers: "x" }, { workers: [] }]) {
       assert.deepEqual(notificationText(alert(payload), texts), { title: "stored title", body: "stored body" });
     }
+  });
+});
+
+describe("security notices", () => {
+  const locked = n("s", {
+    kind: "security_login_locked",
+    title: "Đăng nhập bị tạm khoá",
+    body: "stored",
+    link: "",
+    payload: { at: "2026-11-28T09:05:00Z", ip: "203.0.113.7", lock_minutes: 15 },
+  });
+  it("renders through texts.security when the client provides it", () => {
+    const withSecurity = {
+      ...texts,
+      security: (kind: string, at: string, ip: string, minutes: number) => ({ title: kind, body: `${at}|${ip}|${minutes}` }),
+    };
+    assert.deepEqual(notificationText(locked, withSecurity), {
+      title: "security_login_locked",
+      body: "T(2026-11-28T09:05)|203.0.113.7|15",
+    });
+  });
+  it("keeps the stored text without it (the Word add-in today)", () => {
+    assert.deepEqual(notificationText(locked, texts), { title: "Đăng nhập bị tạm khoá", body: "stored" });
+  });
+});
+
+describe("email_changed notices", () => {
+  it("renders in the reader's language when the texts are given, else keeps the stored text", async () => {
+    const { KIND_EMAIL_CHANGED } = await import("./notifications.ts");
+    const changed = n("ec", { kind: KIND_EMAIL_CHANGED, link: "", payload: { email: "new@example.com", reverted: false } });
+    assert.deepEqual(notificationText(changed, texts), { title: changed.title, body: changed.body });
+    const withEmail = {
+      ...texts,
+      emailChanged: (email: string, reverted: boolean) => ({ title: reverted ? "Moved back" : "Email changed", body: email }),
+    };
+    assert.deepEqual(notificationText(changed, withEmail), { title: "Email changed", body: "new@example.com" });
+    const back = n("er", { kind: KIND_EMAIL_CHANGED, link: "", payload: { email: "old@example.com", reverted: true } });
+    assert.equal(notificationText(back, withEmail).title, "Moved back");
+  });
+});
+
+describe("nightly sync report", () => {
+  const nightly = (payload: Record<string, unknown>): NotificationLike => ({
+    id: "n",
+    kind: KIND_LEGAL_SYNC_NIGHTLY,
+    title: "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới",
+    body: "stored",
+    link: "/platform/admin?section=dashboard",
+    tenant_id: 0,
+    created_at: "2026-12-02T03:00:00Z",
+    seen_at: null,
+    read_at: null,
+    payload,
+  });
+  const texts: NotificationTexts = {
+    ...textsVi,
+    legalSyncNightly: (r: LegalSyncNightlyNotice) => ({
+      title: `${r.failed ? "lỗi" : "ok"} ${r.newDocuments}`,
+      body: [
+        r.step,
+        r.error,
+        `mới ${r.documents.join(",")}`,
+        r.validityRecorded ? `đổi ${r.validityChanged}:${r.changedDocuments.join(",")}` : "chưa ghi",
+        r.validityRecorded ? `hết ${r.expired}:${r.expiredDocuments.join(",")}` : "",
+        `${r.queuedAutoIngest}/${r.relationsAdded}`,
+      ]
+        .filter(Boolean)
+        .join("|"),
+    }),
+  };
+
+  it("reads the night and its three lists from the payload", () => {
+    const n = nightly({
+      run_id: 7, status: "ok", step: "push", started_at: "2026-12-01T19:30:00Z", new_documents: 9,
+      documents: [{ document_number: "12/2026/TT-BTC", title: "Quy định thuế" }, { document_number: "", title: "Không số" }, {}],
+      validity_recorded: true, validity_changed: 4, expired: 1,
+      changed_documents: [{ document_number: "5/2021/TT-BTC" }], expired_documents: [{ document_number: "15/2019/TT-BTC" }],
+      queued_auto_ingest: 5, relations_added: 36,
+    });
+    assert.deepEqual(notificationText(n, texts), {
+      title: "ok 9",
+      body: "push|mới 12/2026/TT-BTC,Không số|đổi 4:5/2021/TT-BTC|hết 1:15/2019/TT-BTC|5/36",
+    });
+  });
+
+  it("names a failed run's step and error; an older run has no validity lists", () => {
+    const n = nightly({ status: "failed", step: "crawl", error: "HTTP 503", started_at: "2026-12-01T19:30:00Z", new_documents: 0 });
+    assert.deepEqual(notificationText(n, texts), { title: "lỗi 0", body: "crawl|HTTP 503|mới |chưa ghi|0/0" });
+  });
+
+  it("keeps the stored text without the reader's texts or the night", () => {
+    assert.deepEqual(notificationText(nightly({ started_at: "2026-12-01T19:30:00Z" }), textsVi), {
+      title: "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới",
+      body: "stored",
+    });
+    assert.deepEqual(notificationText(nightly({ new_documents: 3 }), texts).body, "stored");
+  });
+});
+
+describe("referral_reward", () => {
+  const base = {
+    id: "r",
+    kind: KIND_REFERRAL_REWARD,
+    title: "Bạn nhận 4.900 đ thưởng giới thiệu",
+    body: "stored",
+    link: "",
+    tenant_id: 0,
+    created_at: "2026-12-05T03:00:00Z",
+    seen_at: null,
+    read_at: null,
+    payload: { amount_vnd: 4900, referee_name: "Ng***" } as Record<string, unknown>,
+  };
+  const texts: NotificationTexts = {
+    ...textsVi,
+    referralReward: (amount, name) => ({ title: `+${amount}`, body: name || "-" }),
+  };
+
+  it("words the amount and the masked referee", () => {
+    assert.deepEqual(notificationText(base, texts), { title: "+4900", body: "Ng***" });
+    // no amount: the stored words
+    assert.deepEqual(notificationText({ ...base, payload: {} }, texts), { title: base.title, body: "stored" });
+    // a reader without the texts keeps the stored words
+    assert.deepEqual(notificationText(base, textsVi), { title: base.title, body: "stored" });
+  });
+
+  it("opens the referral page, also without a link", () => {
+    const ctx = { origin: "https://example.test", currentTenantId: 7, memberships: [], isGuest: false };
+    assert.equal(resolveTarget(base, ctx).path, REFERRAL_PAGE_LINK);
+    assert.equal(resolveTarget({ ...base, link: `${REFERRAL_PAGE_LINK}?x=1` }, ctx).path, `${REFERRAL_PAGE_LINK}?x=1`);
   });
 });

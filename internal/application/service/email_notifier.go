@@ -472,7 +472,7 @@ func (n *EmailNotifier) RunExpiryReminders(ctx context.Context) (int, error) {
 		if sub.Plan != nil && sub.Plan.Name != "" {
 			planName = sub.Plan.Name
 		}
-		c := expiryReminderEmail(planName, n.scopeLabel(ctx, sub.ScopeType, sub.ScopeID), *sub.EndsAt, daysLeft,
+		c := expiryReminderEmail(planName, n.scopeLabel(ctx, sub.ScopeType, sub.ScopeID), *sub.EndsAt, daysLeft+1,
 			n.link(emailBuyPlanPath))
 		sent, _ := n.sendEach(ctx, cfg, c, to)
 		if sent == 0 {
@@ -519,3 +519,10 @@ func (n *EmailNotifier) StartExpiryReminders(interval time.Duration) (stop func(
 	var once sync.Once
 	return func() { once.Do(func() { close(done) }) }
 }
+
+// SetSenderForTest replaces the SMTP sender (tests of other packages).
+func (n *EmailNotifier) SetSenderForTest(s mailer.Sender) { n.sender = s }
+
+// SetAsyncForTest runs background sends through fn (tests of other packages
+// pass an inline runner).
+func (n *EmailNotifier) SetAsyncForTest(fn func(func())) { n.async = fn }

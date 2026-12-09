@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { Orb } from "@/components/orb";
+import type { UiTheme } from "@/lib/ui-theme";
 import { Toggle } from "@/components/settings/toggle";
 
 /* The token sheet of the app. It lives under /platform, so it is behind
@@ -81,7 +82,7 @@ export default function DesignPage() {
   const [font, setFont] = useState("");
   /* Local preview of the theme presets — the page can show how the tokens
    * look in the Anthropic preset and in dark mode. */
-  const [preview, setPreview] = useState<{ preset: "elevenlabs" | "anthropic"; dark: boolean }>({
+  const [preview, setPreview] = useState<{ preset: UiTheme; dark: boolean }>({
     preset: "elevenlabs",
     dark: false,
   });
@@ -91,7 +92,7 @@ export default function DesignPage() {
     const previousTheme = root.getAttribute("data-theme");
     const previousDark = root.classList.contains("dark");
     const apply = () => {
-      if (preview.preset === "anthropic") root.setAttribute("data-theme", "anthropic");
+      if (preview.preset !== "elevenlabs") root.setAttribute("data-theme", preview.preset);
       else root.removeAttribute("data-theme");
       root.classList.toggle("dark", preview.dark);
     };
@@ -114,7 +115,7 @@ export default function DesignPage() {
       const root = document.documentElement;
       const style = getComputedStyle(root);
       setPreset(
-        (root.dataset.theme === "anthropic" ? "Anthropic" : "ElevenLabs") +
+        (root.dataset.theme === "anthropic" ? "Anthropic" : root.dataset.theme === "white" ? "White" : "ElevenLabs") +
           (root.classList.contains("dark") ? " · Dark" : " · Light"),
       );
       setColors(
@@ -194,6 +195,18 @@ export default function DesignPage() {
                 }`}
               >
                 Anthropic
+              </button>
+              <button
+                type="button"
+                aria-pressed={preview.preset === "white"}
+                onClick={() => setPreview((value) => ({ ...value, preset: "white" }))}
+                className={`rounded-md px-4 py-2 text-[12px] ${
+                  preview.preset === "white"
+                    ? "bg-surface-card text-ink shadow-soft-drop"
+                    : "text-muted"
+                }`}
+              >
+                White
               </button>
             </div>
           </div>

@@ -229,7 +229,7 @@ func TestLegalExpiredRetentionRecordsItsPasses(t *testing.T) {
 
 func TestLegalSyncMonitorStatus(t *testing.T) {
 	f := newRetentionFixture(t, 15)
-	require.NoError(t, f.db.AutoMigrate(&types.LegalSyncRun{}, &types.LegalDocumentRequest{}))
+	require.NoError(t, f.db.AutoMigrate(&types.LegalSyncRun{}, &types.LegalDocumentRequest{}, &types.ImageRebuildJob{}))
 	ctx := context.Background()
 	f.w.Tick(ctx) // starts the clock of k-exp at f.now
 	runsRepo := repository.NewLegalSyncRunRepository(f.db)

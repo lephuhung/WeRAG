@@ -12,7 +12,7 @@ import { SlidePanel, SlidePanelHeader } from "@/components/slide-panel";
 import { Modal } from "@/components/modal";
 import { Toggle } from "@/components/settings/toggle";
 import { Select } from "@/components/select";
-import { copyToClipboard } from "@/lib/clipboard";
+import { CopyButton } from "@/components/copy-button";
 import { IconClose } from "@/components/icons";
 import { useT } from "@/lib/i18n";
 import {
@@ -129,12 +129,11 @@ export function AgentIMChannels({ agentId, open, onClose, agentName }: {
                   <code className="caption min-w-0 flex-1 overflow-x-auto text-ink">
                     {`${window.location.origin}/api/v1/im/callback/${c.id}`}
                   </code>
-                  <button
+                  <CopyButton
+                    text={`${window.location.origin}/api/v1/im/callback/${c.id}`}
+                    label={t("integrations.copy")}
                     className="btn btn-tertiary btn-sm"
-                    onClick={() => void copyToClipboard(`${window.location.origin}/api/v1/im/callback/${c.id}`)}
-                  >
-                    {t("integrations.copy")}
-                  </button>
+                  />
                 </div>
               )}
             </div>
@@ -261,7 +260,7 @@ function IMChannelFields({ agentId, agents, channel, onClose, onSaved }: {
       <div className="flex flex-col gap-4">
         {error && <p className="caption text-error">{error}</p>}
 
-        <div className="flex gap-4">
+        <div className="flex flex-col gap-4 sm:flex-row">
           <label className="block flex-1">
             <span className="caption mb-1.5 block text-muted">{t("agentEditor.im.platform")}</span>
             <Select
@@ -302,7 +301,7 @@ function IMChannelFields({ agentId, agents, channel, onClose, onSaved }: {
         <div className="border-t border-hairline pt-4">
           <div className="caption-uppercase mb-2 text-muted">{t("agentEditor.im.sectionAccess")}</div>
           <div className="mb-3 flex gap-4">
-            <span className="title-sm flex items-center">{t("agentEditor.im.mode")}</span>
+            <span className="title-sm flex w-28 shrink-0 items-center">{t("agentEditor.im.mode")}</span>
             <PillToggle
               value={mode}
               onChange={setMode}
@@ -313,7 +312,7 @@ function IMChannelFields({ agentId, agents, channel, onClose, onSaved }: {
             />
           </div>
           <div className="flex gap-4">
-            <span className="title-sm flex items-center">{t("agentEditor.im.outputMode")}</span>
+            <span className="title-sm flex w-28 shrink-0 items-center">{t("agentEditor.im.outputMode")}</span>
             <PillToggle
               value={outputMode}
               onChange={setOutputMode}
@@ -329,7 +328,7 @@ function IMChannelFields({ agentId, agents, channel, onClose, onSaved }: {
         <div className="border-t border-hairline pt-4">
           <div className="caption-uppercase mb-2 text-muted">{t("agentEditor.im.sectionSession")}</div>
           <div className="flex gap-4">
-            <span className="title-sm flex items-center">{t("agentEditor.im.sessionMode")}</span>
+            <span className="title-sm flex w-28 shrink-0 items-center">{t("agentEditor.im.sessionMode")}</span>
             <PillToggle
               value={sessionMode}
               onChange={setSessionMode}
@@ -439,7 +438,7 @@ export function IMChannelForm(props: Parameters<typeof IMChannelFields>[0]) {
       onClose={props.onClose}
       width="w-[560px]"
     >
-      <div className="flex max-h-[70vh] flex-col overflow-y-auto pr-1">
+      <div className="flex flex-col">
         <IMChannelFields {...props} />
       </div>
     </Modal>

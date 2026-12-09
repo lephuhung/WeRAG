@@ -9,6 +9,8 @@ services:
         NPM_REGISTRY: ${NPM_REGISTRY:-}
         NODE_MAX_OLD_SPACE_SIZE: ${NODE_MAX_OLD_SPACE_SIZE:-4096}
         WERAG_SRC_STAMP: ${WERAG_SRC_STAMP_FRONTEND:-unknown}
+        # SEO / link previews: absolute URLs in og:image, canonical, sitemap.
+        WERAG_SITE_URL: ${FRONTEND_BASE_URL:-}
     container_name: WeKnora-frontend
     ports:
       - "${FRONTEND_PORT:-80}:80"
@@ -153,6 +155,17 @@ services:
       - LANGFUSE_REQUEST_TIMEOUT=${LANGFUSE_REQUEST_TIMEOUT:-}
       - LANGFUSE_SAMPLE_RATE=${LANGFUSE_SAMPLE_RATE:-}
       - LANGFUSE_DEBUG=${LANGFUSE_DEBUG:-}
+      # The Langfuse archiver's Parquet copy: erasing a deleted account's
+      # traces writes a re-export request there. On by default with the
+      # bundled Langfuse (LANGFUSE_HOST http://langfuse-web:...), switch with
+      # LANGFUSE_ARCHIVE_ENABLED; same fallbacks as the
+      # langfuse-archiver service below.
+      - LANGFUSE_ARCHIVE_ENABLED=${LANGFUSE_ARCHIVE_ENABLED:-}
+      - LANGFUSE_ARCHIVE_S3_ENDPOINT=${LANGFUSE_ARCHIVE_S3_ENDPOINT:-${LANGFUSE_S3_ENDPOINT:-http://langfuse-minio:9000}}
+      - LANGFUSE_ARCHIVE_S3_BUCKET=${LANGFUSE_ARCHIVE_S3_BUCKET:-${LANGFUSE_S3_BUCKET:-langfuse}}
+      - LANGFUSE_ARCHIVE_S3_PREFIX=${LANGFUSE_ARCHIVE_S3_PREFIX:-archive/}
+      - LANGFUSE_ARCHIVE_S3_ACCESS_KEY=${LANGFUSE_ARCHIVE_S3_ACCESS_KEY:-${LANGFUSE_S3_ACCESS_KEY:-${LANGFUSE_MINIO_USER:-langfuseminio}}}
+      - LANGFUSE_ARCHIVE_S3_SECRET_KEY=${LANGFUSE_ARCHIVE_S3_SECRET_KEY:-${LANGFUSE_S3_SECRET_KEY:-${LANGFUSE_MINIO_PASSWORD:-langfuseminiosecret}}}
       # Vector store: PostgreSQL (pgvector) is the only engine.
       - RETRIEVE_DRIVER=${RETRIEVE_DRIVER:-postgres}
       # 多Vector Database并行检索超时（秒，RETRIEVE_DRIVER 含多个驱动时生效）
@@ -554,6 +567,10 @@ services:
       - "12288"
       - --gpu-memory-utilization
       - "0.24"
+      # 2026-12-04: fixed 2 GiB KV (116k tokens measured, 9.5x a 12k request); utilization alone
+      # reserved ~535k tokens (~8 GB) and left no room for vllm-spell on this card.
+      - --kv-cache-memory
+      - "2147483648"
       - --max-num-seqs
       - "8"
       - --trust-remote-code
@@ -1135,6 +1152,12 @@ services:
       DCS_SYNC_ON_START: ${DCS_SYNC_ON_START:-0}
       DCS_REFRESH_PAGES: ${DCS_REFRESH_PAGES:-3}
       DCS_DELAY: ${DCS_DELAY:-1}
+      # bản scan đọc bằng OCR (dcs_ocr.py): Screen AI (service screenai-ocr,
+      # profile screenai) + soát chính tả; "off" = chỉ áp kết quả đã cache
+      DCS_OCR_URL: ${DCS_OCR_URL:-http://screenai-ocr:8004/v1}
+      DCS_SPELL_URL: ${DCS_SPELL_URL:-http://10.10.0.240:8001/v1}
+      DCS_SPELL_MODEL: ${DCS_SPELL_MODEL:-spellcheck-gemma4-e4b-v5}
+      DCS_OCR_MAX_DOCS: ${DCS_OCR_MAX_DOCS:-40}
       TZ: Asia/Ho_Chi_Minh
     volumes:
       # same path inside: the crawl records name cached files by absolute path

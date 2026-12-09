@@ -47,8 +47,24 @@ var sensitiveFieldRegex = regexp.MustCompile(
 		`refresh[_-]?token|next[_-]?token|device[_-]?token|pending[_-]?token|pairing[_-]?link|` +
 		`id[_-]?token|authorization|auth[_-]?token|api[_-]?key|` +
 		`api[_-]?secret|secret[_-]?key|client[_-]?secret|private[_-]?key|secret|` +
-		`authorization[_-]?url|authorization[_-]?attempt)")\s*:\s*"[^"]*"`,
+		`authorization[_-]?url|authorization[_-]?attempt|` +
+		// bank details of a refund payout
+		`(?:payout[_-]?)?account[_-]?no|(?:payout[_-]?)?account[_-]?name|(?:payout[_-]?)?bank[_-]?name)")\s*:\s*"[^"]*"`,
 )
+
+// refundTraffic: refund routes carry bank accounts and free text in both
+// directions; their bodies are never logged, whatever answers the request
+// (an auth refusal answers before the route's own middleware runs).
+func refundTraffic(path string) bool {
+	switch {
+	case strings.HasPrefix(path, "/api/v1/billing/refunds"),
+		strings.HasPrefix(path, "/api/v1/system/admin/usage/refunds"):
+		return true
+	case strings.HasPrefix(path, "/api/v1/billing/orders/"), strings.HasPrefix(path, "/api/v1/system/admin/usage/orders/"):
+		return strings.HasSuffix(path, "/refund") || strings.HasSuffix(path, "/refund-quote")
+	}
+	return false
+}
 
 // sanitizeBody che thông tin nhạy cảm
 func sanitizeBody(body string) string {
@@ -181,7 +197,7 @@ func Logger() gin.HandlerFunc {
 		// Keep access metadata, but never read or buffer these request/response bodies.
 		browserTraffic := strings.HasPrefix(path, "/api/v1/local-browser/") ||
 			path == "/api/v1/me/browser" || strings.HasSuffix(path, "/local-browser") ||
-			onlyOfficeCallback
+			onlyOfficeCallback || refundTraffic(path)
 		// Đọc request body (trước Next, vì Next sẽ tiêu thụ body)
 		var requestBody string
 		if !browserTraffic && (c.Request.Method == "POST" || c.Request.Method == "PUT" || c.Request.Method == "PATCH") {
@@ -263,7 +279,10 @@ func Logger() gin.HandlerFunc {
 			logMsg = logMsg.WithField("request_body", secutils.SanitizeForLog(requestBody))
 		}
 
-		// Thêm response body (nếu có)
+		// Thêm response body (nếu có), trừ khi handler báo body chứa dữ liệu cá nhân
+		if c.GetBool(types.LogOmitResponseBodyContextKey.String()) {
+			responseBodyStr = ""
+		}
 		if responseBodyStr != "" {
 			logMsg = logMsg.WithField("response_body", secutils.SanitizeForLog(responseBodyStr))
 		}

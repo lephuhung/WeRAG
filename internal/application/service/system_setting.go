@@ -127,15 +127,16 @@ const chatWebSearchEnabledDefault = false
 // re-derive)".
 var registry = map[string]settingSpec{
 	// ui.theme is the platform-wide UI theme family. "elevenlabs" is the
-	// built-in design language; "anthropic" is the Anthropic-derived preset.
+	// built-in design language; "anthropic" is the Anthropic-derived preset;
+	// "white" is the same preset on neutral white surfaces.
 	// Read by GET /system/ui-theme; applied at <html data-theme>.
 	"ui.theme": {
 		Type:     "string",
 		EnvName:  "WEKNORA_UI_THEME",
 		Default:  "elevenlabs",
-		Enum:     []string{"elevenlabs", "anthropic"},
+		Enum:     []string{"elevenlabs", "anthropic", "white"},
 		Category: "appearance",
-		Description: "Giao diện cấp nền tảng. elevenlabs = ngôn ngữ thiết kế tích hợp; anthropic = preset kiểu Anthropic. " +
+		Description: "Giao diện cấp nền tảng. elevenlabs = ngôn ngữ thiết kế tích hợp; anthropic = preset kiểu Anthropic (nền kem ấm); white = cùng preset trên nền trắng trung tính. " +
 			"Có hiệu lực ngay với mọi người dùng sau khi thay đổi, không cần khởi động lại.",
 	},
 	// NOTE: file.max_size_mb is intentionally NOT registered. Although
@@ -180,6 +181,40 @@ var registry = map[string]settingSpec{
 		Category: "auth",
 		Description: "Chế độ tự đăng ký. self_serve = ai cũng có thể đăng ký; invite_only = tắt đăng ký công khai, " +
 			"chỉ Owner/Admin mới mời được. Có hiệu lực ngay sau khi thay đổi, nhưng cân nhắc kỹ với self_serve (Internet công khai sẽ nhận spam).",
+	},
+	"auth.email_verification_required": {
+		Type:     "bool",
+		EnvName:  "",
+		Default:  true,
+		Category: "auth",
+		Description: "Yêu cầu xác nhận email khi tự đăng ký. Khi bật, tài khoản mới nhận một email có liên kết kích hoạt (hiệu lực 24 giờ) và chưa đăng nhập được " +
+			"cho tới khi mở liên kết; tránh người dùng điền sai email. Cần cấu hình SMTP (email.*) và FRONTEND_BASE_URL; khi SMTP chưa sẵn sàng, tài khoản mới được tạo như đã xác nhận. " +
+			"Tài khoản do quản trị viên tạo, tài khoản OIDC và tài khoản có từ trước không bị ảnh hưởng.",
+	},
+	LoginMaxFailuresSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginMaxFailures),
+		Category: "auth",
+		Description: "Số lần đăng nhập sai (sai mật khẩu hoặc sai mã xác thực hai bước) vào một địa chỉ email từ cùng một mạng (IP; IPv6 theo dải /64) trước khi tạm khoá đăng nhập của email đó từ mạng đó. " +
+			"Từ 3 đến 50, mặc định 5. Người ở mạng khác vẫn đăng nhập được, nên kẻ lạ không khoá được chủ tài khoản; lưu ý cả văn phòng sau một NAT là một mạng. " +
+			"Địa chỉ không có tài khoản cũng bị đếm như vậy, để không lộ địa chỉ nào có tài khoản. Có hiệu lực ngay.",
+	},
+	LoginMaxFailuresAccountSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginMaxFailuresAccount),
+		Category: "auth",
+		Description: "Số lần đăng nhập sai vào một địa chỉ email từ mọi mạng cộng lại trước khi tạm khoá email đó ở mọi nơi (chống dò mật khẩu từ nhiều IP). " +
+			"Từ 10 đến 1000, mặc định 50; không nhỏ hơn giới hạn theo mạng. Có hiệu lực ngay.",
+	},
+	LoginLockMinutesSettingKey: {
+		Type:     "int",
+		EnvName:  "",
+		Default:  int64(defaultLoginLockMinutes),
+		Category: "auth",
+		Description: "Thời gian tạm khoá đăng nhập (phút) sau khi nhập sai quá số lần cho phép; cũng là khoảng thời gian các lần sai được đếm dồn. " +
+			"Từ 1 đến 1440, mặc định 15. Đăng nhập đúng hoặc đặt lại mật khẩu qua email thì xoá bộ đếm. Có hiệu lực ngay.",
 	},
 	"auth.complex_password_enabled": {
 		Type:     "bool",
@@ -434,6 +469,11 @@ var registry = map[string]settingSpec{
 			"chưa được cấp chỗ hoặc hết hạn mức → từ chối (429). Quản trị hệ thống không bị chặn. Có hiệu lực ngay. " +
 			"Mặc định bật; chỉ tắt khi kiểm thử.",
 	},
+	types.MCPTokenMultiplierSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultMCPTokenMultiplier), Category: "chat",
+		Description: "Mỗi lần gọi MCP bằng token cá nhân bị tính số token dữ liệu trả về nhân với hệ số này " +
+			"(số nguyên 1 đến 10) vào hạn mức token của gói. Có hiệu lực từ lần gọi tiếp theo.",
+	},
 	// usage.signup_plan_id / usage.signup_plan_days: the personal package
 	// every new account receives (GrantSignupPlan, at registration).
 	types.UsageSignupPlanSettingKey: {
@@ -531,6 +571,11 @@ var registry = map[string]settingSpec{
 		Description: "Gửi thông báo trong ứng dụng cho SuperAdmin khi đồng bộ vbpl.vn, đồng bộ văn bản của Đảng hoặc worker tự nạp/xóa toàn văn " +
 			"hết hiệu lực gặp sự cố. Tắt khi cố ý dừng đồng bộ; tắt thì thông báo đang mở được đóng ở lần kiểm tra sau (10 phút).",
 	},
+	types.LegalSyncNightlyEnabledSettingKey: {
+		Type: "bool", EnvName: "", Default: true, Category: "legal",
+		Description: "Sau mỗi lần đồng bộ vbpl.vn ban đêm, gửi cho SuperAdmin kết quả đêm đó (số văn bản mới, danh sách, việc đưa vào hàng chờ) " +
+			"trong ứng dụng và qua bot Telegram cảnh báo. Có văn bản mới hay không đều gửi. Bảng điều khiển quản trị luôn hiện kết quả.",
+	},
 	types.LegalSyncAlertDisabledWorkersSettingKey: {
 		Type: "string", EnvName: "", Default: "", Category: "legal",
 		Description: "Tắt thông báo sự cố cho riêng một số nguồn thu thập dữ liệu pháp lý, cách nhau bằng dấu phẩy: " +
@@ -556,6 +601,39 @@ var registry = map[string]settingSpec{
 		Type: "int", EnvName: "", Default: int64(types.DefaultBillingOrderTTLMinutes), Category: "billing",
 		Description: "Đơn hàng chưa thanh toán tự hủy sau số phút này (5 đến 10080, tức 7 ngày; 0 = không tự hủy). " +
 			"Áp dụng cho đơn tạo sau khi đổi; đơn đang chờ giữ hạn cũ.",
+	},
+	// Referrals ("Giới thiệu", types/referral.go): the reward is a balance
+	// in VND that only pays the holder's own orders. Read per use.
+	types.ReferralEnabledSettingKey: {
+		Type: "bool", EnvName: "", Default: false, Category: "billing",
+		Description: "Bật chương trình giới thiệu: người dùng nhập mã/link giới thiệu và người giới thiệu nhận thưởng " +
+			"(hoa hồng) vào số dư thưởng khi đơn của người được giới thiệu được thanh toán. Tắt thì không gắn mã mới " +
+			"và không cộng thưởng mới; số dư thưởng đã có vẫn dùng được.",
+	},
+	types.ReferralRewardPercentSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultReferralRewardPercent), Category: "billing",
+		Description: "Phần trăm số tiền thực chuyển của đơn được cộng vào số dư thưởng của người giới thiệu (0 đến 100).",
+	},
+	types.ReferralRewardMaxVNDSettingKey: {
+		Type: "int", EnvName: "", Default: int64(0), Category: "billing",
+		Description: "Thưởng giới thiệu tối đa cho một đơn hàng, tính bằng đồng (0 = không giới hạn).",
+	},
+	types.ReferralFirstOrderOnlySettingKey: {
+		Type: "bool", EnvName: "", Default: true, Category: "billing",
+		Description: "Chỉ đơn hàng được thưởng đầu tiên của mỗi người được giới thiệu mới tạo thưởng cho người giới thiệu.",
+	},
+	types.ReferralWindowDaysSettingKey: {
+		Type: "int", EnvName: "", Default: int64(0), Category: "billing",
+		Description: "Chỉ đơn được thanh toán trong số ngày này kể từ khi gắn mã giới thiệu mới tạo thưởng (0 = không giới hạn; tối đa 3650).",
+	},
+	types.ReferralBindDaysSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultReferralBindDays), Category: "billing",
+		Description: "Tài khoản đã có được nhập mã giới thiệu trong số ngày này kể từ khi tạo tài khoản, " +
+			"nếu chưa có đơn nào được thanh toán (0 = không giới hạn; tối đa 3650).",
+	},
+	types.ReferralSpendMaxPercentSettingKey: {
+		Type: "int", EnvName: "", Default: int64(types.DefaultReferralSpendMaxPercent), Category: "billing",
+		Description: "Phần trăm tối đa của một đơn hàng được thanh toán bằng số dư thưởng (0 đến 100; 0 = không cho dùng).",
 	},
 	types.BillingContactSettingKey: {
 		Type: "string", EnvName: "", Default: "", Category: "billing",
@@ -1860,6 +1938,27 @@ func validateRegistryEntry(key string, rawValue any) error {
 				return errors.New("the webhook secret may only contain letters, digits, '-' and '_'")
 			}
 		}
+	case LoginMaxFailuresSettingKey, LoginMaxFailuresAccountSettingKey, LoginLockMinutesSettingKey:
+		var v int64
+		raw, err := encodeForType("int", rawValue)
+		ok := err == nil && json.Unmarshal(raw, &v) == nil
+		lo, hi := int64(3), int64(50)
+		switch key {
+		case LoginLockMinutesSettingKey:
+			lo, hi = 1, 24*60
+		case LoginMaxFailuresAccountSettingKey:
+			lo, hi = 10, 1000
+		}
+		if !ok || v < lo || v > hi {
+			return fmt.Errorf("the value must be %d to %d", lo, hi)
+		}
+	case types.MCPTokenMultiplierSettingKey:
+		var v int64
+		raw, err := encodeForType("int", rawValue)
+		ok := err == nil && json.Unmarshal(raw, &v) == nil
+		if !ok || v < types.MinMCPTokenMultiplier || v > types.MaxMCPTokenMultiplier {
+			return fmt.Errorf("the value must be %d to %d", types.MinMCPTokenMultiplier, types.MaxMCPTokenMultiplier)
+		}
 	case types.BillingOrderTTLMinutesSettingKey:
 		// a bank transfer needs a few minutes; a week is the most an order
 		// may hold the buyer's next order back
@@ -1869,6 +1968,21 @@ func validateRegistryEntry(key string, rawValue any) error {
 		ok := err == nil && json.Unmarshal(raw, &v) == nil
 		if ok && v != 0 && (v < 5 || v > 7*24*60) {
 			return errors.New("the payment window must be 0 (never expire) or 5 to 10080 minutes")
+		}
+	case types.ReferralRewardPercentSettingKey, types.ReferralSpendMaxPercentSettingKey,
+		types.ReferralRewardMaxVNDSettingKey, types.ReferralWindowDaysSettingKey, types.ReferralBindDaysSettingKey:
+		var v int64
+		raw, err := encodeForType("int", rawValue)
+		ok := err == nil && json.Unmarshal(raw, &v) == nil
+		hi := int64(100)
+		switch key {
+		case types.ReferralRewardMaxVNDSettingKey:
+			hi = 1_000_000_000
+		case types.ReferralWindowDaysSettingKey, types.ReferralBindDaysSettingKey:
+			hi = 3650
+		}
+		if !ok || v < 0 || v > hi {
+			return fmt.Errorf("the value must be 0 to %d", hi)
 		}
 	case types.TelegramAlertsBotTokenSettingKey:
 		// "" removes the token (bot off); anything else must look like a bot

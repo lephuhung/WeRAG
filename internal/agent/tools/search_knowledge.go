@@ -131,6 +131,12 @@ type SearchKnowledgeTool struct {
 	patternFilter       *regexp.Regexp
 	abbreviationService interfaces.AbbreviationService
 	legalCatalog        interfaces.LegalCatalogService
+	// noLegalExpansion keeps legalCatalog to named documents (WithNamedLegalOnly).
+	noLegalExpansion bool
+	// namedLegalSource is extra text the named numbers are read from
+	// (WithNamedLegalSource): the raw grep pattern, whose numbers the
+	// keyword query has split.
+	namedLegalSource string
 	// currentWording returns legal chunks with in-place amendments applied.
 	currentWording func(ctx context.Context, chunkIDs []string) map[string]string
 	// fullContentTop is how many top-ranked results carry their full text;
@@ -342,10 +348,16 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	// A document the question names by its số hiệu is searched within its own
 	// copy too (one call, so the query is embedded once) and kept below.
 	var named *namedLegalPlan
-	if t.legalCatalog != nil && t.patternFilter == nil {
+	if t.legalCatalog != nil {
 		// the model's own query first: its articles fill the cap before the
 		// user's, which an earlier round of the turn may have covered
-		named = t.planNamedLegal(ctx, []string{query, originalQuery, types.UserQueryFromContext(ctx)}, searchTargets)
+		named = t.planNamedLegal(ctx, []string{query, originalQuery, types.UserQueryFromContext(ctx), t.namedLegalSource},
+			searchTargets)
+		if named != nil && t.patternFilter != nil {
+			// grep keeps only rows matching the pattern: no extra targets,
+			// no pinned rows, only the notes
+			named.docs, named.targets = nil, nil
+		}
 	}
 	searchFor := searchTargets
 	if named != nil && len(named.targets) > 0 {
@@ -441,7 +453,25 @@ func (t *SearchKnowledgeTool) Execute(ctx context.Context, args json.RawMessage)
 	if rerankRejected > 0 && len(final) > 0 {
 		delete(result.Data, "rerank_rejected") // the named document's rows are there
 	}
-	if note := namedLegalNote(named, final); note != "" {
+	// The probe looks the bare number up by keyword (bases without a keyword
+	// index fall back on their own), once per number and turn.
+	probe := func(key, number string) bool {
+		if inTurn {
+			if found, ok := t.history.probeVerdict(turnMessageID, key); ok {
+				return found
+			}
+		}
+		probeModes, _ := resolveKBSearchModes(SearchModeKeyword, kbList)
+		rows := t.concurrentSearchByTargets(ctx, number, SearchModeKeyword, probeModes, searchTargets, kbList,
+			namedLegalProbeTopK, vectorThreshold, keywordThreshold, kbTypeMap)
+		sort.SliceStable(rows, func(i, j int) bool { return rows[i].Score > rows[j].Score })
+		found := t.documentNumbersIn(ctx, rows)[key]
+		if inTurn {
+			t.history.markProbed(turnMessageID, key, found)
+		}
+		return found
+	}
+	if note := t.namedLegalNote(ctx, named, final, probe); note != "" {
 		result.Data["legal_named_note"] = note
 		result.Output += "\n" + note
 	}

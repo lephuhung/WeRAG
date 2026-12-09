@@ -143,6 +143,7 @@ export function GeneralSettings() {
               options={[
                 { value: "elevenlabs", label: t("settings.systemThemeElevenlabs") },
                 { value: "anthropic", label: t("settings.systemThemeAnthropic") },
+                { value: "white", label: t("settings.systemThemeWhite") },
               ]}
             />
           </div>

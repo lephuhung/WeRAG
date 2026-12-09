@@ -18,6 +18,11 @@ type invitedRegistrationUserService struct {
 	registered    bool
 	updatedTenant uint64
 	updateCalls   []uint64
+	signIns       []string
+}
+
+func (s *invitedRegistrationUserService) RecordSignIn(_ context.Context, user *types.User) {
+	s.signIns = append(s.signIns, user.ID)
 }
 
 func (s *invitedRegistrationUserService) GetUserByEmail(context.Context, string) (*types.User, error) {
@@ -71,7 +76,7 @@ func TestRegisterByInviteRestoresTenantlessAccountWhenInviteExpiresDuringRegistr
 	r.Use(errorCapture())
 	r.POST("/auth/register-by-invite", h.RegisterByInvite)
 
-	body := []byte(`{"token":"invite-token","email":"alice@example.com","username":"alice","password":"supersecret1"}`)
+	body := []byte(`{"token":"invite-token","email":"alice@example.com","username":"alice","password":"supersecret1","accept_terms":true}`)
 	req := httptest.NewRequest(http.MethodPost, "/auth/register-by-invite", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -104,7 +109,7 @@ func TestRegisterByInviteUsesInvitedTenantWithoutPersonalTenant(t *testing.T) {
 	r.Use(errorCapture())
 	r.POST("/auth/register-by-invite", h.RegisterByInvite)
 
-	body := []byte(`{"token":"invite-token","email":"alice@example.com","username":"alice","password":"supersecret1"}`)
+	body := []byte(`{"token":"invite-token","email":"alice@example.com","username":"alice","password":"supersecret1","accept_terms":true}`)
 	req := httptest.NewRequest(http.MethodPost, "/auth/register-by-invite", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()
@@ -118,6 +123,10 @@ func TestRegisterByInviteUsesInvitedTenantWithoutPersonalTenant(t *testing.T) {
 	}
 	if users.updatedTenant != 42 {
 		t.Fatalf("updated tenant=%d, want 42", users.updatedTenant)
+	}
+	// the automatic sign-in counts as the account's first sign-in
+	if len(users.signIns) != 1 || users.signIns[0] != "new-user" {
+		t.Fatalf("sign-ins recorded=%v, want [new-user]", users.signIns)
 	}
 }
 
@@ -134,7 +143,7 @@ func TestRegisterByInviteRejectsSimplePasswordWhenComplexEnabled(t *testing.T) {
 	r.Use(errorCapture())
 	r.POST("/auth/register-by-invite", h.RegisterByInvite)
 
-	body := []byte(`{"token":"invite-token","email":"alice@example.com","username":"alice","password":"supersecret1"}`)
+	body := []byte(`{"token":"invite-token","email":"alice@example.com","username":"alice","password":"supersecret1","accept_terms":true}`)
 	req := httptest.NewRequest(http.MethodPost, "/auth/register-by-invite", bytes.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	w := httptest.NewRecorder()

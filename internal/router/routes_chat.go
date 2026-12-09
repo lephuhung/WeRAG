@@ -140,7 +140,8 @@ func RegisterSessionRoutes(
 	}
 }
 
-// RegisterAnswerExportRoutes registers the .docx download of one answer.
+// RegisterAnswerExportRoutes registers the .docx download of one answer
+// and the .docx / .md download of a whole conversation.
 // It reads a message of the caller's own session, like
 // GET /messages/:session_id/load, so it takes the same guards: a Guest in
 // the public portal (their own sessions only, middleware.IsGuestChatAPI)
@@ -149,6 +150,9 @@ func RegisterAnswerExportRoutes(r *gin.RouterGroup, h *session.AnswerExportHandl
 	sessions := g.apiKeyGroup(r.Group("/sessions", g.GuestChat()), apiKeyChat(apiKeyFullAccess()))
 	// :id, not :session_id: the GET tree binds /sessions/:id (GetSession)
 	sessions.GET("/:id/messages/:message_id/export.docx", h.ExportAnswerDocx)
+	// the whole conversation, read like the message history
+	sessions.GET("/:id/export.docx", h.ExportConversationDocx)
+	sessions.GET("/:id/export.md", h.ExportConversationMarkdown)
 }
 
 // RegisterDocumentWorkspaceRoutes registers the document-assistant

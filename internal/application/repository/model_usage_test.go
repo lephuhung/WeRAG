@@ -54,7 +54,10 @@ CREATE TABLE IF NOT EXISTS usage_subscriptions (
     status VARCHAR(16) NOT NULL DEFAULT 'active',
     note TEXT NOT NULL DEFAULT '',
     created_at DATETIME,
-    updated_at DATETIME
+    updated_at DATETIME,
+    cycle_anchor DATETIME,
+    cycle_carry_from DATETIME,
+    cycle_carry_until DATETIME
 );
 CREATE TABLE IF NOT EXISTS usage_subscription_addons (
     subscription_id VARCHAR(36) NOT NULL,

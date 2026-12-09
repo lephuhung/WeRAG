@@ -115,6 +115,26 @@ type LegalRequestItem struct {
 	// RequesterCount is how many people asked (legal_request_requesters);
 	// who they are is not shown.
 	RequesterCount int `json:"requester_count"`
+	// DecidedByName names DecidedBy (the username, else the email); "" when
+	// the id is no user.
+	DecidedByName string `json:"decided_by_name"`
+}
+
+// LegalRequestTypeCount is how many requests of one status have a document
+// type (the catalogue row's type, else the request's own).
+type LegalRequestTypeCount struct {
+	DocType string `json:"doc_type"`
+	Count   int64  `json:"count"`
+}
+
+// LegalRequestPage is one page of the queue: Total counts the rows matching
+// the status and type filter, Counts the requests per status (whole queue)
+// and TypeCounts the requests per document type within the status.
+type LegalRequestPage struct {
+	Items      []*LegalRequestItem     `json:"items"`
+	Total      int64                   `json:"total"`
+	Counts     map[string]int64        `json:"counts"`
+	TypeCounts []LegalRequestTypeCount `json:"type_counts"`
 }
 
 // LegalRequestDocument is the catalogue view of a requested document.

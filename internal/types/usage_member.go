@@ -140,6 +140,9 @@ func (t *UsagePeriodTotals) Add(other UsagePeriodTotals) {
 	t.CacheReadTokens += other.CacheReadTokens
 	t.CacheMissTokens += other.CacheMissTokens
 	t.CostMicroVND += other.CostMicroVND
+	t.MCPChargedTokens += other.MCPChargedTokens
+	t.MCPDataTokens += other.MCPDataTokens
+	t.MCPCalls += other.MCPCalls
 }
 
 // MinusFloor returns t - other per metric, floored at zero.
@@ -161,5 +164,8 @@ func (t UsagePeriodTotals) MinusFloor(other UsagePeriodTotals) UsagePeriodTotals
 		CacheReadTokens:  sub(t.CacheReadTokens, other.CacheReadTokens),
 		CacheMissTokens:  sub(t.CacheMissTokens, other.CacheMissTokens),
 		CostMicroVND:     sub(t.CostMicroVND, other.CostMicroVND),
+		MCPChargedTokens: sub(t.MCPChargedTokens, other.MCPChargedTokens),
+		MCPDataTokens:    sub(t.MCPDataTokens, other.MCPDataTokens),
+		MCPCalls:         sub(t.MCPCalls, other.MCPCalls),
 	}
 }

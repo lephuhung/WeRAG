@@ -3,7 +3,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-import { meterColors, usageMeter } from "./usage-meter.ts";
+import { meterColors, quotaPeriod, usageMeter } from "./usage-meter.ts";
 
 const lim = (metric: string, period: string, limit: number, used: number) => ({
   metric,
@@ -55,5 +55,19 @@ describe("meterColors", () => {
     assert.notEqual(meterColors(10, false).ink, "#fff");
     assert.equal(meterColors(95, false).ink, "#fff");
     assert.match(meterColors(30, true).fill, /^hsl\(350/);
+  });
+});
+
+describe("quotaPeriod", () => {
+  it("names the month limits' cycle, from its first to its last day", () => {
+    const limits = [
+      { period: "day", period_start: "2026-12-02T17:00:00Z", resets_at: "2026-12-03T17:00:00Z" },
+      { period: "month", period_start: "2026-11-25T17:00:00Z", resets_at: "2026-12-26T17:00:00Z" },
+    ];
+    assert.deepEqual(quotaPeriod(limits), { from: "26/11/2026", to: "26/12/2026", resets: "27/12/2026" });
+  });
+  it("is null without a month limit or for an old payload", () => {
+    assert.equal(quotaPeriod([{ period: "day", period_start: "2026-12-02T17:00:00Z", resets_at: "2026-12-03T17:00:00Z" }]), null);
+    assert.equal(quotaPeriod([{ period: "month" }]), null);
   });
 });

@@ -1,8 +1,8 @@
--- Migration: 000205_user_notification_expiry
+-- Migration: 000218_user_notification_expiry
 -- A notification may expire: after expires_at it leaves the bell list and
 -- the unread count (and is purged like a read one). First users: the
 -- organization invitation notices, valid 3 days like the invitation.
-DO $$ BEGIN RAISE NOTICE '[Migration 000205] Adding user_notifications.expires_at'; END $$;
+DO $$ BEGIN RAISE NOTICE '[Migration 000218] Adding user_notifications.expires_at'; END $$;
 
 ALTER TABLE user_notifications ADD COLUMN IF NOT EXISTS expires_at TIMESTAMP WITH TIME ZONE NULL;
 

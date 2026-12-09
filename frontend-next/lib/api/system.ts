@@ -278,6 +278,12 @@ export interface SystemAdminUser {
   avatar?: string;
   is_active: boolean;
   is_system_admin: boolean;
+  /** When the address was confirmed; null = not yet. Only the user list
+   * (/system/admin/users) carries it. */
+  email_verified_at?: string | null;
+  /** Last successful sign-in (not a token refresh); null = never. Only the
+   * user list (/system/admin/users) carries it. */
+  last_login_at?: string | null;
   memberships?: SystemUserMembership[];
   /** Profile answers; work_unit is the đơn vị công tác given at sign-up. */
   preferences?: { work_unit?: string; [key: string]: unknown };
@@ -327,18 +333,34 @@ export interface ListSystemUsersResponse {
   users: SystemAdminUser[];
 }
 
+/** Account state of the user list: locked, address not confirmed, or
+ * active (confirmed and not locked). */
+export type SystemUserStatus = "active" | "unverified" | "disabled";
+
+/** Filters of the user list: an account state, or "idle" = not locked and
+ * no sign-in for 90 days (never signed in counts from the creation). */
+export type SystemUserFilter = SystemUserStatus | "idle";
+
+export function systemUserStatus(u: Pick<SystemAdminUser, "is_active" | "email_verified_at">): SystemUserStatus {
+  if (!u.is_active) return "disabled";
+  return u.email_verified_at ? "active" : "unverified";
+}
+
 /* GET /api/v1/system/admin/users — every account (admins + regular
  * users), not just the admin subset. `q` filters username/email
- * server-side. Returns {total, users[]} directly. SystemAdmin only. */
+ * server-side, `status` the account state. Returns {total, users[]}
+ * directly. SystemAdmin only. */
 export function listSystemUsers(params?: {
   offset?: number;
   limit?: number;
   q?: string;
+  status?: SystemUserFilter;
 }): Promise<ListSystemUsersResponse> {
   const qs = new URLSearchParams();
   if (params?.offset != null) qs.set("offset", String(params.offset));
   if (params?.limit != null) qs.set("limit", String(params.limit));
   if (params?.q) qs.set("q", params.q);
+  if (params?.status) qs.set("status", params.status);
   const suffix = qs.toString() ? `?${qs.toString()}` : "";
   return apiGet(`/api/v1/system/admin/users${suffix}`);
 }
@@ -364,6 +386,33 @@ export interface ResetUserPasswordRequest {
  * SystemAdmin only; the backend rejects resetting the caller's own password. */
 export function resetUserPassword(req: ResetUserPasswordRequest): Promise<{ message: string }> {
   return apiPost("/api/v1/system/admin/users/reset-password", req);
+}
+
+/* PUT /api/v1/system/admin/users/:id/active — lock (false) or unlock an
+ * account. Locking signs the account out everywhere at once. The backend
+ * refuses locking yourself (code CANNOT_LOCK_SELF) and the last active
+ * SuperAdmin (LAST_ACTIVE_SUPERADMIN). Returns the updated row. */
+export function setSystemUserActive(
+  userId: string,
+  isActive: boolean,
+  reason?: string,
+): Promise<SystemAdminUser> {
+  return apiPut(`/api/v1/system/admin/users/${encodeURIComponent(userId)}/active`, {
+    is_active: isActive,
+    ...(reason ? { reason } : {}),
+  });
+}
+
+/* POST …/verify-email — mark the address as confirmed. Returns the row. */
+export function verifySystemUserEmail(userId: string): Promise<SystemAdminUser> {
+  return apiPost(`/api/v1/system/admin/users/${encodeURIComponent(userId)}/verify-email`, {});
+}
+
+/* POST …/resend-verification — mail a fresh activation link. Errors carry
+ * code EMAIL_NOT_CONFIGURED (503), EMAIL_RESEND_TOO_SOON (429),
+ * EMAIL_ALREADY_VERIFIED or ACCOUNT_LOCKED (400). */
+export function resendSystemUserVerification(userId: string): Promise<{ success: boolean }> {
+  return apiPost(`/api/v1/system/admin/users/${encodeURIComponent(userId)}/resend-verification`, {});
 }
 
 export interface CreateSystemUserRequest {
@@ -479,7 +528,7 @@ export const TELEGRAM_SETTING_KEYS = {
   muted: "telegram_alerts.muted_kinds",
 } as const;
 
-export type TelegramAlertGroup = "billing" | "review" | "incident";
+export type TelegramAlertGroup = "billing" | "review" | "incident" | "report";
 
 export interface TelegramAlertKind {
   kind: string;

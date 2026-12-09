@@ -11,7 +11,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Modal } from "@/components/modal";
 import { getCurrentUser } from "@/lib/api/auth";
 import { deleteTenant, fetchAllTenantMembers, leaveTenant, updateTenant, type TenantInfo as TenantRecord } from "@/lib/api/tenants";
-import { useAuth } from "@/lib/auth";
+import { useAuth, useTenantRole } from "@/lib/auth";
+import { setOrgMCPAccess } from "@/lib/api/mcp-tokens";
+import { Toggle } from "@/components/settings/toggle";
 import { useT } from "@/lib/i18n";
 import { formatDateTime } from "@/lib/datetime";
 import { useConfirm } from "@/components/confirm-dialog";
@@ -112,6 +114,26 @@ export function TenantInfo() {
   const [editingDesc, setEditingDesc] = useState(false);
   const [descDraft, setDescDraft] = useState("");
   const [savingDesc, setSavingDesc] = useState(false);
+
+  /* The MCP switch: an Admin's call, so members see nothing here (their
+   * MCP page says whether their agent reaches the organization). */
+  const { isTenantAdmin } = useTenantRole();
+  const [savingMCP, setSavingMCP] = useState(false);
+  const saveMCP = async (on: boolean) => {
+    if (!info) return;
+    setSavingMCP(true);
+    setError("");
+    try {
+      const saved = await setOrgMCPAccess(on);
+      setInfo({ ...info, mcp_member_kb_access: saved });
+      // the MCP page reads the flag from the session's organization
+      void auth.refreshMe();
+    } catch (err) {
+      setError(userErrorMessage(err, t, "tenant.mcpSaveFailed"));
+    } finally {
+      setSavingMCP(false);
+    }
+  };
 
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirm, setDeleteConfirm] = useState("");
@@ -298,6 +320,16 @@ export function TenantInfo() {
               : "-"}
           </span>
         </InfoRow>
+        {isTenantAdmin && activeTenantMatch && (
+          <InfoRow label={t("tenant.mcpAccess")} desc={t("tenant.mcpAccessDesc")}>
+            <Toggle
+              checked={info.mcp_member_kb_access === true}
+              disabled={savingMCP}
+              label={t("tenant.mcpAccess")}
+              onChange={(v) => void saveMCP(v)}
+            />
+          </InfoRow>
+        )}
         {info.storage_quota !== undefined && (
           <>
             <InfoRow label={t("tenant.storage")} desc={t("tenant.storageDesc")}>

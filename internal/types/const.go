@@ -20,6 +20,9 @@ const (
 	// the request body carries a secret the field-name redaction cannot
 	// see; the request logger then leaves the body out.
 	LogOmitRequestBodyContextKey ContextKey = "LogOmitRequestBody"
+	// LogOmitResponseBodyContextKey: the same for the response body (it
+	// carries personal data, e.g. a refund's bank account and messages).
+	LogOmitResponseBodyContextKey ContextKey = "LogOmitResponseBody"
 	// LoggerContextKey is the context key for logger
 	LoggerContextKey ContextKey = "Logger"
 	// UserContextKey is the context key for user information
@@ -89,6 +92,9 @@ const (
 	// request context of a call arriving on the organization MCP server surface.
 	// Declared here for the same reason as EmbedChannelContextKey.
 	MCPEndpointContextKey ContextKey = "MCPEndpoint"
+	// MCPUserTokenContextKey stores the authenticated *MCPUserToken of a call
+	// on the personal /mcp surface (who to meter: token, user, organization).
+	MCPUserTokenContextKey ContextKey = "MCPUserToken"
 	// LangfuseTraceContextKey carries the active Langfuse *Trace across the
 	// request lifecycle. Defined here (not inside the langfuse package) so
 	// that logger.CloneContext can preserve it without importing langfuse.

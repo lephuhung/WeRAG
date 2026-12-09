@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -70,6 +71,9 @@ type TelegramAlerts struct {
 	// the buttons are not offered
 	orders interfaces.UsageBillingService
 	audit  interfaces.AuditLogService
+	// rebuilds serves the "Dựng lại image" button of the stale-image
+	// alerts (SetImageRebuilds); nil = no button
+	rebuilds *LegalSyncMonitor
 	// closeMu serialises CloseOrderButtons (rows of one digest)
 	closeMu sync.Mutex
 
@@ -107,7 +111,10 @@ type TelegramAlert struct {
 	// Title and Body make the text; Link is an app path ("/platform/…")
 	// made absolute with the frontend base URL.
 	Title, Body, Link string
-	Silent            bool
+	// BodyHTML, when set, is the body already in parse mode HTML (sent as
+	// is, in place of Body escaped): a kind with its own layout.
+	BodyHTML string
+	Silent   bool
 	// ChatIDs restricts the alert to these Telegram chats (test messages);
 	// nil = every active chat.
 	ChatIDs []int64
@@ -294,23 +301,48 @@ func (a *TelegramAlerts) Enqueue(ctx context.Context, alert TelegramAlert) (int,
 	return queued, nil
 }
 
-// render makes the plain text of alert.
+// telegramLinkLabel is the text of an alert's link to its page (the URL
+// itself is long and only clutters the message).
+const telegramLinkLabel = "🔗 Xem chi tiết"
+
+// render makes the text of alert in parse mode HTML (every alert in the
+// outbox is HTML): title and body escaped, the page link as a labelled
+// link. A long text is cut before the link, so the link is never cut off.
 func (a *TelegramAlerts) render(alert TelegramAlert) string {
 	var b strings.Builder
 	b.WriteString(telegramAlertIcon(alert))
 	b.WriteString(" ")
 	b.WriteString(strings.TrimSpace(alert.Title))
+	if html := strings.TrimSpace(alert.BodyHTML); html != "" {
+		text := "<b>" + telegram.EscapeHTML(b.String()) + "</b>\n" + html
+		link := ""
+		if alert.Link != "" {
+			if base := a.baseURL(); base != "" {
+				link = "\n\n" + telegram.Link(base+alert.Link, telegramLinkLabel)
+			}
+		}
+		return telegram.CutHTML(text, telegram.MaxTextRunes-len([]rune(link))) + link
+	}
 	if body := strings.TrimSpace(alert.Body); body != "" {
 		b.WriteString("\n")
 		b.WriteString(body)
 	}
+	link := ""
 	if alert.Link != "" {
 		if base := a.baseURL(); base != "" {
-			b.WriteString("\n\n")
-			b.WriteString(base + alert.Link)
+			link = "\n\n" + telegram.Link(base+alert.Link, telegramLinkLabel)
 		}
 	}
-	return telegram.CutText(b.String())
+	return telegram.CutHTML(telegram.EscapeHTML(b.String()), telegram.MaxTextRunes-len([]rune(link))) + link
+}
+
+// telegramDigestHTML is the own HTML layout of a relayed notice's kind,
+// "" for the kinds sent as their title and body.
+func telegramDigestHTML(n types.UserNotification) string {
+	if n.Kind == types.UserNotificationLegalSyncNightly {
+		return legalSyncNightlyTelegramBody(n.Payload)
+	}
+	return ""
 }
 
 func telegramAlertIcon(alert TelegramAlert) string {
@@ -333,6 +365,8 @@ func telegramAlertIcon(alert TelegramAlert) string {
 			return "⚠️"
 		case "billing":
 			return "💳"
+		case "report":
+			return "📊"
 		}
 	}
 	return "📝"
@@ -433,7 +467,7 @@ func (a *TelegramAlerts) sendDigest(ctx context.Context, n types.UserNotificatio
 	day := a.now().In(types.UsageLocation()).Format("20060102")
 	if _, err := a.Enqueue(run, TelegramAlert{
 		Kind: n.Kind, Key: "digest:" + n.Kind + ":" + day + ":" + hex.EncodeToString(sum[:8]),
-		Title: n.Title, Body: n.Body, Link: n.Link, Buttons: a.digestButtons(n),
+		Title: n.Title, Body: n.Body, BodyHTML: telegramDigestHTML(n), Link: n.Link, Buttons: a.digestButtons(n),
 	}); err != nil {
 		logger.Warnf(run, "[TelegramAlerts] relaying the %s digest: %v", n.Kind, err)
 	}
@@ -586,6 +620,21 @@ func (r *telegramDigestRelay) UpsertOpenDigest(ctx context.Context, n *types.Use
 	}
 	inserted, err := r.UserNotificationRepository.UpsertOpenDigest(ctx, n, merge)
 	if err == nil && n != nil {
+		r.alerts.digest(ctx, fresh)
+	}
+	return inserted, err
+}
+
+// Create relays a SuperAdmin notice written once per event (the nightly
+// sync report) the first time it is written; a member's notice is a kind
+// the bot does not send.
+func (r *telegramDigestRelay) Create(ctx context.Context, n *types.UserNotification) (bool, error) {
+	var fresh types.UserNotification
+	if n != nil {
+		fresh = *n
+	}
+	inserted, err := r.UserNotificationRepository.Create(ctx, n)
+	if err == nil && inserted && n != nil {
 		r.alerts.digest(ctx, fresh)
 	}
 	return inserted, err
@@ -756,10 +805,11 @@ func (a *TelegramAlerts) SendBatch(ctx context.Context, c *telegram.Client) (int
 		if len(m.Buttons) > 0 {
 			_ = json.Unmarshal(m.Buttons, &buttons)
 		}
-		id, err := c.SendMessage(ctx, m.ChatID, m.Text, telegram.SendOptions{Silent: m.Silent, Buttons: buttons})
+		id, err := c.SendMessage(ctx, m.ChatID, m.Text, telegram.SendOptions{Silent: m.Silent, Buttons: buttons, HTML: true})
 		lastTo[m.ChatID] = time.Now()
 		if err == nil {
 			a.finish(ctx, m, types.TelegramMessageSent, "", &id)
+			a.catchUpSent(ctx, c, m, id)
 			sent++
 			continue
 		}
@@ -771,6 +821,29 @@ func (a *TelegramAlerts) SendBatch(ctx context.Context, c *telegram.Client) (int
 		a.failed(ctx, m, err)
 	}
 	return sent, nil
+}
+
+// catchUpSent edits a message just sent when its row changed meanwhile: an
+// order decided while the message was on its way had its buttons taken off
+// the row only (it had no message id yet), so the sent copy still shows
+// them. Read after finish: a close that runs later sees the message id and
+// edits it itself; one that ran before (or held the row lock) is seen here.
+func (a *TelegramAlerts) catchUpSent(ctx context.Context, c *telegram.Client, m *types.TelegramAlertMessage, msgID int64) {
+	var cur types.TelegramAlertMessage
+	if err := a.db.WithContext(ctx).Select("text", "buttons").Where("id = ?", m.ID).Take(&cur).Error; err != nil {
+		logger.Warnf(ctx, "[TelegramAlerts] re-reading message %s: %v", m.ID, err)
+		return
+	}
+	var was, now [][]telegram.Button
+	_ = json.Unmarshal(m.Buttons, &was)
+	_ = json.Unmarshal(cur.Buttons, &now)
+	if cur.Text == m.Text && reflect.DeepEqual(was, now) {
+		return
+	}
+	err := c.EditMessageHTML(ctx, m.ChatID, msgID, cur.Text, now)
+	if api := telegram.AsAPIError(err); err != nil && !(api != nil && (api.ChatGone() || telegramNothingToEdit(api.Description))) {
+		logger.Warnf(ctx, "[TelegramAlerts] updating message %s sent while it changed: %v", m.ID, err)
+	}
 }
 
 func (a *TelegramAlerts) finish(ctx context.Context, m *types.TelegramAlertMessage, status, reason string, msgID *int64) {
@@ -1429,6 +1502,7 @@ func (a *TelegramAlerts) SendTest(ctx context.Context, user *types.User) (int, e
 	n, err := a.Enqueue(ctx, TelegramAlert{
 		Kind: types.TelegramAlertTest, Key: "test:" + uuid.NewString(),
 		Title: "Tin thử từ WeRAG", Body: "SuperAdmin " + who + " vừa gửi tin thử lúc " + formatDateTimeVN(a.now()) + ". Bot cảnh báo đang hoạt động.",
+		Link: "/platform/admin?section=notifications&tab=telegram",
 	})
 	if err != nil {
 		return 0, err

@@ -298,6 +298,11 @@ func (t *RewriteParagraphsTool) Execute(ctx context.Context, args json.RawMessag
 	}
 	sel := types.DocumentSelectionFromContext(ctx)
 	if sel == nil {
+		// fixing reported spelling mistakes needs no selection: always a
+		// proposal, even when apply was asked (see spelling_fix_proposal.go)
+		if fs := reportedSpelling.get(t.sessionID, target.ID); coveredBySpellingFindings(fs, in.Edits) {
+			return t.proposeSpellingFixes(ctx, in, target, fs)
+		}
 		return &types.ToolResult{Success: false, Error: errRewriteNeedsSelection}, nil
 	}
 	if !selectionIn(sel, target) {
@@ -538,7 +543,8 @@ func planProposal(content []byte, in rewriteParagraphsInput, versions []string, 
 
 const errRewriteNeedsSelection = "Không viết lại: lượt này người dùng chưa bôi đen đoạn nào trong trình soạn thảo. " +
 	"Chỉ viết lại đoạn người dùng đã chọn — hãy nhắc họ bôi đen đoạn cần sửa rồi gửi lại yêu cầu; " +
-	"nếu chỉ cần chỉ ra lỗi, dùng mark_passages."
+	"nếu chỉ cần chỉ ra lỗi, dùng mark_passages. Riêng sửa lỗi chính tả: mỗi edit chỉ được đổi đúng các cặp sai → đúng " +
+	"mà check_spelling đã báo cho đoạn đó (chưa kiểm tra thì gọi check_spelling trước); không dùng insert_paragraphs để chép lại đoạn đã sửa."
 
 // planRewrite resolves one edit against the document and the selection and
 // returns its op; vdoc follows the text the plugin will see.
@@ -556,7 +562,9 @@ func planRewrite(doc *docxedit.Document, paras []docxedit.Paragraph, vdoc *virtu
 	if e.Old != nil {
 		target = *e.Old
 	}
-	if !selectionOverlaps(sel.Text, target) && !(e.Old == nil && sel.ParagraphHint != "" && selectionOverlaps(sel.ParagraphHint, current)) {
+	// sel is nil only for a spelling-fix proposal, whose edits were checked
+	// against the reported findings instead
+	if sel != nil && !selectionOverlaps(sel.Text, target) && !(e.Old == nil && sel.ParagraphHint != "" && selectionOverlaps(sel.ParagraphHint, current)) {
 		ch.Status = "failed"
 		ch.Error = fmt.Sprintf("đoạn này không nằm trong phần người dùng đã bôi đen (“%s”); chỉ được viết lại phần đã chọn",
 			clipRunes(sel.Text, 80))
@@ -720,7 +728,10 @@ func splitAcrossParagraphs(doc *docxedit.Document, paras []docxedit.Paragraph, s
 		}
 		lines := textLines(probe)
 		if len(lines) < 2 {
-			selLines := textLines(sel.Text)
+			var selLines []string
+			if sel != nil {
+				selLines = textLines(sel.Text)
+			}
 			if len(selLines) < 2 {
 				out = append(out, e)
 				continue

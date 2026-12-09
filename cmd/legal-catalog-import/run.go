@@ -154,7 +154,8 @@ func recordImportStart(ctx context.Context, runs *repository.LegalSyncRunReposit
 	}
 }
 
-// recordImport adds the import's counts to the run.
+// recordImport adds the import's counts to the run, and the validity
+// changes it made (validityLog) under "validity".
 func recordImport(ctx context.Context, runs *repository.LegalSyncRunRepository) {
 	if *runID <= 0 {
 		return
@@ -162,7 +163,7 @@ func recordImport(ctx context.Context, runs *repository.LegalSyncRunRepository) 
 	if len(importWarnings) > 0 {
 		importStats["warnings"] = importWarnings
 	}
-	if err := runs.Update(ctx, *runID, "", map[string]any{"import": importStats}); err != nil {
+	if err := runs.Update(ctx, *runID, "", map[string]any{"import": importStats, "validity": validity.summary()}); err != nil {
 		log.Printf("run %d: %v", *runID, err)
 	}
 }

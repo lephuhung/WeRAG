@@ -8,7 +8,9 @@
  * document routes are sent with X-Tenant-ID = tenant_id, see
  * setDocumentSessionTenant). A side panel shows the structure check
  * (Phần/Chương/Mục/Điều, khoản/điểm, warnings) and the spelling findings.
- * "Duyệt và nạp" is enabled only once the last structure check is ready. */
+ * "Duyệt và nạp" is enabled once the last structure check is ready, or when
+ * only the header-vs-catalogue choice is left (asked in the dialog); why it
+ * is not is said in a bar under the header (ApproveBlockers). */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -21,10 +23,12 @@ import { DocumentPane } from "@/components/doc-workspace/document-pane";
 import { SplitPane } from "@/components/doc-workspace/split-pane";
 import type { EditorActions } from "@/components/doc-workspace/use-live-spelling";
 import { useT, type LocaleKey } from "@/lib/i18n";
+import { formatDate } from "@/lib/datetime";
 import { ApiError } from "@/lib/api-client";
 import { setDocumentSessionTenant } from "@/lib/api/document-workspace";
 import { listLegalRequestKnowledgeBases } from "@/lib/api/legal-requests";
 import {
+  approvableStructure,
   approveLegalDraft,
   discardLegalDraft,
   getLegalDraft,
@@ -35,6 +39,8 @@ import {
   isPartyDraft,
   pickDraftKnowledgeBase,
   type LegalDraft,
+  type LegalDraftIdentity,
+  type LegalDraftIdentityChoice,
   type LegalDraftOpenResult,
   type LegalDraftStructure,
 } from "@/lib/api/legal-drafts";
@@ -43,6 +49,7 @@ import { adminSectionHref } from "@/components/admin/admin-routes";
 import { draftStatusTone } from "@/components/settings/pages/admin-legal-drafts";
 import { LegalDraftStructurePanel } from "./structure-panel";
 import { LegalDraftSpellingPanel } from "./spelling-panel";
+import { ApproveBlockers } from "./approve-blockers";
 
 const POLL_MS = 5_000;
 const SPLIT_BOUNDS = { min: 25, max: 65, def: 42 };
@@ -237,13 +244,15 @@ export function LegalDraftReview({ id }: { id: string }) {
   );
 
   const status = draft?.status ?? "";
-  const ready = !!structure?.ready_to_approve;
+  const ready = approvableStructure(structure);
   const editable = status === "ready" || status === "reviewing";
   const approveTip = !structure
     ? t("ldraft.approve.needCheck")
     : !ready
       ? t("ldraft.approve.notReady", { n: structure.blocking })
-      : t("ldraft.approve.hint");
+      : structure.ready_to_approve
+        ? t("ldraft.approve.hint")
+        : t("ldraft.approve.identityTip");
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -268,6 +277,11 @@ export function LegalDraftReview({ id }: { id: string }) {
           {draft?.title && (
             <p className="caption truncate text-muted" title={draft.title}>
               {draft.title}
+            </p>
+          )}
+          {draft?.source_meta?.review_note && (
+            <p className="caption mt-0.5 text-warning" title={draft.source_meta.review_note}>
+              {t("ldraft.review.feedNote", { note: draft.source_meta.review_note })}
             </p>
           )}
         </div>
@@ -313,6 +327,21 @@ export function LegalDraftReview({ id }: { id: string }) {
           </div>
         )}
       </div>
+
+      {phase.kind === "ready" && (
+        <ApproveBlockers
+          status={status}
+          structure={structure}
+          checking={checking}
+          checkError={checkError}
+          onCheck={() => void checkStructure()}
+          onGoTo={(i) => goToParagraph(i)}
+          onShowPanel={() => {
+            setPanelOpen(true);
+            setPanelTab("structure");
+          }}
+        />
+      )}
 
       {phase.kind === "loading" ? (
         <Centered>
@@ -458,6 +487,7 @@ export function LegalDraftReview({ id }: { id: string }) {
       {approving && draft && (
         <ApproveDialog
           draft={draft}
+          structure={structure}
           preferredKb={preferredKb}
           onClose={() => setApproving(false)}
           onApproved={(articles) => {
@@ -504,7 +534,9 @@ function PdfPane({
 }) {
   const { t } = useT();
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    // h-full: SplitPane puts the left pane in a block `absolute inset-0`
+    // box, where flex-1 alone collapses the iframe to its 150 px default
+    <div className="flex h-full min-h-0 flex-1 flex-col">
       <div className="hairline-b flex items-center gap-2 px-3 py-1.5">
         <span className="caption min-w-0 flex-1 truncate text-muted" title={fileName || undefined}>
           {t("ldraft.pdf.title")}
@@ -552,12 +584,14 @@ function PdfPane({
 
 function ApproveDialog({
   draft,
+  structure,
   preferredKb,
   onClose,
   onApproved,
   onRefused,
 }: {
   draft: LegalDraft;
+  structure: LegalDraftStructure | null;
   preferredKb: string | null;
   onClose: () => void;
   onApproved: (articles: number) => void;
@@ -571,6 +605,10 @@ function ApproveDialog({
   const party = isPartyDraft(draft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  // the header and the catalogue disagree: the reviewer says how to settle it
+  const identity = structure?.identity ?? null;
+  const needChoice = (structure?.identity_blocking ?? 0) > 0 && !!identity;
+  const [choice, setChoice] = useState<LegalDraftIdentityChoice | "">("");
 
   useEffect(() => {
     let alive = true;
@@ -599,15 +637,26 @@ function ApproveDialog({
   );
 
   const submit = async () => {
-    if (!kbId || saving) return;
+    if (!kbId || saving || (needChoice && !choice)) return;
     setSaving(true);
     setError("");
+    const decision =
+      needChoice && choice && identity
+        ? { choice, expectedNumber: identity.text_number, expectedDate: identity.text_date }
+        : undefined;
     try {
-      const res = await approveLegalDraft(draft.id, kbId);
+      const res = await approveLegalDraft(draft.id, kbId, decision);
       onApproved(res.data?.articles ?? 0);
     } catch (e) {
       const msg = errorText(e, t("ldraft.approve.failed"));
-      if (e instanceof ApiError && e.status === 400 && /not ready/i.test(msg)) {
+      // the server read the text again and something blocks (or it changed
+      // since the check), or a catalogue correction may have gone through
+      // before a later refusal: the reasons go to the bar, the structure is
+      // checked again
+      if (
+        e instanceof ApiError &&
+        (/chưa duyệt được|not ready/i.test(msg) || (decision?.choice === "fix_catalogue" && e.status < 500))
+      ) {
         onRefused(msg);
         return;
       }
@@ -641,16 +690,124 @@ function ApproveDialog({
           )}
           <span className="caption text-muted-soft">{t("ldraft.approve.desc")}</span>
         </label>
+        {needChoice && identity && (
+          <IdentityChoice identity={identity} choice={choice} onChoice={setChoice} disabled={saving} />
+        )}
         {error && <p className="caption text-error">{error}</p>}
+        {needChoice && !choice && <p className="caption text-muted">{t("ldraft.approve.idChoose")}</p>}
         <div className="flex justify-end gap-2 border-t border-hairline pt-4">
           <button className="btn btn-ghost btn-sm" onClick={onClose} disabled={saving}>
             {t("common.cancel")}
           </button>
-          <button className="btn btn-primary btn-sm" onClick={() => void submit()} disabled={!kbId || saving}>
+          <button
+            className="btn btn-primary btn-sm"
+            onClick={() => void submit()}
+            disabled={!kbId || saving || (needChoice && !choice)}
+          >
             {saving ? t("ldraft.approve.saving") : t("ldraft.approve.confirm")}
           </button>
         </div>
       </div>
     </Modal>
+  );
+}
+
+/* The header (what the scan prints, as the reviewer left the text) against
+ * the catalogue row, and the two ways to approve anyway: correct the
+ * catalogue (a legal feed's row only) or keep both. Fixing a misread is done
+ * in the text, outside this dialog. */
+function IdentityChoice({
+  identity,
+  choice,
+  onChoice,
+  disabled,
+}: {
+  identity: LegalDraftIdentity;
+  choice: LegalDraftIdentityChoice | "";
+  onChoice: (c: LegalDraftIdentityChoice) => void;
+  disabled: boolean;
+}) {
+  const { t } = useT();
+  const none = t("ldraft.approve.idNone");
+  // something the text prints to correct the catalogue to
+  // (with no "Số …" line the draft would still block after a date fix)
+  const canFix =
+    identity.can_fix_catalogue && !identity.number_missing && (identity.number_mismatch || identity.date_mismatch);
+  const rows = [
+    {
+      key: "number",
+      label: t("ldraft.approve.idRowNumber"),
+      text: identity.text_number || none,
+      catalogue: identity.catalogue_number || none,
+      differs: identity.number_mismatch || !!identity.number_missing,
+    },
+    {
+      key: "date",
+      label: t("ldraft.approve.idRowDate"),
+      text: formatDate(identity.text_date) || none,
+      catalogue: formatDate(identity.catalogue_date) || none,
+      differs: identity.date_mismatch,
+    },
+  ];
+  const options: { value: LegalDraftIdentityChoice; label: string; desc: string; enabled: boolean }[] = [
+    {
+      value: "fix_catalogue",
+      label: t("ldraft.approve.idFix"),
+      desc: !identity.can_fix_catalogue
+        ? t("ldraft.approve.idFixNo")
+        : canFix
+          ? t("ldraft.approve.idFixDesc")
+          : t("ldraft.approve.idFixNothing"),
+      enabled: canFix,
+    },
+    { value: "keep", label: t("ldraft.approve.idKeep"), desc: t("ldraft.approve.idKeepDesc"), enabled: true },
+  ];
+  return (
+    <div className="flex flex-col gap-2 rounded-[12px] border border-warning/40 bg-warning-surface p-3">
+      <p className="text-[13px] font-semibold text-ink">{t("ldraft.approve.identityTitle")}</p>
+      <table className="w-full text-[12.5px]">
+        <thead>
+          <tr className="text-left text-muted">
+            <th className="py-0.5 pr-2 font-normal" />
+            <th className="py-0.5 pr-2 font-normal">{t("ldraft.approve.idText")}</th>
+            <th className="py-0.5 font-normal">{t("ldraft.approve.idCatalogue")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td className="py-0.5 pr-2 text-muted">{r.label}</td>
+              <td className={`py-0.5 pr-2 tabular-nums ${r.differs ? "font-semibold text-error" : "text-ink"}`}>{r.text}</td>
+              <td className={`py-0.5 tabular-nums ${r.differs ? "font-semibold text-error" : "text-ink"}`}>{r.catalogue}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="caption text-body">{t("ldraft.approve.identityHint")}</p>
+      <div role="radiogroup" aria-label={t("ldraft.approve.identityTitle")} className="flex flex-col gap-1.5">
+        {options.map((o) => (
+          <label
+            key={o.value}
+            className={`flex items-start gap-2 rounded-md2 border border-hairline bg-canvas px-2.5 py-2 ${
+              o.enabled ? "cursor-pointer" : "cursor-not-allowed opacity-60"
+            }`}
+          >
+            <input
+              type="radio"
+              name="ldraft-identity"
+              className="mt-[3px]"
+              value={o.value}
+              checked={choice === o.value}
+              disabled={disabled || !o.enabled}
+              onChange={() => onChoice(o.value)}
+            />
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium text-ink">{o.label}</span>
+              <span className="caption block text-muted">{o.desc}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </div>
   );
 }

@@ -130,6 +130,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewUsageCounterRepository))
 	must(container.Provide(repository.NewUsagePlanRepository))
 	must(container.Provide(repository.NewUsageBillingRepository))
+	must(container.Provide(repository.NewUsageRefundRepository))
+	must(container.Provide(repository.NewReferralRepository))
 	must(container.Provide(repository.NewMessageSuggestionRepository))
 	must(container.Provide(repository.NewModelRepository))
 	must(container.Provide(repository.NewUserRepository))
@@ -144,6 +146,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewCustomAgentRepository))
 	must(container.Provide(repository.NewEmbedChannelRepository))
 	must(container.Provide(repository.NewMCPEndpointRepository))
+	must(container.Provide(repository.NewMCPUserTokenRepository))
+	must(container.Provide(repository.NewMCPConnectRepository))
 	must(container.Provide(repository.NewUserResourceFavoriteRepository))
 	must(container.Provide(service.NewWebSearchStateService))
 	must(container.Provide(repository.NewWikiPageRepository))
@@ -237,11 +241,22 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewInputGate))
 	must(container.Provide(service.NewUsagePlanService))
 	// Self-service purchase: promo codes, orders, bank-transfer settlement.
+	// Referrals: codes, bindings and the reward balance ledger the billing
+	// holds, releases and earns with the orders.
+	must(container.Provide(service.NewReferralService))
+	must(container.Provide(service.NewReferralLedger))
 	must(container.Provide(service.NewUsageBillingService))
 	// email notifications: SMTP from the email.* settings; new and paid
 	// orders are mailed by a decorator, expiry reminders by a ticker
 	must(container.Provide(repository.NewEmailNotificationRepository))
 	must(container.Provide(service.NewEmailNotifier))
+	// mailed one-time links: sign-up activation and forgotten password
+	must(container.Provide(repository.NewUserEmailTokenRepository))
+	must(container.Provide(service.NewAccountEmailService))
+	must(container.Provide(handler.NewAccountEmailHandler))
+	must(container.Provide(service.NewAccountDeletionService))
+	must(container.Provide(service.NewAccountExportService))
+	must(container.Provide(handler.NewAccountSelfHandler))
 	// in-app notifications; people who asked for a legal document are
 	// notified once it is added
 	must(container.Provide(repository.NewUserNotificationRepository))
@@ -251,6 +266,10 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewTelegramOrderWatch))
 	must(container.Provide(repository.NewAnswerQualityRepository))
 	must(container.Provide(service.NewLegalRequestNotifier))
+	must(container.Provide(service.NewPackageExpiryNotifier))
+	// refunds of paid orders: computed pro rata to tokens used, held after
+	// a SuperAdmin's approval until marked paid (the system moves no money)
+	must(container.Provide(service.NewUsageRefundService))
 	must(container.Provide(service.NewAbbreviationReviewNotifier))
 	// SuperAdmins' review-queue digests (orders, legal requests, drafts,
 	// links, identities); the order email stays
@@ -291,6 +310,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(repository.NewTenantTemplateStyleRepository))
 	must(container.Provide(service.NewDatasetService))
 	must(container.Provide(service.NewEvaluationService))
+	// login throttle, account audit rows and in-app security notices
+	must(container.Provide(service.NewAuthSecurity))
 	must(container.Provide(service.NewUserService))
 	must(container.Provide(service.NewSystemSettingService))
 	must(container.Provide(func(
@@ -321,6 +342,7 @@ func BuildContainer(container *dig.Container) *dig.Container {
 
 	must(container.Provide(service.NewMessageService))
 	must(container.Provide(service.NewAnswerExportService))
+	must(container.Provide(service.NewConversationExportService))
 	must(container.Provide(service.NewMessageSuggestionService))
 	must(container.Provide(service.NewMCPServiceService))
 	must(container.Provide(service.NewMCPToolApprovalService))
@@ -333,6 +355,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(service.NewEmbedChannelService))
 	must(container.Provide(service.NewMCPEndpointService))
 	must(container.Provide(mcpserver.NewServer))
+	must(container.Provide(service.NewMCPUserTokenService))
+	must(container.Provide(service.NewMCPConnectService))
 
 	// Web search service (needed by AgentService)
 	logger.Debugf(ctx, "[Container] Registering web search registry and providers...")
@@ -528,6 +552,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Invoke(startTemporaryDocumentCleanup))
 	must(container.Invoke(startEmailExpiryReminders))
 	must(container.Invoke(startLegalRequestNotices))
+	must(container.Invoke(startPackageExpiryNotices))
+	must(container.Invoke(startRefundPayoutPurge))
 	must(container.Invoke(registerAbbreviationNoticeCleanup))
 
 	// Chat pipeline components for processing chat requests
@@ -618,11 +644,27 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewTenantUsageHandler))
 	must(container.Provide(handler.NewDocumentLabelHandler))
 	must(container.Provide(handler.NewUsageBillingHandler))
+	must(container.Provide(handler.NewUsageRefundHandler))
+	must(container.Provide(handler.NewReferralHandler))
 	must(container.Provide(handler.NewEmailHandler))
 	must(container.Provide(handler.NewTelegramAlertHandler))
 	must(container.Provide(handler.NewEvaluationHandler))
 	must(container.Provide(handler.NewInitializationHandler))
 	must(container.Provide(handler.NewAuthHandler))
+	// account events of mailed resets / activations and device sign-ins
+	must(container.Invoke(func(a *service.AccountEmailService, h *handler.AuthHandler, sec *service.AuthSecurity) {
+		a.UseAuthSecurity(sec)
+		h.UseAuthSecurity(sec)
+	}))
+	// account deletion: free the address's sign-in throttle, erase the
+	// person's Langfuse traces (only when Langfuse is on)
+	must(container.Invoke(func(d *service.AccountDeletionService, sec *service.AuthSecurity, lf *langfuse.Manager, q interfaces.TaskEnqueuer) {
+		d.UseAuthSecurity(sec)
+		d.UseTaskEnqueuer(q)
+		if lf.Enabled() {
+			d.UseTraceEraser(lf)
+		}
+	}))
 	must(container.Provide(handler.NewSystemHandler))
 	must(container.Provide(handler.NewMCPServiceHandler))
 	must(container.Provide(handler.NewMCPCredentialsHandler))
@@ -692,6 +734,8 @@ func BuildContainer(container *dig.Container) *dig.Container {
 	must(container.Provide(handler.NewIMHandler))
 	must(container.Provide(handler.NewEmbedChannelHandler))
 	must(container.Provide(handler.NewMCPEndpointHandler))
+	must(container.Provide(handler.NewMCPUserTokenHandler))
+	must(container.Provide(handler.NewMCPConnectHandler))
 	must(container.Provide(handler.NewWeKnoraCloudHandler))
 	logger.Debugf(ctx, "[Container] HTTP handlers registered")
 
@@ -759,6 +803,24 @@ func BuildContainer(container *dig.Container) *dig.Container {
 		feed.Reviews = reviews
 		mcpServer.SetLegalFeed(feed, requests)
 		mcpServer.SetLegalDrafts(drafts)
+	}))
+	// personal MCP tokens and OAuth-connected apps: last use on the MCP
+	// server; both revoked with the sessions on a password change/reset
+	// (never on logout) and their calls charged to the person's usage package
+	must(container.Invoke(func(srv *mcpserver.Server, tokens interfaces.MCPUserTokenService,
+		connect interfaces.MCPConnectService,
+		users interfaces.UserService, mail *service.AccountEmailService, meter interfaces.UsageMeter,
+	) {
+		srv.SetUserTokens(tokens)
+		srv.SetConnectGrants(connect)
+		srv.SetUsageMeter(meter)
+		revokers := service.MCPUserTokenRevokers{tokens, connect}
+		if u, ok := users.(interface {
+			SetMCPUserTokenRevoker(interfaces.MCPUserTokenRevoker)
+		}); ok {
+			u.SetMCPUserTokenRevoker(revokers)
+		}
+		mail.UseMCPUserTokenRevoker(revokers)
 	}))
 	// the SuperAdmins' review-queue digests; needs SessionService, so after
 	// the chat pipeline block like the legal wiring above
@@ -989,9 +1051,10 @@ var (
 	// in-app notification store relays the SuperAdmin digests to the
 	// Telegram bot; the legal request service
 	// tells the people who asked once a document is added and closes the
-	// SuperAdmins' request digests
+	// SuperAdmins' request digests; a package given or extended by hand
+	// reads its expiry notices (a paid plan order does, in the billing one)
 	notificationDecorators = []any{service.NewBillingNotifications, service.NewLegalRequestNotifications,
-		service.NewTelegramDigestRelay}
+		service.NewTelegramDigestRelay, service.NewPlanPackageNotices}
 	// subChatDecorators: sub-chats ("chat nhỏ") work on their root chat's
 	// documents and uploads
 	subChatDecorators = []any{service.NewSubChatUploads, service.NewSubChatWorkspaces}
@@ -1882,6 +1945,26 @@ func startEmailExpiryReminders(n *service.EmailNotifier, cleaner interfaces.Reso
 	})
 }
 
+// startRefundPayoutPurge clears, once a day, the bank details of refunds
+// closed more than types.UsageRefundPayoutRetentionDays ago.
+func startRefundPayoutPurge(refunds interfaces.UsageRefundService, cleaner interfaces.ResourceCleaner) {
+	stop := service.StartRefundPayoutPurge(refunds, 24*time.Hour)
+	cleaner.RegisterWithName("RefundPayoutPurge", func() error {
+		stop()
+		return nil
+	})
+}
+
+// startPackageExpiryNotices runs the in-app package expiry notices (soon
+// ending / ended, for whoever can renew) and stops them on shutdown.
+func startPackageExpiryNotices(n *service.PackageExpiryNotifier, cleaner interfaces.ResourceCleaner) {
+	stop := n.Start(service.PackageExpiryNoticeInterval)
+	cleaner.RegisterWithName("PackageExpiryNotices", func() error {
+		stop()
+		return nil
+	})
+}
+
 // startLegalRequestNotices runs the sweep that notifies (in-app) the people
 // who asked for a legal document once it is added (and purges old read
 // notifications daily), and lets every vbpl.vn / feed ingest trigger it.
@@ -1959,11 +2042,13 @@ func startSearchIndexHealth(h *service.SearchIndexHealth, cleaner interfaces.Res
 // startTelegramAlerts runs the alert bot (sender, command poller) and the
 // order watch; they idle while the bot is off.
 func startTelegramAlerts(a *service.TelegramAlerts, w *service.TelegramOrderWatch, cleaner interfaces.ResourceCleaner,
-	billing interfaces.UsageBillingService, audit interfaces.AuditLogService,
+	billing interfaces.UsageBillingService, audit interfaces.AuditLogService, legalSync *service.LegalSyncMonitor,
 ) {
 	// the order buttons (confirm / cancel from the alert) act through the
 	// decorated billing service, as the web page does
 	a.SetOrderActions(billing, audit)
+	// the "Dựng lại image" button of the stale-image alerts
+	a.SetImageRebuilds(legalSync)
 	stopAlerts := a.Start()
 	stopWatch := w.Start(service.TelegramOrderWatchInterval)
 	cleaner.RegisterWithName("TelegramAlerts", func() error {

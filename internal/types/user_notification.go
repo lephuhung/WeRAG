@@ -28,7 +28,7 @@ type UserNotification struct {
 	SeenAt    *time.Time `json:"seen_at"`
 	ReadAt    *time.Time `json:"read_at"    gorm:"index:idx_user_notifications_user_read,priority:2"`
 	// ExpiresAt: after it the notice leaves the list and the unread count
-	// (migration 000205); nil never expires.
+	// (migration 000218); nil never expires.
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
@@ -80,6 +80,13 @@ const (
 	// digest per SuperAdmin like backup_alert, closed for everyone once
 	// every worker is healthy again.
 	UserNotificationLegalSyncAlert = "legal_sync_alert"
+	// UserNotificationLegalSyncNightly: the result of one nightly vbpl.vn
+	// sync, told to every SuperAdmin once per run whatever it brought
+	// (payload: UserNotificationLegalSyncNightlyPayload): the documents new
+	// in the catalogue, what went to the queues, the step a failed run
+	// stopped at. Not a digest: one notice per run (DedupeKey
+	// legal_sync_nightly:<run id>:<user id>).
+	UserNotificationLegalSyncNightly = "legal_sync_nightly"
 
 	// UserNotificationSearchIndexAlert: the BM25 index behind keyword
 	// retrieval has fragmented past its segment threshold and wants a
@@ -103,7 +110,31 @@ const (
 	// admin of an organization (no answer needed; payload:
 	// UserNotificationOrgInvitationPayload without an invitation id).
 	UserNotificationOrgAdminAssigned = "org_admin_assigned"
+
+	// UserNotificationPackageExpiring: a package the person can renew (their
+	// own, or their Tổ chức's as its admin) ends soon — 14, 7 and 1 day(s)
+	// before its last usable day, like the email reminders (payload:
+	// UserNotificationPackageExpiryPayload).
+	UserNotificationPackageExpiring = "package_expiring"
+	// UserNotificationPackageExpired: that package ended without a renewal;
+	// chat is refused until it is renewed (same payload).
+	UserNotificationPackageExpired = "package_expired"
 )
+
+// UserNotificationPackageExpiryPayload is the payload of package_expiring
+// and package_expired. DaysLeft counts today and the last usable day (the
+// web banner's count) when the notice was written, 0 once ended — the web
+// recounts from EndsAt when it shows the notice; OrgName is set for a Tổ
+// chức package.
+type UserNotificationPackageExpiryPayload struct {
+	SubscriptionID string    `json:"subscription_id"`
+	PlanID         string    `json:"plan_id"`
+	PlanName       string    `json:"plan_name"`
+	ScopeType      string    `json:"scope_type"`
+	OrgName        string    `json:"org_name,omitempty"`
+	EndsAt         time.Time `json:"ends_at"`
+	DaysLeft       int       `json:"days_left"`
+}
 
 // OrgNoticeTTL is how long the organization notices last (invitation,
 // answer, admin assignment): 3 days.
@@ -147,6 +178,13 @@ type UserNotificationSearchIndexAlertPayload struct {
 	Signature   string `json:"signature"`
 	// ResolvedAt: a later check found the index back under the threshold.
 	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+}
+
+// UserNotificationLegalSyncNightlyPayload is the payload of a
+// legal_sync_nightly notice: the run (LegalSyncNightly) and the new
+// documents it names (at most a few, NewDocuments counts them all).
+type UserNotificationLegalSyncNightlyPayload struct {
+	LegalSyncNightly
 }
 
 // UserNotificationLegalSyncAlertPayload is the payload of a

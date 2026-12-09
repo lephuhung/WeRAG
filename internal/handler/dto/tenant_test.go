@@ -92,3 +92,17 @@ func sampleSecretTenant() *types.Tenant {
 		},
 	}
 }
+
+// Every member sees the MCP switch's state: their MCP page says whether
+// their agent reaches the organization's knowledge bases.
+func TestTenantResponse_MemberSeesMCPMemberKBAccess(t *testing.T) {
+	tenant := sampleSecretTenant()
+	tenant.MCPMemberKBAccess = true
+	body, err := json.Marshal(NewTenantResponse(viewerContext(), tenant))
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"mcp_member_kb_access":true`)
+	tenant.MCPMemberKBAccess = false
+	body, err = json.Marshal(NewTenantResponse(viewerContext(), tenant))
+	require.NoError(t, err)
+	assert.Contains(t, string(body), `"mcp_member_kb_access":false`)
+}

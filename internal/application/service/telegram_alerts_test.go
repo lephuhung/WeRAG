@@ -31,8 +31,11 @@ type fakeBot struct {
 	calls   []fakeBotCall
 	updates []telegram.Update
 	refuse  func(chatID int64) (int, string, map[string]any)
-	nextID  int64
-	srv     *httptest.Server
+	// beforeSend runs as a sendMessage arrives, before it is answered (the
+	// message is on its way: something may change its row meanwhile)
+	beforeSend func(chatID int64)
+	nextID     int64
+	srv        *httptest.Server
 }
 
 type fakeBotCall struct {
@@ -52,6 +55,9 @@ func newFakeBot(t *testing.T) *fakeBot {
 		method := strings.TrimPrefix(r.URL.Path, prefix)
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if hook := b.beforeSendHook(); hook != nil && method == "sendMessage" {
+			hook(int64(body["chat_id"].(float64)))
+		}
 		b.mu.Lock()
 		b.calls = append(b.calls, fakeBotCall{Method: method, Body: body})
 		write := func(v any) {
@@ -92,6 +98,12 @@ func newFakeBot(t *testing.T) *fakeBot {
 	return b
 }
 
+func (b *fakeBot) beforeSendHook() func(int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.beforeSend
+}
+
 func (b *fakeBot) sent() []fakeBotCall {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -124,6 +136,13 @@ func newTelegramEnv(t *testing.T) *telegramEnv {
 	db, err := gorm.Open(sqlite.Open("file:"+uuid.NewString()+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&types.TelegramAlertChat{}, &types.TelegramAlertMessage{}))
+	// one connection: writes from the background work (an alert queued while
+	// another one's buttons close) wait for each other as rows do on
+	// Postgres; several connections to a shared-cache memory database fail
+	// at once with "database table is locked" instead
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
 	settings := &mailSettings{values: map[string]any{
 		types.TelegramAlertsEnabledSettingKey:  true,
 		types.TelegramAlertsBotTokenSettingKey: testBotToken,
@@ -172,7 +191,8 @@ func TestTelegramEnqueueOnlyActiveSuperAdminChats(t *testing.T) {
 	msgs := e.messages(t)
 	require.Len(t, msgs, 1)
 	require.Equal(t, int64(1001), msgs[0].ChatID)
-	require.Equal(t, "💰 Đơn WR1 đã thanh toán\nTổ chức A\n\nhttps://ai.example.vn/platform/admin?section=billing&status=paid", msgs[0].Text)
+	require.Equal(t, "💰 Đơn WR1 đã thanh toán\nTổ chức A\n\n"+
+		`<a href="https://ai.example.vn/platform/admin?section=billing&amp;status=paid">🔗 Xem chi tiết</a>`, msgs[0].Text)
 
 	// the same key is not queued twice
 	n, err = e.alerts.Enqueue(ctx, TelegramAlert{Kind: types.TelegramAlertOrderPaid, Key: "order_paid:o1", Title: "x"})
@@ -527,4 +547,96 @@ func TestBillingOrderTTLMinutesValidation(t *testing.T) {
 	for _, bad := range []any{float64(1), float64(4), float64(10081), int64(-5), "1", "999999", int32(2)} {
 		require.Error(t, validateRegistryEntry(types.BillingOrderTTLMinutesSettingKey, bad), bad)
 	}
+}
+
+func TestTelegramAlertTextIsHTML(t *testing.T) {
+	e := newTelegramEnv(t)
+	ctx := context.Background()
+	e.link(t, 1001, "admin1")
+	_, err := e.alerts.Enqueue(ctx, TelegramAlert{Kind: types.TelegramAlertOrderPaid, Key: "k1",
+		Title: "Lỗi <b>& thử", Body: "a < b", Link: "/platform/admin?section=x&y=\"z\""})
+	require.NoError(t, err)
+	msgs := e.messages(t)
+	require.Len(t, msgs, 1)
+	require.Equal(t, "💰 Lỗi &lt;b&gt;&amp; thử\na &lt; b\n\n"+
+		`<a href="https://ai.example.vn/platform/admin?section=x&amp;y=&quot;z&quot;">🔗 Xem chi tiết</a>`, msgs[0].Text)
+
+	n, err := e.alerts.SendBatch(ctx, e.client)
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+	sent := e.bot.sent()
+	require.Len(t, sent, 1)
+	require.Equal(t, "HTML", sent[0].Body["parse_mode"])
+	require.Equal(t, msgs[0].Text, sent[0].Body["text"])
+}
+
+func TestTelegramLongAlertKeepsItsLink(t *testing.T) {
+	e := newTelegramEnv(t)
+	e.link(t, 1001, "admin1")
+	_, err := e.alerts.Enqueue(context.Background(), TelegramAlert{Kind: types.TelegramAlertOrderPaid, Key: "k2",
+		Title: "Dài", Body: strings.Repeat("& ", telegram.MaxTextRunes), Link: "/platform/admin"})
+	require.NoError(t, err)
+	text := e.messages(t)[0].Text
+	require.LessOrEqual(t, len([]rune(text)), telegram.MaxTextRunes)
+	require.True(t, strings.HasSuffix(text, `<a href="https://ai.example.vn/platform/admin">🔗 Xem chi tiết</a>`), text[len(text)-80:])
+}
+
+// createStore: a notice store whose Create inserts each key once.
+type createStore struct {
+	interfaces.UserNotificationRepository
+	keys map[string]bool
+}
+
+func (s *createStore) Create(_ context.Context, n *types.UserNotification) (bool, error) {
+	if s.keys[n.DedupeKey] {
+		return false, nil
+	}
+	s.keys[n.DedupeKey] = true
+	return true, nil
+}
+
+// The nightly sync report, written once per SuperAdmin and run, goes to
+// the bot once; a repeated write (already inserted) and a member's notice
+// do not.
+func TestTelegramRelaysNightlyReport(t *testing.T) {
+	e := newTelegramEnv(t)
+	ctx := context.Background()
+	e.link(t, 1001, "admin1")
+	store := NewTelegramDigestRelay(&createStore{keys: map[string]bool{}}, e.alerts)
+	for _, user := range []string{"admin1", "admin2", "admin1"} {
+		_, err := store.Create(ctx, &types.UserNotification{UserID: user, Kind: types.UserNotificationLegalSyncNightly,
+			Title: "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới", Body: "12/2026/TT-BTC – Quy định",
+			Link: LegalSyncNightlyLink, DedupeKey: "legal_sync_nightly:7:" + user})
+		require.NoError(t, err)
+	}
+	_, _ = store.Create(ctx, &types.UserNotification{UserID: "m", Kind: types.UserNotificationLegalRequestAdded,
+		Title: "x", DedupeKey: "legal_request_added:1:m"})
+	require.Eventually(t, func() bool { return len(e.messages(t)) == 1 }, 2*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	msgs := e.messages(t)
+	require.Len(t, msgs, 1)
+	require.Contains(t, msgs[0].Text, "Đồng bộ vbpl.vn đêm 02/12/2026: 9 văn bản mới")
+}
+
+// The nightly report goes to Telegram in its own HTML layout.
+func TestTelegramNightlyReportLayout(t *testing.T) {
+	e := newTelegramEnv(t)
+	ctx := context.Background()
+	e.link(t, 1001, "admin1")
+	store := NewTelegramDigestRelay(&createStore{keys: map[string]bool{}}, e.alerts)
+	payload, _ := json.Marshal(types.UserNotificationLegalSyncNightlyPayload{LegalSyncNightly: types.LegalSyncNightly{
+		RunID: 9, Status: types.LegalSyncOK, StartedAt: time.Date(2026, 12, 1, 19, 30, 0, 0, time.UTC),
+		NewDocuments: 1, Documents: []types.LegalSyncNightlyDocument{{DocumentNumber: "60/2026/TT-BNNMT", Title: "Thông tư A"}},
+		ValidityRecorded: true,
+	}})
+	_, err := store.Create(ctx, &types.UserNotification{UserID: "admin1", Kind: types.UserNotificationLegalSyncNightly,
+		Title: "Đồng bộ vbpl.vn đêm 02/12/2026: 1 văn bản mới", Body: "Mới (1): 60/2026/TT-BNNMT.",
+		Link: LegalSyncNightlyLink, Payload: types.JSON(payload), DedupeKey: "legal_sync_nightly:9:admin1"})
+	require.NoError(t, err)
+	require.Eventually(t, func() bool { return len(e.messages(t)) == 1 }, 2*time.Second, 10*time.Millisecond)
+	text := e.messages(t)[0].Text
+	require.True(t, strings.HasPrefix(text, "<b>📊 Đồng bộ vbpl.vn đêm 02/12/2026: 1 văn bản mới</b>\n"), text)
+	require.Contains(t, text, "<b>1. Văn bản mới cập nhật (1)</b>\n• <b>60/2026/TT-BNNMT</b> – Thông tư A")
+	require.Contains(t, text, "<b>2. Văn bản điều chỉnh hiệu lực (0)</b>\n• Không có")
+	require.NotContains(t, text, "Mới (1):", "the in-app body is not repeated")
 }

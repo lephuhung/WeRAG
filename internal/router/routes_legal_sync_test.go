@@ -25,7 +25,7 @@ func legalSyncTestHandler(t *testing.T) *handler.LegalSyncHandler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&types.LegalSyncRun{}, &types.LegalDocumentRequest{}); err != nil {
+	if err := db.AutoMigrate(&types.LegalSyncRun{}, &types.LegalDocumentRequest{}, &types.ImageRebuildJob{}); err != nil {
 		t.Fatal(err)
 	}
 	for _, stmt := range []string{

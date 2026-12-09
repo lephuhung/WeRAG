@@ -8,7 +8,7 @@ import styles from "./auth-shell.module.css";
 import { WordAddinInstall } from "./word-addin-install";
 import { withNext } from "@/lib/plan-checkout";
 
-export type AuthMode = "login" | "register" | "word" | "extension";
+export type AuthMode = "login" | "register" | "word" | "extension" | "oauth";
 
 /**
  * The frame of every public authentication screen: the marketing column
@@ -38,7 +38,9 @@ export function AuthShell({
         ? t("auth.formAriaRegister")
         : mode === "extension"
           ? t("auth.formAriaExtension")
-          : t("auth.formAriaWord");
+          : mode === "oauth"
+            ? t("auth.formAriaOAuth")
+            : t("auth.formAriaWord");
 
   return (
     <main className={`${styles.shell} ${showcase ? "" : styles.shellSolo}`}>
@@ -155,7 +157,7 @@ export function AuthShell({
           </Link>
         )}
         <div className={styles.topLink}>
-          {mode === "word" || mode === "extension" ? (
+          {mode === "word" || mode === "extension" || mode === "oauth" ? (
             <Link href="/">{t("auth.wordHome")}</Link>
           ) : mode === "login" ? (
             <>

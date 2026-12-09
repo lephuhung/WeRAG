@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { ClickAwayLayer } from "@/components/click-away-layer";
 import { useToast } from "@/components/toast";
 import { useAuth, useTenantRole } from "@/lib/auth";
-import { formatDateTime } from "@/lib/datetime";
+import { formatDate, formatDateTime, formatLastDay } from "@/lib/datetime";
 import { useT, type LocaleKey } from "@/lib/i18n";
+import { formatPriceVND } from "@/lib/api/usage";
 import {
   getUnreadNotificationCount,
   listNotifications,
@@ -18,6 +19,7 @@ import {
 import {
   KIND_ORG_ADMIN_ASSIGNED,
   KIND_ORG_INVITATION_ANSWERED,
+  LEGAL_SYNC_STEPS,
   NOTIFICATION_OPENED_EVENT,
   NOTIFICATION_POLL_MS,
   badgeLabel,
@@ -91,7 +93,63 @@ export function NotificationBell() {
             : t(`notif.legalSync.${problem}` as LocaleKey)) +
         (step ? t("notif.legalSync.atStep", { step }) : "") +
         (at ? t("notif.legalSync.runAt", { at }) : ""),
+      legalSyncNightly: (r) => {
+        const night = formatDate(r.startedAt);
+        const title = r.failed
+          ? r.newDocuments > 0
+            ? t("notif.nightly.failedWithNew", { night, n: r.newDocuments })
+            : t("notif.nightly.failed", { night })
+          : r.newDocuments > 0
+            ? t("notif.nightly.title", { night, n: r.newDocuments })
+            : t("notif.nightly.none", { night });
+        const parts: string[] = [];
+        if (r.failed) {
+          const step = (LEGAL_SYNC_STEPS as readonly string[]).includes(r.step)
+            ? t(`notif.legalSync.step.${r.step}` as LocaleKey)
+            : r.step;
+          parts.push((step ? t("notif.nightly.stoppedAt", { step }) : t("notif.nightly.stopped")) + (r.error ? ` — ${r.error}` : "") + ".");
+        }
+        // "New (9): A, B and 7 more." per section, like the stored text
+        const section = (label: LocaleKey, total: number, refs: string[]) => {
+          if (total <= 0) return;
+          const more = total - refs.length;
+          const list = refs.length > 0 ? `: ${refs.join(", ")}${more > 0 ? ` ${t("notif.nightly.more", { n: more })}` : ""}` : "";
+          parts.push(`${t(label, { n: total })}${list}.`);
+        };
+        section("notif.nightly.secNew", r.newDocuments, r.documents);
+        section("notif.nightly.secChanged", r.validityChanged, r.changedDocuments);
+        section("notif.nightly.secExpired", r.expired, r.expiredDocuments);
+        const counts = (
+          [
+            ["notif.nightly.queuedAutoIngest", r.queuedAutoIngest],
+            ["notif.nightly.queuedTextChanged", r.queuedTextChanged],
+            ["notif.nightly.relationsAdded", r.relationsAdded],
+            ["notif.nightly.fetchFailed", r.fetchFailed],
+          ] as [LocaleKey, number][]
+        )
+          .filter(([, v]) => v > 0)
+          .map(([k, v]) => t(k, { n: v }));
+        if (counts.length > 0) parts.push(`${t("notif.nightly.other")}: ${counts.join(", ")}.`);
+        return { title, body: parts.join(" ") || t("notif.nightly.unchanged") };
+      },
       dateTime: (iso) => formatDateTime(iso, locale),
+      packageTitle: (state, plan, org, days) =>
+        t(`notif.package.${state}Title${org ? "Org" : ""}` as LocaleKey, { plan, org, n: days }),
+      packageBody: (state, date) => t(state === "expired" ? "notif.package.expiredBody" : "notif.package.expiringBody", { date }),
+      lastDay: (endsAt) => formatLastDay(endsAt),
+      planWord: t("bill.planWord"),
+      security: (kind, at, ip, minutes) => ({
+        title: t(`notif.${kind}.title` as LocaleKey),
+        body: t(`notif.${kind}.body` as LocaleKey, { at, minutes, from: ip ? t("notif.security.fromIp", { ip }) : "" }),
+      }),
+      emailChanged: (email, reverted) =>
+        reverted
+          ? { title: t("notif.emailRevertedTitle"), body: t("notif.emailRevertedBody", { email }) }
+          : { title: t("notif.emailChangedTitle"), body: t("notif.emailChangedBody", { email }) },
+      referralReward: (amount, name) => ({
+        title: t("notif.referralRewardTitle", { amount: formatPriceVND(amount) }),
+        body: name ? t("notif.referralRewardBody", { name }) : t("notif.referralRewardBodyAnon"),
+      }),
     }),
     [t, locale],
   );

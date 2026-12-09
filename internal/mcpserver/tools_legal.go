@@ -10,6 +10,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/tools"
 	"github.com/Tencent/WeKnora/internal/application/service"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/mark3labs/mcp-go/mcp"
 )
@@ -42,6 +43,8 @@ func legalCheckStatusTool() mcp.Tool {
 			"lists it in force. A document missing from the catalogue is unknown, not repealed."),
 		mcp.WithString("document_number", mcp.Description("Số ký hiệu, e.g. \"30/2020/NĐ-CP\"; \"30/2020\" also works")),
 		mcp.WithString("title", mcp.Description("Title words when no number is known, e.g. \"Luật Đất đai\"")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -57,6 +60,8 @@ func legalFindRelatedTool() mcp.Tool {
 			mcp.Enum("guidance", "amendments", "history", "basis")),
 		mcp.WithNumber("depth", mcp.Description("Hops to follow, 1-3 (default: the mode's maximum)")),
 		mcp.WithBoolean("include_expired", mcp.Description("Also list documents no longer in force (history always does)")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -66,6 +71,8 @@ func legalCatalogSearchTool() mcp.Tool {
 			"external_id on ingested documents), number, title, type, issuer, dates and status."),
 		mcp.WithString("q", mcp.Required(), mcp.Description("Number or title words")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows, default 10, max 30")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -78,6 +85,8 @@ func legalListIngestedTool() mcp.Tool {
 		mcp.WithString("knowledge_base_id", mcp.Description("Restrict to one public knowledge base")),
 		mcp.WithNumber("page", mcp.Description("1-based page when listing by knowledge base, default 1")),
 		mcp.WithNumber("page_size", mcp.Description("Rows per page, default 50, max 200")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -90,6 +99,8 @@ func legalExpiryAuditTool() mcp.Tool {
 			"before removal). Read-only: nothing is deleted."),
 		mcp.WithString("knowledge_base_id", mcp.Description("Restrict to one public knowledge base")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows per list, default 200, max 1000")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -98,6 +109,8 @@ func legalSyncStatusTool() mcp.Tool {
 		mcp.WithDescription("Report the state of the legal catalogue: latest source snapshot date, document "+
 			"counts by status, relation count, and how many documents the public legal knowledge bases hold. "+
 			"A snapshot older than two days means the nightly vbpl.vn sync is failing."),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -112,6 +125,9 @@ func (s *Server) handleLegalCheckStatus(ctx context.Context, req mcp.CallToolReq
 		"title":           strings.TrimSpace(req.GetString("title", "")),
 	})
 	res, execErr := tools.NewCheckLegalStatusTool(s.legalCatalogService).Execute(ctx, args)
+	if res != nil && res.Success {
+		res.Data = s.compactLegalToolData(ctx, res.Data)
+	}
 	return toolResultFromAgentTool(res, execErr), nil
 }
 
@@ -130,6 +146,9 @@ func (s *Server) handleLegalFindRelated(ctx context.Context, req mcp.CallToolReq
 	}
 	args, _ := json.Marshal(callArgs)
 	res, execErr := tools.NewFindRelatedLegalDocumentsTool(s.legalCatalogService).Execute(ctx, args)
+	if res != nil && res.Success {
+		res.Data = s.compactLegalToolData(ctx, res.Data)
+	}
 	return toolResultFromAgentTool(res, execErr), nil
 }
 
@@ -146,9 +165,10 @@ func (s *Server) handleLegalCatalogSearch(ctx context.Context, req mcp.CallToolR
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("catalogue search failed", err), nil
 	}
+	sourceURLs := s.legalSourceURLs(ctx, docs)
 	rows := make([]map[string]any, 0, len(docs))
 	for _, d := range docs {
-		rows = append(rows, legalDocRow(d))
+		rows = append(rows, legalDocRow(d, sourceURLs[d.ID]))
 	}
 	text := fmt.Sprintf("%d catalogue document(s) match %q.", len(rows), q)
 	return mcp.NewToolResultStructured(map[string]any{"query": q, "documents": rows}, text), nil
@@ -381,12 +401,54 @@ func (s *Server) handleLegalSyncStatus(ctx context.Context, req mcp.CallToolRequ
 	}, text), nil
 }
 
+// legalSourceURLs maps the non-vbpl.vn rows among docs to the source page
+// their ingested copy recorded (knowledge metadata source_url). Their ids
+// are not vbpl.vn ids, so a vbpl.vn link built from one is a dead page.
+func (s *Server) legalSourceURLs(ctx context.Context, docs []*types.LegalDocument) map[string]string {
+	out := map[string]string{}
+	var ids []string
+	for _, d := range docs {
+		if d != nil && d.Source != types.LegalDocumentSourceVBPL {
+			ids = append(ids, d.ID)
+		}
+	}
+	if len(ids) == 0 || s.db == nil || s.db.Dialector.Name() != "postgres" {
+		return out
+	}
+	var rows []struct {
+		ID  string
+		URL string
+	}
+	if err := s.db.WithContext(ctx).Raw(`SELECT DISTINCT ON (l.legal_document_id)
+		l.legal_document_id AS id, k.metadata->>'source_url' AS url
+		FROM legal_document_links l
+		JOIN knowledges k ON k.id = l.knowledge_id AND k.deleted_at IS NULL
+		WHERE l.legal_document_id IN ? AND COALESCE(k.metadata->>'source_url', '') <> ''
+		ORDER BY l.legal_document_id, k.updated_at DESC`, ids).Scan(&rows).Error; err != nil {
+		logger.Warnf(ctx, "legal source urls: %v", err)
+		return out
+	}
+	for _, r := range rows {
+		out[r.ID] = r.URL
+	}
+	return out
+}
+
+// legalDocURL is the page to open for a catalogue row: vbpl.vn for its own
+// rows, else the source page of the ingested copy ("" when none is known).
+func legalDocURL(d *types.LegalDocument, sourceURL string) string {
+	if d.Source == types.LegalDocumentSourceVBPL {
+		return "https://vbpl.vn/van-ban/chi-tiet/" + d.ID
+	}
+	return sourceURL
+}
+
 // legalDocRow is the compact JSON form of a catalogue row for clients.
-func legalDocRow(d *types.LegalDocument) map[string]any {
+func legalDocRow(d *types.LegalDocument, sourceURL string) map[string]any {
 	if d == nil {
 		return nil
 	}
-	return map[string]any{
+	row := map[string]any{
 		"id":              d.ID,
 		"source":          d.Source,
 		"document_number": d.DocumentNumber,
@@ -399,8 +461,11 @@ func legalDocRow(d *types.LegalDocument) map[string]any {
 		"expired_on":      legalDate(d.ExpiredOn),
 		"status":          d.Status,
 		"snapshot":        legalDate(d.SourceUpdatedAt),
-		"url":             "https://vbpl.vn/van-ban/chi-tiet/" + d.ID,
 	}
+	if u := legalDocURL(d, sourceURL); u != "" {
+		row["url"] = u
+	}
+	return row
 }
 
 func legalDate(t *time.Time) string {
@@ -451,6 +516,8 @@ func legalListMissingTool() mcp.Tool {
 		mcp.WithString("issued_after", mcp.Description("Only documents issued after this date (YYYY-MM-DD), e.g. the last feed")),
 		mcp.WithBoolean("include_metadata_only", mcp.Description("Also list documents the catalogue knows from the portal list only")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows, default 100, max 500; newest first")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -591,7 +658,10 @@ func legalListRequestsTool() mcp.Tool {
 			"source vbpl_no_text with request_count 0 means nobody asked yet: the nightly import queued a document in force "+
 			"vbpl.vn publishes no full text for, for an operator to add from thuvienphapluat.vn."),
 		mcp.WithString("status", mcp.Description("requested (default), fetched, reviewing, added, rejected, auto_ingest (the backend is adding it from vbpl.vn) or all")),
+		mcp.WithString("doc_type", mcp.Description("Only one document type, as the catalogue names it (Thông tư, Nghị định, Quyết định…); default any")),
 		mcp.WithNumber("limit", mcp.Description("Maximum rows, default 100, max 500")),
+		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -634,7 +704,7 @@ func (s *Server) handleLegalListRequests(ctx context.Context, req mcp.CallToolRe
 		return mcp.NewToolResultError("status must be requested, fetched, reviewing, added, rejected, auto_ingest or all"), nil
 	}
 	limit := clampInt(req.GetInt("limit", defaultLegalRequestsLimit), 1, maxLegalRequestsLimit, defaultLegalRequestsLimit)
-	rows, total, err := s.legalRequests.List(ctx, status, 0, limit)
+	rows, total, err := s.legalRequests.List(ctx, status, req.GetString("doc_type", ""), 0, limit)
 	if err != nil {
 		return mcp.NewToolResultErrorFromErr("listing failed", err), nil
 	}

@@ -50,6 +50,11 @@ import { invoiceNumberLabel, invoiceState, normalizeTaxCode, validTaxCode } from
 import { ApiError } from "@/lib/api-client";
 import { billingErrorRetryable, pendingPlanOrderCode } from "@/lib/billing-order";
 import { WebhookGuide } from "./admin-billing-webhook-guide";
+import { AdminRefunds } from "./admin-billing-refunds";
+import { AdminReferrals } from "./admin-referrals";
+import { adminOpenRefund, adminQuoteRefund } from "@/lib/api/billing-refund";
+import { refundableOrder } from "@/components/settings/billing-refunds";
+import { refundErrorText, refusalText } from "@/components/billing/refund-parts";
 
 function errDetails(e: unknown): { reason?: string; order_code?: string; received_vnd?: number } | undefined {
   if (!(e instanceof ApiError)) return undefined;
@@ -156,7 +161,11 @@ export default function AdminBilling() {
   const [plans, setPlans] = useState<UsagePlan[]>([]);
   const [promos, setPromos] = useState<UsagePromoCode[]>([]);
   const [orders, setOrders] = useState<UsageOrder[]>([]);
-  const statusParam = useSearchParams().get("status");
+  const search = useSearchParams();
+  const statusParam = search.get("status");
+  // a refund link (Telegram alert) opens the refunds tab on that refund
+  const tabParam = search.get("tab");
+  const refundParam = search.get("refund");
   const [filter, setFilter] = useState<OrderFilter>(() => orderFilterOf(statusParam));
   // a link naming a status (a notification) picks it, also on an open page
   useEffect(() => {
@@ -172,7 +181,13 @@ export default function AdminBilling() {
     window.addEventListener(NOTIFICATION_OPENED_EVENT, onOpen);
     return () => window.removeEventListener(NOTIFICATION_OPENED_EVENT, onOpen);
   }, []);
-  const [activeTab, setActiveTab] = useState<"orders" | "promos">("orders");
+  // ?tab=refunds (a refund link) / ?tab=referrals open that tab
+  const [activeTab, setActiveTab] = useState<"orders" | "promos" | "refunds" | "referrals">(() =>
+    tabParam === "refunds" || tabParam === "referrals" ? tabParam : "orders",
+  );
+  useEffect(() => {
+    if (tabParam === "refunds" || tabParam === "referrals") setActiveTab(tabParam);
+  }, [tabParam, refundParam]);
   const [promoOpen, setPromoOpen] = useState(false);
   const [promoEditing, setPromoEditing] = useState<UsagePromoCode | null>(null);
   const [promoForm, setPromoForm] = useState<PromoForm>(emptyPromo);
@@ -292,6 +307,30 @@ export default function AdminBilling() {
     setBankBase({ ...bank, orderTTLMinutes: String(orderTTLOf(bank.orderTTLMinutes)), sellerTaxCode: normalizeTaxCode(bank.sellerTaxCode) });
     toast.success(t("common.saved"));
     return true;
+  };
+
+  // a SuperAdmin opens a refund for the buyer: the server computes it
+  const openRefund = async (o: UsageOrder) => {
+    setError("");
+    try {
+      const q = await adminQuoteRefund(o.id);
+      if (!q.breakdown || !q.eligible) {
+        setErrorRetry(false);
+        setError(`${t("refund.notEligible")}: ${refusalText(q, t)}`);
+        return;
+      }
+      const yes = await confirm({
+        title: t("refund.adm.openForOrder"),
+        message: `${t("refund.orderLabel", { code: o.order_code })} · ${t("refund.estimate")}: ${formatPriceVND(q.breakdown.amount_vnd)}`,
+      });
+      if (!yes) return;
+      const r = await adminOpenRefund(o.id, "");
+      toast.success(t("refund.sent", { code: r.refund_code }));
+      setActiveTab("refunds");
+    } catch (e) {
+      setErrorRetry(false);
+      setError(refundErrorText(e, t, t("common.error")));
+    }
   };
 
   // ---- payment webhook secret
@@ -467,6 +506,16 @@ export default function AdminBilling() {
 
   const planName = (id: string) => plans.find((p) => p.id === id)?.name ?? id;
   const statusKey = (s: UsageOrderStatus): LocaleKey => `bill.status.${s}` as LocaleKey;
+  /* What an order buys, as the server words it (orderWhatLabel: email,
+     Telegram, notifications): "Gói X · 3 tháng · Trợ lý chuyên ngành: A",
+     an add-on order "Trợ lý chuyên ngành: A" (its plan is not bought). */
+  const orderWhat = (o: UsageOrder) => {
+    const names = (o.addons ?? []).map((a) => a.name || a.agent_id).join(", ");
+    if (o.kind === "addon") return t("bill.addonLine", { name: names });
+    if (o.kind === "seats") return `${o.plan_name} · ${t("bill.addSeatsN", { n: o.seats })}${names ? ` · ${names}` : ""}`;
+    const plan = `${o.plan_name} · ${t("bill.monthsN", { n: o.months })}${o.mode === "seat" ? ` · ${t("bill.seatsN", { n: o.seats })}` : ""}`;
+    return names ? `${plan} · ${t("bill.addonLine", { name: names })}` : plan;
+  };
 
   return (
     <SystemSection
@@ -493,10 +542,12 @@ export default function AdminBilling() {
       )}
 
       <div className="mb-6 flex flex-wrap items-end justify-between gap-3">
-        <TabStrip<"orders" | "promos">
+        <TabStrip<"orders" | "promos" | "refunds" | "referrals">
           tabs={[
             { id: "orders", label: t("badm.orders") },
+            { id: "refunds", label: t("refund.adm.tab") },
             { id: "promos", label: t("badm.promos") },
+            { id: "referrals", label: t("refAdm.tab") },
           ]}
           value={activeTab}
           onChange={setActiveTab}
@@ -576,13 +627,12 @@ export default function AdminBilling() {
                 {o.scope_name} <span className="caption text-muted-soft">({o.scope_type === "tenant" ? t("usg.scopeTenant") : t("usg.scopeUser")})</span>
               </td>
               <td className="break-words px-5 py-3.5 align-middle text-ink">
-                {o.plan_name} ·{" "}
-                {o.kind === "seats"
-                  ? t("bill.addSeatsN", { n: o.seats })
-                  : `${o.kind === "addon" ? t("bill.addonOrder") : t("bill.monthsN", { n: o.months })}${o.mode === "seat" ? ` · ${t("bill.seatsN", { n: o.seats })}` : ""}`}
-                {(o.addons ?? []).length > 0 ? ` · ${(o.addons ?? []).map((a) => a.name || a.agent_id).join(", ")}` : ""}
+                {/* what was bought, worded as the order's email, Telegram alert and
+                    notification say it: an add-on order is not its plan again */}
+                {orderWhat(o)}
                 {o.promo_code ? <span className="caption block text-muted">{o.promo_code} −{formatPriceVND(o.discount_vnd)}</span> : null}
                 {o.credit_vnd ? <span className="caption block text-muted">{t("bill.credit")} −{formatPriceVND(o.credit_vnd)}</span> : null}
+                {o.reward_vnd ? <span className="caption block text-muted">{t("bill.rewardLine")} −{formatPriceVND(o.reward_vnd)}</span> : null}
               </td>
               <td className="px-5 py-3.5 text-right align-middle tabular-nums text-ink">
                 {formatPriceVND(o.total_vnd)}
@@ -592,6 +642,9 @@ export default function AdminBilling() {
                 <span className={`badge-pill text-[11px] ${o.status === "paid" ? "text-success" : o.status === "pending" ? "text-warning" : "text-muted"}`}>{t(statusKey(o.status))}</span>
                 {o.status === "paid" && o.paid_at ? <span className="caption block text-muted-soft">{fmtDateTime(o.paid_at)}</span> : null}
                 {needsInvoice(o) && <span className="badge-pill badge-warning mt-1 inline-block text-[11px]">{t("badm.invoiceToIssue")}</span>}
+                {(o as UsageOrder & { refunded_at?: string | null }).refunded_at && (
+                  <span className="badge-pill mt-1 inline-block text-[11px]">{t("refund.orderRefunded")}</span>
+                )}
                 {o.status === "paid" && invoiceState(o) === "issued" && (
                   <span className="caption block text-success">
                     {t("badm.invoiceIssuedShort")}
@@ -620,6 +673,11 @@ export default function AdminBilling() {
                     <a className="btn btn-row btn-soft w-full px-2" href={receiptHref(o.order_code)} target="_blank" rel="noopener">
                       {t("bill.receipt")}
                     </a>
+                    {refundableOrder(o) && (
+                      <button type="button" className="btn btn-row btn-soft w-full px-2" disabled={busy} onClick={() => void openRefund(o)}>
+                        {t("refund.adm.openForOrder")}
+                      </button>
+                    )}
                   </div>
                 )}
               </td>
@@ -628,6 +686,9 @@ export default function AdminBilling() {
         />
       </section>
       )}
+
+      {activeTab === "refunds" && <AdminRefunds focusId={refundParam} />}
+      {activeTab === "referrals" && <AdminReferrals />}
 
       {/* Promo codes */}
       {activeTab === "promos" && (
@@ -835,7 +896,11 @@ export default function AdminBilling() {
               <input id="promo-name" className="input" value={promoForm.name} onChange={(e) => setPromoForm({ ...promoForm, name: e.target.value })} />
             </div>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3">
+          {/* Two columns at most: in the 460px dialog a third column cut
+           * the type select ("Giảm số tiền cố định") and the long labels
+           * wrapped so the inputs sat at different heights. Hints go under
+           * the inputs, not in the labels. */}
+          <div className="grid gap-3 sm:grid-cols-2">
             <div className="block">
               <FieldLabel htmlFor="promo-type">{t("badm.type")}</FieldLabel>
               <select id="promo-type" className="input" value={promoForm.discount_type} onChange={(e) => setPromoForm({ ...promoForm, discount_type: e.target.value as "percent" | "amount" })}>
@@ -847,10 +912,6 @@ export default function AdminBilling() {
               <FieldLabel htmlFor="promo-value">{promoForm.discount_type === "percent" ? "%" : "VNĐ"}</FieldLabel>
               <input id="promo-value" className="input" type="number" min={1} max={promoForm.discount_type === "percent" ? 100 : undefined} value={promoForm.discount_value} onChange={(e) => setPromoForm({ ...promoForm, discount_value: Math.max(0, Number(e.target.value) || 0) })} />
             </div>
-            <div className="block">
-              <FieldLabel htmlFor="promo-max-uses">{t("badm.maxUses")}</FieldLabel>
-              <input id="promo-max-uses" className="input" type="number" min={0} value={promoForm.max_uses} onChange={(e) => setPromoForm({ ...promoForm, max_uses: Math.max(0, Number(e.target.value) || 0) })} />
-            </div>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="block">
@@ -860,19 +921,26 @@ export default function AdminBilling() {
             <div className="block">
               <FieldLabel htmlFor="promo-end">{t("badm.endsAt")}</FieldLabel>
               <input id="promo-end" className="input" type="date" value={promoForm.ends_at} onChange={(e) => setPromoForm({ ...promoForm, ends_at: e.target.value })} />
+              <span className="caption mt-1 block text-muted-soft">{t("badm.endsAtHint")}</span>
+            </div>
+            <div className="block">
+              <FieldLabel htmlFor="promo-max-uses">{t("badm.maxUses")}</FieldLabel>
+              <input id="promo-max-uses" className="input" type="number" min={0} value={promoForm.max_uses} onChange={(e) => setPromoForm({ ...promoForm, max_uses: Math.max(0, Number(e.target.value) || 0) })} />
+              <span className="caption mt-1 block text-muted-soft">{t("badm.maxUsesHint")}</span>
             </div>
           </div>
           <div>
             <span className="caption mb-1 block text-muted">{t("badm.plans")}</span>
             <div className="flex flex-wrap gap-x-4 gap-y-1">
               {plans.map((p) => (
-                <label key={p.id} className="flex items-center gap-1.5 text-[13.5px]">
+                <label key={p.id} className="caption flex items-center gap-1.5 text-body">
                   <input
                     type="checkbox"
                     checked={promoForm.plan_ids.includes(p.id)}
                     onChange={(e) => setPromoForm({ ...promoForm, plan_ids: e.target.checked ? [...promoForm.plan_ids, p.id] : promoForm.plan_ids.filter((x) => x !== p.id) })}
                   />
-                  {p.name}
+                  {/* the organization and personal plans share names */}
+                  {p.scope_kind === "user" ? t("badm.planPersonal", { name: p.name }) : p.name}
                 </label>
               ))}
             </div>
@@ -884,7 +952,7 @@ export default function AdminBilling() {
           </div>
           <label className="flex items-center gap-2">
             <input type="checkbox" checked={promoForm.is_active} onChange={(e) => setPromoForm({ ...promoForm, is_active: e.target.checked })} />
-            <span className="caption text-muted">{t("badm.active")}</span>
+            <span className="caption text-body">{t("badm.active")}</span>
           </label>
           <div className="flex justify-end">
             <button type="submit" className="btn btn-primary" disabled={busy || !promoForm.code.trim() || promoForm.discount_value <= 0}>{t("common.save")}</button>

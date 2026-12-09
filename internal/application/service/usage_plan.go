@@ -335,88 +335,9 @@ func (s *usagePlanService) ListSubscriptions(
 		}
 		views = append(views, v)
 	}
-	implicit, err := s.implicitGuestViews(ctx, filter, subs, guests)
-	if err != nil {
-		return nil, err
-	}
-	return append(views, implicit...), nil
-}
-
-// implicitGuestViews lists the guest plan of every Guest whose own package
-// does not apply: no active personal subscription yet (the usage guard
-// subscribes a Guest on their first question, so without these rows the
-// admin page would not show the package of a Guest who has not asked
-// anything), a bought one that is not current (the guard then applies the
-// guest plan), or a system-admin one kept from a revoked SuperAdmin role
-// (closed by the guard on the next question). Only for listings that
-// could hold such a row (personal scope, active, any or the guest plan).
-func (s *usagePlanService) implicitGuestViews(
-	ctx context.Context, filter types.UsageSubscriptionFilter, subs []*types.UsageSubscription, guests []*types.User,
-) ([]*types.UsageSubscriptionView, error) {
-	if len(guests) == 0 || filter.ScopeID != "" ||
-		(filter.Status != "" && filter.Status != types.UsageSubscriptionActive) ||
-		(filter.PlanID != "" && filter.PlanID != types.UsageGuestPlanID) {
-		return nil, nil
-	}
-	plan, err := s.guard.planByCode(ctx, types.UsageGuestPlanCode)
-	if err != nil || plan == nil {
-		return nil, err
-	}
-	// the listing may be filtered (guest plan only): ask for any active row.
-	// A scope or status filter alone (the usage page asks for scope "user")
-	// still holds every active personal row.
-	active := subs
-	if filter.PlanID != "" {
-		if active, err = s.repo.ListSubscriptions(ctx, types.UsageSubscriptionFilter{
-			ScopeType: types.UsageScopeUser, Status: types.UsageSubscriptionActive,
-		}); err != nil {
-			return nil, err
-		}
-	}
-	now := s.now()
-	held := map[string]bool{}
-	for _, sub := range active {
-		if sub.ScopeType == types.UsageScopeUser && sub.Status == types.UsageSubscriptionActive &&
-			(rolePlan(sub.Plan) == types.UsageGuestPlanCode ||
-				(sub.IsCurrentAt(now) && rolePlan(sub.Plan) != types.UsageSystemAdminPlanCode)) {
-			held[sub.ScopeID] = true
-		}
-	}
-	// one counters read for every Guest listed, not one per Guest
-	var ids []string
-	for _, u := range guests {
-		if !held[u.ID] {
-			ids = append(ids, u.ID)
-		}
-	}
-	keys := types.UsagePeriodKeysAt(now)
-	rows, err := s.counters.GetMany(ctx, types.UsageScopeGuest, ids, []string{keys.Day, keys.Month})
-	if err != nil {
-		return nil, err
-	}
-	rowsOf := make(map[string][]*types.UsageCounter, len(ids))
-	for _, row := range rows {
-		rowsOf[row.ScopeID] = append(rowsOf[row.ScopeID], row)
-	}
-	var out []*types.UsageSubscriptionView
-	for _, u := range guests {
-		if held[u.ID] {
-			continue
-		}
-		sub := &types.UsageSubscription{
-			ScopeType: types.UsageScopeUser, ScopeID: u.ID, PlanID: plan.ID, Plan: plan,
-			Mode: types.UsageModePool, StartsAt: u.CreatedAt, Status: types.UsageSubscriptionActive,
-		}
-		statuses := limitStatusFrom(sub.EffectiveLimits(), rowsOf[u.ID], now)
-		name := u.Username
-		if name == "" {
-			name = u.Email
-		}
-		out = append(out, &types.UsageSubscriptionView{
-			UsageSubscription: sub, ScopeName: name, Current: true, Limits: statuses, Implicit: true,
-		})
-	}
-	return out, nil
+	// the guest plan is retired: a Guest without a current package has no
+	// row (the page reads "no package"), none is made up for them
+	return views, nil
 }
 
 func (s *usagePlanService) GetSubscription(ctx context.Context, id string) (*types.UsageSubscriptionView, error) {
@@ -438,11 +359,11 @@ func (s *usagePlanService) view(ctx context.Context, sub *types.UsageSubscriptio
 }
 
 // personalCounterScope is the counter scope a subscription's consumption is
-// read from: a person's own package (guest plan, bought or sign-up) counts
-// in the guest scope wherever it pays — the portal ("Cá nhân") and inside an
+// read from: a person's own package (bought or sign-up) counts in the guest
+// scope wherever it pays — the portal ("Cá nhân") and inside an
 // organization that does not cover them (usageGuard.personalEntitlement,
-// usageMeter personCounterScope); a SuperAdmin package and organization
-// packages count in their own scope.
+// portalEntitlement, usageMeter personCounterScope); a SuperAdmin package
+// and organization packages count in their own scope.
 func personalCounterScope(sub *types.UsageSubscription) string {
 	if sub.ScopeType == types.UsageScopeUser && rolePlan(sub.Plan) != types.UsageSystemAdminPlanCode {
 		return types.UsageScopeGuest
@@ -463,7 +384,7 @@ func (s *usagePlanService) viewCounted(
 			now.Before(sub.StartsAt),
 		Limits: []types.UsageLimitStatus{},
 	}
-	statuses, err := s.guard.limitStatus(ctx, sub.EffectiveLimits(), counterScope, sub.ScopeID, now)
+	statuses, err := s.guard.limitStatus(ctx, sub.EffectiveLimits(), counterScope, sub.ScopeID, sub.UsageWindowAt(now), now)
 	if err != nil {
 		return nil, err
 	}
@@ -508,10 +429,9 @@ func (s *usagePlanService) CreateSubscription(
 	}
 	if sub.Status == types.UsageSubscriptionActive {
 		// Changing plan: the previous active subscription of the scope is
-		// closed, its seats go with it. The guest plan is no package the
-		// person chose: its row is removed rather than left as "cancelled"
-		// in their history (the guard applies the guest plan without a row
-		// once a bought package runs out).
+		// closed, its seats go with it. A (retired) guest-plan row is no
+		// package the person chose: it is removed rather than left as
+		// "cancelled" in their history.
 		prev, err := s.repo.GetActiveSubscription(ctx, sub.ScopeType, sub.ScopeID)
 		if err != nil {
 			return nil, err
@@ -521,6 +441,16 @@ func (s *usagePlanService) CreateSubscription(
 				return nil, err
 			}
 		} else if prev != nil {
+			// A current paid package replaced goes on counting until its
+			// cycle would have ended: the new one's window starts at its
+			// quota window until then, so switching plans hands out no fresh
+			// quota (the replaced package is credited by unused days, not
+			// unused quota). A free one (welcome gift, role package) carries
+			// nothing.
+			if now := s.now(); prev.IsCurrentAt(now) && prev.Plan.SoldOnline() {
+				from, until := prev.UsageCarryAt(now)
+				sub.CycleCarryFrom, sub.CycleCarryUntil = &from, &until
+			}
 			prev.Status = types.UsageSubscriptionCancelled
 			if err := s.repo.UpdateSubscription(ctx, prev); err != nil {
 				return nil, err
@@ -549,8 +479,13 @@ func (s *usagePlanService) UpdateSubscription(
 	// The scope never changes on update; assign a new subscription instead.
 	sub.ScopeType, sub.ScopeID = existing.ScopeType, existing.ScopeID
 	sub.CreatedAt = existing.CreatedAt
+	sub.CycleAnchor, sub.CycleCarryFrom, sub.CycleCarryUntil = existing.CycleAnchor, existing.CycleCarryFrom, existing.CycleCarryUntil
 	if err := s.normalizeSubscription(ctx, sub); err != nil {
 		return nil, err
+	}
+	// an ended or cancelled package brought back restarts its quota cycles
+	if now := s.now(); !existing.IsCurrentAt(now) && !now.Before(existing.StartsAt) && sub.IsCurrentAt(now) {
+		sub.CycleAnchor, sub.CycleCarryFrom, sub.CycleCarryUntil = &now, nil, nil
 	}
 	if sub.Status == types.UsageSubscriptionActive && existing.Status != types.UsageSubscriptionActive {
 		other, err := s.repo.GetActiveSubscription(ctx, sub.ScopeType, sub.ScopeID)

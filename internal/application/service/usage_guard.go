@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,6 +26,9 @@ type usageGuard struct {
 	// reservations hold the questions let through and not yet counted
 	// (reserveQuestion); nil skips them (unit-test guards).
 	reservations *questionReservations
+	// tokenReservations hold the places of turns still running under the
+	// tokens limits (reserveTokens); nil skips them.
+	tokenReservations *questionReservations
 }
 
 // NewUsageGuard creates the guard.
@@ -35,7 +39,7 @@ func NewUsageGuard(
 ) interfaces.UsageGuard {
 	return &usageGuard{
 		plans: plans, counters: counters, settings: settings, now: time.Now,
-		reservations: sharedQuestionReservations,
+		reservations: sharedQuestionReservations, tokenReservations: sharedTokenReservations,
 	}
 }
 
@@ -71,7 +75,14 @@ func (g *usageGuard) CheckTurn(
 	if err != nil {
 		return nil, err
 	}
-	grant := &types.UsageTurnGrant{Features: ent.Features, Release: release}
+	releaseTokens, err := g.reserveTokens(ctx, ent)
+	if err != nil {
+		if release != nil {
+			release()
+		}
+		return nil, err
+	}
+	grant := &types.UsageTurnGrant{Features: ent.Features, Release: release, ReleaseTokens: releaseTokens}
 	if sessionID == "" {
 		return grant, nil
 	}
@@ -84,7 +95,7 @@ func (g *usageGuard) CheckTurn(
 		if capMode == types.SessionCapSoft {
 			session.Soft = true
 		} else {
-			grant.ReleaseReservation()
+			grant.ReleaseAll()
 			metric, limit, used := session.ExhaustedMetric()
 			return nil, apperrors.NewTooManyRequestsError(
 				fmt.Sprintf("session limit reached: %d %s per session", limit, metric)).
@@ -207,7 +218,7 @@ func usageDenial(ctx context.Context, ent *types.UsageEntitlement, userID string
 				fmt.Sprintf("usage limit reached: %d %s per %s", lim.Limit, lim.Metric, lim.Period)).
 				WithDetails(types.UsageDenial{
 					Reason: types.UsageDenialLimit, Metric: lim.Metric, Period: lim.Period,
-					Limit: lim.Limit, Used: lim.Used,
+					Limit: lim.Limit, Used: lim.Used, ResetsAt: lim.ResetsAt,
 				})
 		}
 	}
@@ -216,17 +227,26 @@ func usageDenial(ctx context.Context, ent *types.UsageEntitlement, userID string
 
 // Entitlement looks for the workspace's subscription first, then the
 // person's own. Pool subscriptions are checked against the workspace
-// counters; seat subscriptions and personal ones against the person's.
+// counters; seat subscriptions and personal ones against the person's,
+// except that machine principals of a seat subscription are checked against
+// the workspace counters at seats × the per-seat limits.
 //
 // A SuperAdmin is governed by their own package (the system-admin plan)
 // whatever workspace they are in; one promoted after migration 000140 gets
 // that subscription on the first lookup.
 //
-// A Guest in the public portal is governed by their own package alone: the
-// portal holds no subscription, and one without a package of their own gets
-// a subscription to the guest plan on the first lookup. Outside the portal
-// a guest-plan subscription counts for nothing (a Guest who joined a Tổ chức
-// draws on its package).
+// A Guest in the public portal is governed by their own package alone (the
+// sign-up gift, then what they buy): the portal holds no subscription, and
+// the guest plan is retired, so one whose package ended is refused
+// ("expired") until they renew, and one without any package is refused too.
+// A guest-plan subscription counts for nothing anywhere (a Guest who joined
+// a Tổ chức draws on its package). A member in "Cá nhân" (X-Personal-Space)
+// runs in the portal the same way: their own package only.
+//
+// Inside an organization whose package does not cover the person (none,
+// ended or not started, or a seat package without their seat) their own
+// current package pays, counted in the guest scope like in the portal (one
+// package, one budget; PersonalPackagePays tells the meter).
 func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID string) (*types.UsageEntitlement, error) {
 	now := g.now()
 	realUser := userID != "" && !types.IsSyntheticUserID(userID)
@@ -242,13 +262,11 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 		if !realUser {
 			return nil, nil
 		}
-		// A member in "Cá nhân" has no guest plan: only a package of their
-		// own (bought or sign-up) pays, counted where it is counted inside
-		// an organization (guest scope); none → refused "no package".
-		if types.InPersonalSpace(ctx) {
-			return g.personalEntitlement(ctx, userID, false, now)
-		}
-		return g.personalPlanEntitlement(ctx, userID, types.UsageGuestPlanCode, "Khách", now)
+		// A member in "Cá nhân" (X-Personal-Space) runs here too: only a
+		// package of their own pays, counted in the guest scope as it is
+		// inside an organization that does not cover them; none → refused
+		// "no package" (usageDenial says no_personal_package there).
+		return g.portalEntitlement(ctx, userID, now)
 	}
 	if tenantID != 0 {
 		sub, err := g.plans.GetActiveSubscription(ctx, types.UsageScopeTenant, types.UsageTenantScopeID(tenantID))
@@ -258,6 +276,7 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 		if sub != nil {
 			ent := entitlementFrom(sub, types.UsageScopeTenant, now)
 			countedScope, countedID := types.UsageScopeTenant, types.UsageTenantScopeID(tenantID)
+			limits := sub.EffectiveLimits()
 			if sub.Mode == types.UsageModeSeat {
 				if realUser {
 					has, err := g.plans.HasSeat(ctx, sub.ID, userID)
@@ -268,16 +287,15 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 					countedScope, countedID = types.UsageScopeUser, userID
 				} else {
 					// Machine principals (IM, API keys) have no seat; they draw
-					// on the workspace counters without a per-seat cap.
+					// on the workspace counters, which every member's turn also
+					// feeds, under the per-seat limits times the seats.
 					ent.HasSeat = true
-					countedScope, countedID = "", ""
+					limits = seatPoolLimits(limits, sub.Seats)
 				}
 			}
 			ent.CountedScope = countedScope
-			if countedID != "" {
-				if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), countedScope, countedID, now); err != nil {
-					return nil, err
-				}
+			if err := g.fillLimitStatus(ctx, ent, limits, countedScope, countedID, sub.UsageWindowAt(now), now); err != nil {
+				return nil, err
 			}
 			// A Tổ chức package that does not cover the person — it ended
 			// (or has not started), or it is a seat package and they hold
@@ -336,10 +354,11 @@ func (g *usageGuard) personalEntitlement(
 	ent.HasSeat = true
 	ent.CountedScope = types.UsageScopeUser
 	counterScope := types.UsageScopeGuest
-	if role == types.UsageSystemAdminPlanCode {
+	if systemAdmin || role == types.UsageSystemAdminPlanCode {
+		// a SuperAdmin's turns count in their user scope (never personal-paid)
 		counterScope = types.UsageScopeUser
 	}
-	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), counterScope, userID, now); err != nil {
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), counterScope, userID, sub.UsageWindowAt(now), now); err != nil {
 		return nil, err
 	}
 	return ent, nil
@@ -386,16 +405,14 @@ func portalTenant(ctx context.Context, tenantID uint64) bool {
 	return ok && tenantID != 0 && t.ID == tenantID && t.IsPublicPortal()
 }
 
-// personalPlanEntitlement is a person's own package, creating the
-// subscription to the plan named by planCode when they have none: the
-// system-admin plan for a SuperAdmin, the guest plan for a Guest. Nil when
-// the plan was deleted: a SuperAdmin then falls back to the ordinary lookup,
-// a Guest is refused (no package).
+// personalPlanEntitlement is a SuperAdmin's own package, creating the
+// subscription to the role plan named by planCode (the system-admin plan)
+// when they have none. Nil when the plan was deleted: the SuperAdmin then
+// falls back to the ordinary lookup.
 //
-// A package the person already holds wins (one they bought), except the
-// other role package — a system-admin one kept after losing the SuperAdmin
-// role, a guest one kept after becoming SuperAdmin — which is closed and
-// replaced (a scope holds one active subscription).
+// A package the person already holds wins (one they bought), except another
+// role package — a guest one kept from before the promotion — which is
+// closed and replaced (a scope holds one active subscription).
 func (g *usageGuard) personalPlanEntitlement(
 	ctx context.Context, userID, planCode, note string, now time.Time,
 ) (*types.UsageEntitlement, error) {
@@ -434,31 +451,30 @@ func (g *usageGuard) personalPlanEntitlement(
 			return nil, err
 		}
 	}
-	// A Guest whose bought package ran out still has the guest plan: its
-	// expired subscription stays the scope's one active row (billing renews
-	// it), so the guest plan applies without a subscription of its own.
-	if planCode == types.UsageGuestPlanCode && !sub.IsCurrentAt(now) &&
-		rolePlan(sub.Plan) != types.UsageGuestPlanCode {
-		plan, err := g.planByCode(ctx, planCode)
-		if err != nil {
-			return nil, err
-		}
-		if plan != nil {
-			sub = &types.UsageSubscription{
-				ScopeType: types.UsageScopeUser, ScopeID: userID, PlanID: plan.ID, Plan: plan,
-				Mode: types.UsageModePool, StartsAt: now, Status: types.UsageSubscriptionActive,
-			}
-		}
+	ent := entitlementFrom(sub, types.UsageScopeUser, now)
+	ent.HasSeat = true
+	ent.CountedScope = types.UsageScopeUser
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeUser, userID, sub.UsageWindowAt(now), now); err != nil {
+		return nil, err
+	}
+	return ent, nil
+}
+
+// portalEntitlement is a Guest's own package in the public portal: nil when
+// they hold none or only a (retired) guest-plan or SuperAdmin package, the
+// package as it is otherwise — an ended one reads as expired, so the turn is
+// refused and the web shows "expired" with a renew button. Portal turns are
+// counted apart (guest scope, see personCounterScope); the counted scope the
+// web reads stays "user".
+func (g *usageGuard) portalEntitlement(ctx context.Context, userID string, now time.Time) (*types.UsageEntitlement, error) {
+	sub, err := g.plans.GetActiveSubscription(ctx, types.UsageScopeUser, userID)
+	if err != nil || sub == nil || rolePlan(sub.Plan) != "" {
+		return nil, err
 	}
 	ent := entitlementFrom(sub, types.UsageScopeUser, now)
 	ent.HasSeat = true
 	ent.CountedScope = types.UsageScopeUser
-	// in the public portal the person's turns are counted apart (guest scope)
-	counterScope := types.UsageScopeUser
-	if planCode == types.UsageGuestPlanCode {
-		counterScope = types.UsageScopeGuest
-	}
-	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), counterScope, userID, now); err != nil {
+	if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), types.UsageScopeGuest, userID, sub.UsageWindowAt(now), now); err != nil {
 		return nil, err
 	}
 	return ent, nil
@@ -503,6 +519,21 @@ func (g *usageGuard) planByCode(ctx context.Context, code string) (*types.UsageP
 	return nil, nil
 }
 
+// seatPoolLimits are a seat package's per-seat limits for the whole
+// organization: each times the seats (at least 1); an unlimited one (≤ 0)
+// stays unlimited.
+func seatPoolLimits(limits types.UsageLimits, seats int) types.UsageLimits {
+	n := int64(max(seats, 1))
+	out := make(types.UsageLimits, len(limits))
+	for i, lim := range limits {
+		if lim.Limit > 0 {
+			lim.Limit = mulCapped(lim.Limit, n)
+		}
+		out[i] = lim
+	}
+	return out
+}
+
 func entitlementFrom(sub *types.UsageSubscription, source string, now time.Time) *types.UsageEntitlement {
 	ent := &types.UsageEntitlement{
 		Source:         source,
@@ -530,53 +561,88 @@ func entitlementFrom(sub *types.UsageSubscription, source string, now time.Time)
 }
 
 // fillLimitStatus reads the counters of one scope and marks each limit
-// with its consumption.
+// with its consumption; month limits over window (the subscription's quota
+// cycle, see types.UsageSubscription.UsageWindowAt).
 func (g *usageGuard) fillLimitStatus(
 	ctx context.Context, ent *types.UsageEntitlement, limits types.UsageLimits,
-	scopeType, scopeID string, now time.Time,
+	scopeType, scopeID string, window types.UsageCycleWindow, now time.Time,
 ) error {
-	statuses, err := g.limitStatus(ctx, limits, scopeType, scopeID, now)
+	statuses, err := g.limitStatus(ctx, limits, scopeType, scopeID, window, now)
 	if err != nil {
 		return err
 	}
 	ent.Limits = statuses
 	ent.CounterScopeType, ent.CounterScopeID = scopeType, scopeID
+	ent.CycleWindow = window
 	return nil
 }
 
-// limitStatus is shared with the admin views.
+// limitStatus reads one scope's counters for limits: a day limit against
+// today's row, a month limit against the sum of the day rows (the ground
+// truth) of window, the calendar month when window is unset. Shared with
+// the admin views.
 func (g *usageGuard) limitStatus(
-	ctx context.Context, limits types.UsageLimits, scopeType, scopeID string, now time.Time,
+	ctx context.Context, limits types.UsageLimits, scopeType, scopeID string,
+	window types.UsageCycleWindow, now time.Time,
 ) ([]types.UsageLimitStatus, error) {
-	out := make([]types.UsageLimitStatus, 0, len(limits))
 	if len(limits) == 0 {
-		return out, nil
+		return []types.UsageLimitStatus{}, nil
 	}
-	keys := types.UsagePeriodKeysAt(now)
-	rows, err := g.counters.Get(ctx, scopeType, scopeID, []string{keys.Day, keys.Month})
-	if err != nil {
-		return nil, err
+	if window.Start.IsZero() {
+		window = types.UsageCalendarMonthAt(now)
 	}
-	return limitStatusFrom(limits, rows, now), nil
+	today := types.UsagePeriodKeysAt(now).Day
+	var monthMetrics []string
+	readDay := false
+	for _, lim := range limits {
+		if lim.Period != types.UsagePeriodMonth {
+			readDay = true
+		} else if !slices.Contains(monthMetrics, lim.Metric) {
+			monthMetrics = append(monthMetrics, lim.Metric)
+		}
+	}
+	dayUsed := map[string]int64{}
+	if readDay {
+		rows, err := g.counters.Get(ctx, scopeType, scopeID, []string{today})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.PeriodKey == today {
+				dayUsed[row.Metric] = row.Value
+			}
+		}
+	}
+	monthUsed := map[string]int64{}
+	if len(monthMetrics) > 0 {
+		sums, err := g.counters.SumDays(ctx, scopeType, scopeID, monthMetrics,
+			types.UsagePeriodKeysAt(window.Start).Day, today)
+		if err != nil {
+			return nil, err
+		}
+		if sums != nil {
+			monthUsed = sums
+		}
+	}
+	return limitStatusFrom(limits, dayUsed, monthUsed, window, now), nil
 }
 
-// limitStatusFrom is limitStatus over counter rows already read (one scope's
-// rows; others are ignored by the caller).
-func limitStatusFrom(limits types.UsageLimits, rows []*types.UsageCounter, now time.Time) []types.UsageLimitStatus {
+// limitStatusFrom marks limits with what was used: dayUsed today's figures,
+// monthUsed window's, per metric.
+func limitStatusFrom(
+	limits types.UsageLimits, dayUsed, monthUsed map[string]int64, window types.UsageCycleWindow, now time.Time,
+) []types.UsageLimitStatus {
 	out := make([]types.UsageLimitStatus, 0, len(limits))
-	keys := types.UsagePeriodKeysAt(now)
-	used := make(map[[2]string]int64, len(rows))
-	for _, row := range rows {
-		used[[2]string{row.Metric, row.PeriodKey}] = row.Value
-	}
+	day := types.UsageDayAt(now)
 	for _, lim := range limits {
-		periodKey := keys.Day
+		span, used := day, dayUsed[lim.Metric]
 		if lim.Period == types.UsagePeriodMonth {
-			periodKey = keys.Month
+			span, used = window, monthUsed[lim.Metric]
 		}
+		start, resets := span.Start, span.End
 		st := types.UsageLimitStatus{
-			Metric: lim.Metric, Period: lim.Period, PeriodKey: periodKey,
-			Limit: lim.Limit, Used: used[[2]string{lim.Metric, periodKey}],
+			Metric: lim.Metric, Period: lim.Period, PeriodKey: types.UsagePeriodKeysAt(start).Day,
+			Limit: lim.Limit, Used: used, PeriodStart: &start, ResetsAt: &resets,
 		}
 		if lim.Limit > 0 {
 			st.Remaining = lim.Limit - st.Used

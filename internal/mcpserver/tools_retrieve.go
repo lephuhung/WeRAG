@@ -25,6 +25,7 @@ func listKnowledgeBasesTool() mcp.Tool {
 			"and which retrieval modes (semantic, keyword, wiki) each supports. Call this first to learn what is in "+
 			"scope; other tools accept either the id or the exact name."),
 		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -42,6 +43,7 @@ func searchKnowledgeTool() mcp.Tool {
 			mcp.Description("Optional knowledge base ids or names to restrict the search; defaults to every "+
 				"knowledge base in scope")),
 		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -57,6 +59,7 @@ func grepChunksTool() mcp.Tool {
 		mcp.WithArray("knowledge_base_ids", mcp.WithStringItems(),
 			mcp.Description("Optional knowledge base ids or names to restrict the search")),
 		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -69,6 +72,7 @@ func listDocumentsTool() mcp.Tool {
 		mcp.WithNumber("page", mcp.Description("1-based page number, default 1")),
 		mcp.WithNumber("page_size", mcp.Description("Documents per page, default 20, max 100")),
 		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -83,6 +87,7 @@ func readDocumentTool() mcp.Tool {
 		mcp.WithNumber("limit", mcp.Description("Number of chunks to return, default 20, max 100")),
 		mcp.WithString("query", mcp.Description("Optional case-insensitive phrase to find inside the document")),
 		mcp.WithReadOnlyHintAnnotation(true),
+		mcp.WithDestructiveHintAnnotation(false),
 	)
 }
 
@@ -166,8 +171,13 @@ func (s *Server) runSearchKnowledgeWithFilter(
 	tool := tools.NewSearchKnowledgeTool(
 		s.kbService, s.knowledgeService, s.chunkService, searchTargetsFor(kbs), nil, s.cfg,
 	).WithAbbreviationService(s.abbreviationService)
+	if s.legalCatalogService != nil {
+		tool.WithNamedLegalOnly(s.legalCatalogService)
+	}
 	if pattern != nil {
 		tool.WithPatternFilter(pattern)
+		// the numbers the pattern names, which the keyword terms split up
+		tool.WithNamedLegalSource(strings.ReplaceAll(pattern.String(), `\`, ""))
 	}
 	callArgs := map[string]any{
 		"query":              query,

@@ -124,7 +124,10 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// One request's access-log line leaves its body out (a secret in it, e.g.
 	// the billing webhook secret). It is a gin key read by the logger
 	// middleware for that request; detached work writes no access log.
-	LogOmitRequestBodyContextKey:         false,
+	LogOmitRequestBodyContextKey: false,
+	// The same for the response body of one request (a refund's bank
+	// account and messages).
+	LogOmitResponseBodyContextKey:        false,
 	LLMPromptPrefixFingerprintContextKey: false,
 	// Who is authoring one wiki page write. Absent deliberately means the wiki
 	// ingest pipeline, which is what detached work should look like; an
@@ -141,6 +144,8 @@ var contextCloneAcrossDetach = map[ContextKey]bool{
 	// The authenticated MCP endpoint. Read only by the MCP tool handlers on
 	// the request context that authenticated it.
 	MCPEndpointContextKey: false,
+	// The personal MCP token of the call; same scope as the endpoint above.
+	MCPUserTokenContextKey: false,
 	// The passage the user highlighted in the document editor this turn.
 	// The agent run may be detached from the request; rewrite_paragraphs
 	// reads the selection inside it to edit only the highlighted passage,

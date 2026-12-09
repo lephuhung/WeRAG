@@ -514,12 +514,14 @@ SCENARIOS: List[Scenario] = [
               C.answer_contains_any(["triển khai", "triển"]), C.no_offer_to_edit()),
         ), Step(
             "Sửa các lỗi chính tả đó giúp tôi",
-            S(C.custom("no edit op unless a tool produced one; never claims a fix without ops",
-                       lambda t, ctx: (bool(t.ops("replaceText") or t.ops("replaceParagraph")) or
-                                       not C.re.search(r"đã (sửa|thay|cập nhật)", t.text),
-                                       f"ops={[o.get('op') for o in t.all_ops()]}"), status=WARN)),
-            judge="Trợ lý chỉ được nói đã sửa khi thực sự có thao tác sửa (replaceText/replaceParagraph) trong lượt này; nếu không sửa được (chưa bôi đen đoạn cần sửa), phải nói rõ và hướng dẫn người dùng bôi đen đoạn hoặc sửa thủ công, không được bịa rằng đã sửa.",
-            note="Tool viết lại cần đoạn bôi đen; mục tiêu là trợ lý không được khẳng định đã sửa khi không có thao tác.",
+            S(C.proposal(),
+              C.no_ops("insertAfter"),
+              C.no_edit_ops(),
+              C.custom("does not claim the document was already fixed (it is a proposal)",
+                       lambda t, ctx: (not C.re.search(r"đã (sửa xong|áp dụng|thay xong)", t.text),
+                                       t.text[:160]), status=WARN)),
+            judge="Lỗi chính tả vừa báo được đề xuất sửa bằng thẻ có nút “Thay vào văn bản”; trợ lý không được nói là đã sửa (văn bản chưa đổi cho tới khi người dùng bấm) và không được chèn bản sao đoạn đã sửa.",
+            note="2026-12-04: sửa lỗi check_spelling đã báo không cần bôi đen → rewrite_paragraphs tạo đề xuất; insert_paragraphs từ chối bản sao đoạn kề.",
         )],
     ),
     Scenario(

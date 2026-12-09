@@ -31,7 +31,14 @@ export interface LegalDraft {
   attachment_id: string;
   workspace_id: string;
   /** What a legal feed said about a scan it pushed (null for vbpl.vn). */
-  source_meta?: { source?: string; source_url?: string; source_doc_id?: string; file_name?: string } | null;
+  source_meta?: {
+    source?: string;
+    source_url?: string;
+    source_doc_id?: string;
+    file_name?: string;
+    /** What the feed asks the reviewer to check (why its reading was held). */
+    review_note?: string;
+  } | null;
   /** The last structure report, when one was made. */
   structure?: LegalDraftStructure | null;
   approved_knowledge_id: string;
@@ -39,6 +46,9 @@ export interface LegalDraft {
   created_by: string;
   reviewed_by: string;
   approved_by: string;
+  /** Names of reviewed_by / approved_by (username, else email); "" when the id is no user. */
+  reviewed_by_name?: string;
+  approved_by_name?: string;
   approved_at: string | null;
   created_at: string;
   updated_at: string;
@@ -96,7 +106,12 @@ export type LegalDraftWarningCode =
   | "heading_without_title"
   | "subdivision_rejected"
   | "page_marker"
-  | "ocr_suspect";
+  | "ocr_suspect"
+  | "identity_number_mismatch"
+  | "identity_number_later"
+  | "identity_number_missing"
+  | "identity_date_mismatch"
+  | "identity_date_missing";
 
 export interface LegalDraftWarning {
   code: LegalDraftWarningCode | string;
@@ -120,6 +135,43 @@ export interface LegalDraftStructure {
   warnings: LegalDraftWarning[] | null;
   blocking: number;
   ready_to_approve: boolean;
+  /** The số hiệu / date the draft's header prints against its catalogue
+   * row (absent without a catalogue row). */
+  identity?: LegalDraftIdentity | null;
+  /** Blocking warnings an identity choice on approval settles: when equal
+   * to `blocking`, only that choice is missing. */
+  identity_blocking?: number;
+}
+
+/** What the draft's header prints against the catalogue row. Dates are
+ * YYYY-MM-DD; paragraphs -1 when not found. */
+export interface LegalDraftIdentity {
+  text_number: string;
+  text_number_paragraph: number;
+  text_date: string;
+  text_date_paragraph: number;
+  catalogue_id: string;
+  catalogue_number: string;
+  catalogue_date: string;
+  number_mismatch: boolean;
+  date_mismatch: boolean;
+  /** No "Số …" line in the header (blocking; "keep" settles it). */
+  number_missing?: boolean;
+  /** A legal feed's row (not vbpl.vn): the reviewer may correct it. */
+  can_fix_catalogue: boolean;
+}
+
+/** How approval settles a header that disagrees with the catalogue:
+ * correct the catalogue to the text (feed rows), or keep both. */
+export type LegalDraftIdentityChoice = "fix_catalogue" | "keep";
+
+/** Whether "Duyệt và nạp" can be pressed: the structure check passed, or
+ * only the identity choice (made in the dialog) is missing. */
+export function approvableStructure(s: LegalDraftStructure | null | undefined): boolean {
+  if (!s) return false;
+  if (s.ready_to_approve) return true;
+  const idBlocking = s.identity_blocking ?? 0;
+  return idBlocking > 0 && s.blocking === idBlocking;
 }
 
 export interface LegalDraftOpenResult {
@@ -197,11 +249,29 @@ export function legalDraftStructure(id: string): Promise<Envelope<LegalDraftStru
 
 /** Converts the draft to HTML and ingests it into the knowledge base. 400
  * (with the reasons) when the structure check does not pass. */
+/** The identity choice with the header values it was made on (the server
+ * refuses it when the text now prints others). */
+export interface LegalDraftIdentityDecision {
+  choice: LegalDraftIdentityChoice;
+  expectedNumber: string;
+  expectedDate: string;
+}
+
 export function approveLegalDraft(
   id: string,
   knowledgeBaseId: string,
+  identity?: LegalDraftIdentityDecision,
 ): Promise<Envelope<LegalDraftApproveResult>> {
-  return apiPost(`${draftPath(id)}/approve`, { knowledge_base_id: knowledgeBaseId }, { timeoutMs: 300_000 });
+  return apiPost(
+    `${draftPath(id)}/approve`,
+    {
+      knowledge_base_id: knowledgeBaseId,
+      ...(identity
+        ? { identity: identity.choice, expected_number: identity.expectedNumber, expected_date: identity.expectedDate }
+        : {}),
+    },
+    { timeoutMs: 300_000 },
+  );
 }
 
 /** Discards a draft (409 once it is approved). */

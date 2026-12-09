@@ -276,6 +276,8 @@ type LegalSyncMonitor struct {
 	// invariants is the daily data check (Invariants), built once
 	invariantsOnce sync.Once
 	invariants     *LegalInvariants
+	// rebuildHooks tells the Telegram bot about image rebuild jobs
+	rebuildHooks imageRebuildHooks
 }
 
 // NewLegalSyncMonitor creates the monitor.
@@ -338,7 +340,13 @@ func (m *LegalSyncMonitor) workers(ctx context.Context, now time.Time) ([]LegalS
 			st.StaleAfterHours, st.LongRunHours = int(sched.staleAfter/time.Hour), int(sched.longRun/time.Hour)
 			st.Health, st.Reasons = sched.health(last, st.LastFinished, lastOK, now)
 			if w.name == types.LegalSyncWorkerVBPL {
-				legalSyncJudgeImage(&st, last)
+				rebuilt := 0
+				if last != nil {
+					if rebuilt, err = m.vbplRebuiltRevision(ctx, last.StartedAt); err != nil {
+						return nil, err
+					}
+				}
+				legalSyncJudgeImage(&st, last, rebuilt)
 			}
 		} else {
 			st.IntervalSeconds = int(w.interval / time.Second)
@@ -409,15 +417,18 @@ func (sc legalSyncSchedule) health(last, lastFinished, lastOK *types.LegalSyncRu
 // newest run carries an importer_revision below the backend's, or none. The
 // importer stamps the run when it opens it (-run-start) and again at the
 // import, so the newest run, running or not, names the image now deployed:
-// a rebuilt image clears the problem when its first run starts.
-func legalSyncJudgeImage(st *LegalSyncWorkerStatus, last *types.LegalSyncRun) {
+// a rebuilt image clears the problem when its first run starts, or at once
+// when it was rebuilt from the Telegram alert: rebuilt is the importer
+// revision of the newest successful vbpl-sync rebuild finished after the
+// newest run started (0 when none).
+func legalSyncJudgeImage(st *LegalSyncWorkerStatus, last *types.LegalSyncRun, rebuilt int) {
 	st.SourceRevision = legalcatalog.ImporterRevision
 	if last == nil {
 		return
 	}
 	st.ImporterRevision = legalRunInt(last, "importer_revision")
 	st.ImageCommit = legalRunString(last, "image_commit")
-	if st.ImporterRevision >= legalcatalog.ImporterRevision {
+	if st.ImporterRevision >= legalcatalog.ImporterRevision || rebuilt >= legalcatalog.ImporterRevision {
 		return
 	}
 	st.Reasons = append(st.Reasons, LegalSyncReasonImageStale)

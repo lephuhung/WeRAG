@@ -27,10 +27,10 @@ func (r *queueRepo) Get(_ context.Context, id string) (*types.LegalDocumentReque
 	return r.rows[id], nil
 }
 
-func (r *queueRepo) List(_ context.Context, status string, _, _ int) ([]*types.LegalDocumentRequest, int64, error) {
+func (r *queueRepo) List(_ context.Context, status, docType string, _, _ int) ([]*types.LegalDocumentRequest, int64, error) {
 	var out []*types.LegalDocumentRequest
 	for _, row := range r.rows {
-		if status == "" || row.Status == status {
+		if (status == "" || row.Status == status) && (docType == "" || row.DocType == docType) {
 			out = append(out, row)
 		}
 	}
@@ -43,6 +43,20 @@ func (r *queueRepo) CountRequesters(_ context.Context, ids []string) (map[string
 		if n := r.requesters[id]; n > 0 {
 			out[id] = n
 		}
+	}
+	return out, nil
+}
+
+func (r *queueRepo) CountByDocType(_ context.Context, status string) ([]types.LegalRequestTypeCount, error) {
+	n := map[string]int64{}
+	for _, row := range r.rows {
+		if (status == "" || row.Status == status) && row.DocType != "" {
+			n[row.DocType]++
+		}
+	}
+	out := []types.LegalRequestTypeCount{}
+	for t, c := range n {
+		out = append(out, types.LegalRequestTypeCount{DocType: t, Count: c})
 	}
 	return out, nil
 }
@@ -133,12 +147,18 @@ func TestLegalRequestServiceQueue(t *testing.T) {
 	svc := NewLegalRequestService(repo, queueCatalog{}, nil, nil, nil)
 	ctx := context.Background()
 
-	items, total, counts, err := svc.List(ctx, "all", 0, 50)
-	if err != nil || total != 2 || counts["requested"] != 2 {
-		t.Fatalf("list: %v %d %v", err, total, counts)
+	page, err := svc.List(ctx, "all", "", 0, 50)
+	if err != nil || page.Total != 2 || page.Counts["requested"] != 2 {
+		t.Fatalf("list: %v %+v", err, page)
+	}
+	if len(page.TypeCounts) != 1 || page.TypeCounts[0] != (types.LegalRequestTypeCount{DocType: "Quyết định", Count: 1}) {
+		t.Fatalf("type counts = %+v", page.TypeCounts)
+	}
+	if typed, err := svc.List(ctx, "requested", " Quyết định ", 0, 50); err != nil || typed.Total != 1 || typed.Items[0].ID != "r2" {
+		t.Fatalf("doc type filter: %v %+v", err, typed)
 	}
 	byID := map[string]*types.LegalRequestItem{}
-	for _, it := range items {
+	for _, it := range page.Items {
 		byID[it.ID] = it
 	}
 	if d := byID["r1"].Document; d == nil || d.URL != "https://vbpl.vn/van-ban/chi-tiet/155366" || d.IssuedOn != "2022-08-15" ||
@@ -148,7 +168,7 @@ func TestLegalRequestServiceQueue(t *testing.T) {
 	if byID["r2"].Document != nil || byID["r2"].SuggestedKBID != "kb-qd" {
 		t.Fatalf("r2 = %+v", byID["r2"])
 	}
-	if _, _, _, err := svc.List(ctx, "bogus", 0, 10); httpStatus(err) != http.StatusBadRequest {
+	if _, err := svc.List(ctx, "bogus", "", 0, 10); httpStatus(err) != http.StatusBadRequest {
 		t.Fatalf("bad status: %v", err)
 	}
 

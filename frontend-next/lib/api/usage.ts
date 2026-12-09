@@ -32,6 +32,12 @@ export interface UsagePeriodTotals {
    * only: it is the operator's spend, not the tenant's consumption.
    */
   cost_micro_vnd?: number;
+  /** Personal MCP calls (outside agents): the share of `tokens` they were
+   * charged (data × mcp_token_multiplier), the raw size of what they
+   * returned, and how many there were. */
+  mcp_charged_tokens?: number;
+  mcp_data_tokens?: number;
+  mcp_calls?: number;
 }
 
 /** Every workspace summed — mirrors types.UsageStats. */
@@ -61,7 +67,13 @@ export interface UsageLimit {
 }
 
 export interface UsageLimitStatus extends UsageLimit {
+  /** YYYY-MM-DD: today for a day limit, the quota cycle's first day for a month limit. */
   period_key: string;
+  /** When the counted period started: a month limit counts per quota cycle
+   * from the purchase date, not per calendar month. */
+  period_start?: string;
+  /** When the limit counts again (cycle end; next Vietnam midnight for a day limit). */
+  resets_at?: string;
   used: number;
   remaining: number;
   exhausted: boolean;
@@ -84,6 +96,8 @@ export interface UsageEntitlement {
   not_started?: boolean;
   starts_at?: string | null;
   limits: UsageLimitStatus[];
+  /** The plan's known feature keys (per-turn/session caps, MCP daily cap). */
+  features?: PlanCaps;
   /** The Tổ chức package that lapsed while the caller's own package stands in. */
   lapsed_tenant?: { subscription_id: string; plan_id: string; plan_name: string; ends_at?: string | null; not_started?: boolean } | null;
 }
@@ -96,6 +110,8 @@ export interface UsageSummary {
   tenant?: UsageScopeSummary;
   enforced: boolean;
   entitlement?: UsageEntitlement | null;
+  /** mcp.token_multiplier: a personal MCP call is charged its data tokens × this. */
+  mcp_token_multiplier?: number;
 }
 
 /** GET /api/v1/me/usage */
@@ -306,9 +322,6 @@ export interface UsageSubscriptionView extends UsageSubscription {
   not_started?: boolean;
   limit_status: UsageLimitStatus[];
   seats_used: number;
-  /* A Guest's guest plan before their first question: no row yet (id is
-   * empty), created by the usage guard on that turn. */
-  implicit?: boolean;
 }
 
 export interface UsageTenantOverview {
@@ -576,6 +589,8 @@ export interface UsageOrder {
   subtotal_vnd: number;
   promo_code: string;
   discount_vnd: number;
+  /** Paid from the buyer's referral reward balance (số dư thưởng). */
+  reward_vnd?: number;
   total_vnd: number;
   status: UsageOrderStatus;
   payment_method: string;
@@ -679,6 +694,8 @@ export interface UsageQuoteRequest {
   confirm_duplicate?: boolean;
   /** The buyer wants a VAT invoice with these details. */
   invoice?: InvoiceDetails;
+  /** Pay part of the order from the caller's referral reward balance. */
+  use_reward?: boolean;
 }
 
 /** Mirrors types.UsageCreditLine: unused paid days of the replaced package
@@ -730,6 +747,11 @@ export interface UsageQuote {
   promo_name: string;
   promo_error: string;
   discount_vnd: number;
+  /** Taken from the reward balance (use_reward), and the caller's spendable
+   * balance / the most this order may take from it. */
+  reward_vnd?: number;
+  reward_balance_vnd?: number;
+  reward_max_vnd?: number;
   total_vnd: number;
   kind?: UsageOrderKind;
   target_subscription_id?: string;
@@ -1002,6 +1024,7 @@ export function billingErrorKey(reason: string | undefined): string | null {
     case "payment_received":
     case "plan_not_sold":
     case "plan_order_pending":
+    case "reward_insufficient":
     case "seats_none":
     case "seats_order_pending":
     case "subscription_changed":

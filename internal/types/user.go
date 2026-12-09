@@ -132,6 +132,22 @@ type User struct {
 	// JSON array of bcrypt hashes of the one-time recovery codes minted
 	// when 2FA was enabled. Empty when no codes are minted or all used.
 	TwoFactorRecoveryCodes string `json:"-" gorm:"type:text;not null;default:''"`
+	// EmailVerifiedAt is when the user proved the address (activation link
+	// or password reset by mail). nil = not yet; Login refuses the account
+	// while auth.email_verification_required is on (migration 000205).
+	EmailVerifiedAt *time.Time `json:"email_verified_at"`
+	// TermsAcceptedAt / TermsVersion record the consent given at sign-up
+	// to the terms of use and the privacy policy (TermsVersion names the
+	// version of those pages). nil/"" for accounts made by an
+	// administrator, through OIDC, or before migration 000209.
+	TermsAcceptedAt *time.Time `json:"terms_accepted_at"`
+	TermsVersion    string     `json:"terms_version"    gorm:"type:varchar(32);not null;default:''"`
+	// LastLoginAt is the last successful sign-in (password incl. the
+	// two-factor step, OIDC, device login, register-by-invite); a token
+	// refresh does not move it. nil = never (migration 000210). Written only
+	// by UserRepository.RecordLogin, never by UpdateUser; shown to
+	// SuperAdmin only, so it stays out of the JSON of the user object.
+	LastLoginAt *time.Time `json:"-"`
 	// Creation time of the user
 	CreatedAt time.Time `json:"created_at"`
 	// Last updated time of the user
@@ -157,6 +173,16 @@ type AuthToken struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	// Whether the token is revoked
 	IsRevoked bool `json:"is_revoked" gorm:"default:false"`
+	// SessionID groups the token pairs of one sign-in: the pair a login
+	// mints and every pair its refreshes make share it (migration 000207;
+	// "" on older rows, whose session is the row itself — SessionKey).
+	SessionID string `json:"session_id" gorm:"type:varchar(36);not null;default:'';index"`
+	// UserAgent / IPAddress: the device of the request that minted the row.
+	UserAgent string `json:"user_agent" gorm:"type:varchar(512);not null;default:''"`
+	IPAddress string `json:"ip_address" gorm:"type:varchar(64);not null;default:''"`
+	// LastUsedAt: last refresh (refresh rows) or last request, at most every
+	// few minutes (access rows); nil when never used since it was minted.
+	LastUsedAt *time.Time `json:"last_used_at"`
 	// Creation time of the token
 	CreatedAt time.Time `json:"created_at"`
 	// Last updated time of the token
@@ -222,6 +248,17 @@ type RegisterRequest struct {
 	Username string `json:"username" binding:"required,min=2,max=50"`
 	Email    string `json:"email"    binding:"required,email"`
 	Password string `json:"password" binding:"required,min=6"`
+	// AcceptTerms is the sign-up consent checkbox; the public sign-up and
+	// register-by-invite refuse the request without it. When true the
+	// account records the time and TermsVersion.
+	AcceptTerms bool `json:"accept_terms"`
+	// EmailVerified marks the address as already proven (an administrator
+	// typed it, an OIDC provider vouched for it, or verification is off).
+	// Never read from the request body: the public sign-up decides it.
+	EmailVerified bool `json:"-"`
+	// ReferralCode (optional): the referral code of the link the person
+	// came by. An unknown, own or disabled code never fails the sign-up.
+	ReferralCode string `json:"referral_code" binding:"omitempty,max=32"`
 }
 
 // AdminCreateUserRequest is the payload for a SystemAdmin provisioning a
@@ -244,8 +281,12 @@ type LoginResponse struct {
 	// account has 2FA enabled and no/invalid code was supplied. The
 	// frontend must prompt for a 6-digit code and retry with
 	// two_factor_code set. No tokens are issued in that response.
-	TwoFactorRequired bool  `json:"two_factor_required,omitempty"`
-	User              *User `json:"user,omitempty"`
+	TwoFactorRequired bool `json:"two_factor_required,omitempty"`
+	// EmailVerificationRequired is true when the credentials were correct
+	// but the address of the account has not been confirmed yet (the
+	// activation mail). No tokens are issued; the client offers a resend.
+	EmailVerificationRequired bool  `json:"email_verification_required,omitempty"`
+	User                      *User `json:"user,omitempty"`
 	// ActiveTenant is the organization whose ID is encoded in the issued JWT;
 	// future requests are scoped to it until the client calls /auth/switch-tenant.
 	// Defaults to the user's home organization on a fresh login.
@@ -268,6 +309,9 @@ type RegisterResponse struct {
 	Message string  `json:"message,omitempty"`
 	User    *User   `json:"user,omitempty"`
 	Tenant  *Tenant `json:"tenant,omitempty"`
+	// EmailVerificationRequired: an activation mail was sent and the account
+	// cannot sign in before the link in it is opened.
+	EmailVerificationRequired bool `json:"email_verification_required,omitempty"`
 }
 
 // UserInfo represents user information for API responses

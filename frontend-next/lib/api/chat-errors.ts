@@ -31,6 +31,7 @@ export type ChatErrorKey =
   | "chat.err.usage.notStarted"
   | "chat.err.usage.noSeat"
   | "chat.err.usage.limit"
+  | "chat.err.usage.limitReserved"
   | "chat.err.usage.sessionLimit"
   | "chat.err.unauthorized"
   | "chat.err.forbidden"
@@ -73,7 +74,14 @@ export class ChatStreamError extends Error {
 }
 
 /** details of a limit_exhausted refusal: which limit, and how much of it. */
-export type UsageLimitDetails = { metric: string; period: string; limit: number; used: number };
+export type UsageLimitDetails = {
+  metric: string;
+  period: string;
+  limit: number;
+  used: number;
+  /** when the limit counts again (ISO time; the quota cycle's end for a month limit) */
+  resetsAt?: string;
+};
 /** details of a 2104 refusal whose add-on right ended. */
 export type AddonEndedDetails = { name: string; endsAt: string };
 
@@ -100,7 +108,7 @@ export function parseErrorEnvelope(body: string): ErrorEnvelope {
       const e = p.error as { code?: unknown; message?: unknown; details?: unknown };
       const details =
         e.details && typeof e.details === "object"
-          ? (e.details as { reason?: unknown; starts_at?: unknown; metric?: unknown; period?: unknown; limit?: unknown; used?: unknown; agent_name?: unknown; ends_at?: unknown })
+          ? (e.details as { reason?: unknown; starts_at?: unknown; metric?: unknown; period?: unknown; limit?: unknown; used?: unknown; agent_name?: unknown; ends_at?: unknown; resets_at?: unknown })
           : null;
       const out: ErrorEnvelope = {
         code: typeof e.code === "number" ? e.code : undefined,
@@ -115,6 +123,7 @@ export function parseErrorEnvelope(body: string): ErrorEnvelope {
       }
       if (out.reason === "limit_exhausted" && typeof details?.metric === "string" && typeof details.period === "string" && typeof details.limit === "number") {
         out.usage = { metric: details.metric, period: details.period, limit: details.limit, used: typeof details.used === "number" ? details.used : details.limit };
+        if (typeof details.resets_at === "string" && details.resets_at) out.usage.resetsAt = details.resets_at;
       }
       if (out.reason === "addon_expired" && typeof details?.ends_at === "string") {
         out.addon = { name: typeof details.agent_name === "string" ? details.agent_name : "", endsAt: details.ends_at };
@@ -138,6 +147,7 @@ const USAGE_REASON_KEYS: Record<string, ChatErrorKey> = {
   not_started: "chat.err.usage.notStarted",
   no_seat: "chat.err.usage.noSeat",
   limit_exhausted: "chat.err.usage.limit",
+  limit_reserved: "chat.err.usage.limitReserved",
   session_limit: "chat.err.usage.sessionLimit",
 };
 
@@ -221,22 +231,18 @@ export type ChatErrorTextKey =
   | "chat.err.agentAddonExpiredBuy";
 
 /** The text key for a chat error key as this account reads it. A guest has
- * no organization admin to contact: its usage refusals get their own texts
- * (allowance used up; chat not available for the account).
- * Members keep the usage texts as they are. */
+ * no organization admin to contact and buys their own package: no package or
+ * an expired one reads "buy / renew", the allowance used up its own text, a
+ * package bought ahead the "not started" text, anything else "chat not
+ * available for the account". Members keep the usage texts as they are. */
 export function chatErrorTextKey(key: ChatErrorKey, isGuest: boolean): ChatErrorTextKey;
 export function chatErrorTextKey(key: ChatErrorKey | null, isGuest: boolean): ChatErrorTextKey | null;
 export function chatErrorTextKey(key: ChatErrorKey | null, isGuest: boolean): ChatErrorTextKey | null {
   if (!isGuest || !key) return key;
   if (key === "chat.err.usage.limit") return "chat.err.guest.usageLimit";
-  if (
-    key === "chat.err.usage.noSubscription" ||
-    key === "chat.err.usage.expired" ||
-    key === "chat.err.usage.notStarted" ||
-    key === "chat.err.usage.noSeat"
-  ) {
-    return "chat.err.guest.unavailable";
-  }
+  if (key === "chat.err.usage.noSubscription") return "chat.err.usage.noSubscriptionSelf";
+  if (key === "chat.err.usage.expired") return "chat.err.usage.expiredBuy";
+  if (key === "chat.err.usage.noSeat") return "chat.err.guest.unavailable";
   return key;
 }
 
@@ -307,11 +313,18 @@ export function chatErrorText(
   const textKey = chatErrorTextKey(key, isGuest);
   const stream = err instanceof ChatStreamError ? err : null;
   const env = stream ?? (err instanceof ApiError ? parseErrorEnvelope(JSON.stringify(err.payload ?? {})) : null);
-  // a guest's own (personal) package: they buy it themselves, as the banner says
-  if (textKey === "chat.err.guest.usageLimit") return { key: textKey, action: "billing" };
-  // a guest's other refusals have their own texts; an add-on of their own
-  // package that ran out reads as for anyone buying for themselves
-  if (isGuest && textKey !== "chat.err.agentUnavailable") return { key: textKey };
+  // a guest's own (personal) package: they buy or renew it themselves, as
+  // the banner says
+  if (
+    isGuest &&
+    (textKey === "chat.err.guest.usageLimit" || textKey === "chat.err.usage.noSubscriptionSelf" || textKey === "chat.err.usage.expiredBuy")
+  ) {
+    return { key: textKey, action: "billing" };
+  }
+  // a guest's other refusals keep their texts; a package bought ahead names
+  // its start, and an add-on of their own package that ran out reads as for
+  // anyone buying for themselves
+  if (isGuest && textKey !== "chat.err.agentUnavailable" && textKey !== "chat.err.usage.notStarted") return { key: textKey };
   const self = isGuest || !viewer.hasTenant;
   const canBuy = self || !!viewer.isTenantAdmin;
   switch (textKey) {
@@ -329,7 +342,9 @@ export function chatErrorText(
       return viewer.isTenantAdmin ? { key: "chat.err.usage.noSeatAdmin", action: "seats" } : { key: textKey };
     case "chat.err.usage.limit": {
       const u = env?.usage;
-      const date = u ? limitResetDate(u.period, now) : "";
+      // a month limit counts per quota cycle: older payloads without
+      // resets_at fall back to the calendar
+      const date = !u ? "" : u.resetsAt ? formatDate(u.resetsAt) : limitResetDate(u.period, now);
       if (u && date && u.limit > 0) {
         return {
           key: canBuy ? "chat.err.usage.limitDetailBuy" : "chat.err.usage.limitDetail",

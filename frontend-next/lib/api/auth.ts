@@ -2,7 +2,7 @@
  * i18n `t()` fallbacks are replaced with plain strings — callers should map
  * ApiError.message through useT() where a localized string is wanted.
  */
-import { apiGet, apiPost, apiPut, apiUpload } from "@/lib/api-client";
+import { apiDel, apiGet, apiPost, apiPut, apiUpload } from "@/lib/api-client";
 
 // ---- request/response types ----------------------------------------------
 
@@ -74,6 +74,10 @@ export interface RegisterRequest {
   username: string;
   email: string;
   password: string;
+  /* consent to the terms and the privacy policy (required by the backend) */
+  accept_terms: boolean;
+  /* optional referral code (an unknown one never fails the sign-up) */
+  referral_code?: string;
 }
 
 export interface RegisterResponse {
@@ -261,6 +265,8 @@ export interface RegisterByInviteRequest {
   email: string;
   username: string;
   password: string;
+  accept_terms: boolean;
+  referral_code?: string;
 }
 
 export type CurrentUserResponse = {
@@ -457,6 +463,32 @@ export async function changePassword(
   }
 }
 
+/* Sign-in sessions (devices) of the caller: GET /auth/sessions lists the
+ * live ones, the current first; the others can be signed out one by one or
+ * all at once. These throw ApiError (callers show userErrorMessage). */
+export interface AuthSession {
+  id: string;
+  user_agent: string;
+  ip_address: string;
+  created_at: string;
+  last_active_at: string;
+  expires_at: string;
+  current: boolean;
+}
+
+export async function listSessions(): Promise<AuthSession[]> {
+  const res = await apiGet<{ success: boolean; data?: AuthSession[] }>("/api/v1/auth/sessions");
+  return res.data ?? [];
+}
+
+export function revokeSession(id: string): Promise<{ success: boolean; current?: boolean }> {
+  return apiDel(`/api/v1/auth/sessions/${encodeURIComponent(id)}`);
+}
+
+export function revokeOtherSessions(): Promise<{ success: boolean; revoked?: number }> {
+  return apiPost("/api/v1/auth/sessions/revoke-others", {});
+}
+
 export async function validateToken(): Promise<{
   success: boolean;
   valid?: boolean;
@@ -570,4 +602,27 @@ export async function disableTwoFactor(code: string): Promise<{ success: boolean
       message: error instanceof Error ? error.message : "Invalid code",
     };
   }
+}
+
+// ---- mailed one-time links (sign-up activation, forgotten password) -----
+// Public endpoints; the address-taking ones answer 200 whether or not the
+// address has an account.
+
+export function resendVerificationEmail(email: string): Promise<{ success: boolean }> {
+  return apiPost<{ success: boolean }>("/api/v1/auth/email/resend", { email });
+}
+
+export function verifyEmailToken(token: string): Promise<{ success: boolean; email?: string }> {
+  return apiPost<{ success: boolean; email?: string }>("/api/v1/auth/email/verify", { token });
+}
+
+export function requestPasswordReset(email: string): Promise<{ success: boolean }> {
+  return apiPost<{ success: boolean }>("/api/v1/auth/password/forgot", { email });
+}
+
+export function resetPasswordWithToken(token: string, newPassword: string): Promise<{ success: boolean; email?: string }> {
+  return apiPost<{ success: boolean; email?: string }>("/api/v1/auth/password/reset", {
+    token,
+    new_password: newPassword,
+  });
 }

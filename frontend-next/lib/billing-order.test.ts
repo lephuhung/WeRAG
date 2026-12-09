@@ -213,6 +213,8 @@ describe("orderWasPaidFor", () => {
   it("is false for a 0-đồng order (confirmed, not paid)", () => {
     assert.equal(orderWasPaidFor({ total_vnd: 0 }), false);
     assert.equal(orderWasPaidFor({ total_vnd: 49_000 }), true);
+    // paid in full from the referral reward balance
+    assert.equal(orderWasPaidFor({ total_vnd: 0, reward_vnd: 12_000 }), true);
   });
 });
 

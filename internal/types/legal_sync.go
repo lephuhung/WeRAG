@@ -125,3 +125,79 @@ type LegalSyncRun struct {
 
 // TableName is the table of LegalSyncRun.
 func (LegalSyncRun) TableName() string { return "legal_sync_runs" }
+
+// LegalSyncNightlyEnabledSettingKey switches the nightly sync report: after
+// each vbpl.vn sync every SuperAdmin gets the night's result in-app (and on
+// the Telegram alert bot). On by default.
+const LegalSyncNightlyEnabledSettingKey = "legal.sync_report.enabled"
+
+// LegalSyncNightlyDocument is one document a nightly vbpl.vn sync added to
+// the catalogue.
+type LegalSyncNightlyDocument struct {
+	ID             string     `json:"id"`
+	DocumentNumber string     `json:"document_number"`
+	Title          string     `json:"title"`
+	DocType        string     `json:"doc_type"`
+	Issuer         string     `json:"issuer,omitempty"`
+	IssuedOn       *time.Time `json:"issued_on,omitempty"`
+	Status         string     `json:"status,omitempty"`
+}
+
+// LegalSyncValidityChange is one catalogued document whose validity a
+// nightly import changed (run summary "validity", written by the importer
+// since revision 9). Dates are yyyy-mm-dd, empty when unknown.
+type LegalSyncValidityChange struct {
+	ID             string `json:"id"`
+	DocumentNumber string `json:"document_number"`
+	Title          string `json:"title"`
+	DocType        string `json:"doc_type,omitempty"`
+	IssuedOn       string `json:"issued_on,omitempty"`
+	OldStatus      string `json:"old_status"`
+	NewStatus      string `json:"new_status"`
+	OldEffectiveOn string `json:"old_effective_on,omitempty"`
+	EffectiveOn    string `json:"effective_on,omitempty"`
+	OldExpiredOn   string `json:"old_expired_on,omitempty"`
+	ExpiredOn      string `json:"expired_on,omitempty"`
+}
+
+// LegalSyncNightly is the result of one nightly vbpl.vn sync run: the
+// documents new in the catalogue (rows of source vbpl created while the run
+// went on), and the run's own counts of what it queued and updated.
+type LegalSyncNightly struct {
+	RunID      int64      `json:"run_id"`
+	Status     string     `json:"status"`
+	Step       string     `json:"step"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// Error: the last line of a failed run's output.
+	Error string `json:"error,omitempty"`
+	// NewDocuments counts the new catalogue rows, NewByType by document
+	// type ("" = unknown type); Documents lists the newest issued of them
+	// (at most a page, NewDocuments counts them all).
+	NewDocuments int64                      `json:"new_documents"`
+	NewByType    map[string]int64           `json:"new_by_type"`
+	Documents    []LegalSyncNightlyDocument `json:"documents"`
+	// The run's counts (summary "import" / "crawl"): documents with a
+	// portal text queued for the knowledge base, texts changed on the
+	// portal and queued again, validity copied to documents, amendment
+	// relations added and removed, pages the crawl could not fetch, and
+	// the catalogue's size after the import.
+	QueuedAutoIngest  int64 `json:"queued_auto_ingest"`
+	QueuedTextChanged int64 `json:"queued_text_changed"`
+	QueuedNoFullText  int64 `json:"queued_no_full_text"`
+	ValidityUpdated   int64 `json:"validity_updated"`
+	RelationsAdded    int64 `json:"relations_added"`
+	RelationsRemoved  int64 `json:"relations_removed"`
+	FetchFailed       int64 `json:"fetch_failed"`
+	CatalogueSize     int64 `json:"catalogue_size"`
+	// ValidityRecorded: the run recorded which documents changed validity
+	// (an importer of revision 9 or later); before, only the counts above.
+	// ValidityChanged / Expired count the documents adjusted (status or a
+	// date) and those that became fully expired; ChangedDocuments /
+	// ExpiredDocuments list the newest issued of them (at most a page).
+	ValidityRecorded bool                      `json:"validity_recorded"`
+	ValidityChanged  int64                     `json:"validity_changed"`
+	Expired          int64                     `json:"expired"`
+	ChangedDocuments []LegalSyncValidityChange `json:"changed_documents"`
+	ExpiredDocuments []LegalSyncValidityChange `json:"expired_documents"`
+}

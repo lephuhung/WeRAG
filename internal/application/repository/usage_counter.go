@@ -111,6 +111,33 @@ func (r *usageCounterRepository) SumByPeriod(
 	return rows, err
 }
 
+// SumDays reads day rows only: month keys (YYYY-MM) would sort inside a
+// range of days too. The sum is cast back to BIGINT (Postgres widens
+// SUM(bigint) to numeric).
+func (r *usageCounterRepository) SumDays(
+	ctx context.Context, scopeType, scopeID string, metrics []string, fromDay, toDay string,
+) (map[string]int64, error) {
+	out := make(map[string]int64, len(metrics))
+	if len(metrics) == 0 || fromDay > toDay {
+		return out, nil
+	}
+	var rows []*types.UsageCounter
+	err := r.db.WithContext(ctx).
+		Model(&types.UsageCounter{}).
+		Select("metric, CAST(SUM(value) AS BIGINT) AS value").
+		Where("scope_type = ? AND scope_id = ? AND metric IN ? AND LENGTH(period_key) = 10 AND period_key >= ? AND period_key <= ?",
+			scopeType, scopeID, metrics, fromDay, toDay).
+		Group("metric").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.Metric] = row.Value
+	}
+	return out, nil
+}
+
 func (r *usageCounterRepository) DeleteScope(ctx context.Context, scopeType, scopeID string) error {
 	if scopeType != types.UsageScopeSession || scopeID == "" {
 		return fmt.Errorf("usage counters: only session scopes can be reset, not %q", scopeType)

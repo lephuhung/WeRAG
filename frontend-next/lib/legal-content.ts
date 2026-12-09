@@ -14,7 +14,7 @@ export const LEGAL_OPERATOR = {
   name: "[Tên đơn vị vận hành weRAG]",
   address: "[Địa chỉ trụ sở]",
   email: "[email hỗ trợ]",
-  updated: "03/11/2026",
+  updated: "29/11/2026",
 };
 
 export type LegalBlock = { heading: string; paragraphs?: string[]; bullets?: string[] };
@@ -35,7 +35,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
           "Nội dung bạn cung cấp: câu hỏi, tin nhắn, tệp tải lên kho tri thức hoặc vào cuộc trò chuyện.",
           "Nội dung văn bản Word: khi bạn dùng add-in, nội dung văn bản đang mở (hoặc đoạn bạn chọn) được gửi tới máy chủ weRAG để trả lời, kiểm tra chính tả, thể thức hoặc đề xuất viết lại.",
           "Dữ liệu sử dụng: số câu hỏi, số token, số trang đã xử lý, thời điểm sử dụng — để tính hạn mức gói cước.",
-          "Dữ liệu kỹ thuật: địa chỉ IP, loại trình duyệt, nhật ký lỗi — để vận hành và bảo mật dịch vụ.",
+          "Dữ liệu kỹ thuật: địa chỉ IP, loại trình duyệt và thiết bị của từng phiên đăng nhập, nhật ký đăng nhập và lỗi — để vận hành và bảo mật dịch vụ (bạn xem và đăng xuất các phiên trong mục Bảo mật).",
           "Thông tin thanh toán: mã đơn và nội dung chuyển khoản. Chúng tôi không nhận và không lưu số thẻ.",
         ],
       },
@@ -45,13 +45,13 @@ const vi: Record<LegalPageKey, LegalDocument> = {
           "Cung cấp dịch vụ: tìm kiếm, trả lời câu hỏi kèm trích dẫn, kiểm tra và soạn thảo văn bản.",
           "Tính hạn mức, gói cước và xác nhận thanh toán.",
           "Bảo mật, phát hiện lạm dụng và khắc phục lỗi.",
-          "Cải thiện chất lượng: chúng tôi có thể dùng phản hồi bạn chủ động gửi (ví dụ bấm \"Không phải lỗi\" hoặc đánh giá câu trả lời) để cải thiện mô hình của chính weRAG.",
+          "Cải thiện và huấn luyện mô hình: nội dung trò chuyện (câu hỏi, câu trả lời và các đoạn tài liệu được dùng để trả lời) cùng phản hồi bạn chủ động gửi (ví dụ bấm \"Không phải lỗi\" hoặc đánh giá câu trả lời) được dùng để cải thiện và huấn luyện các mô hình của chính weRAG.",
         ],
       },
       {
         heading: "3. Xử lý bằng trí tuệ nhân tạo",
         paragraphs: [
-          "Trên dịch vụ weRAG do chúng tôi cung cấp, các mô hình ngôn ngữ, nhận dạng chữ (OCR) và kiểm tra chính tả chạy trên máy chủ do chúng tôi vận hành; chúng tôi không dùng nhà cung cấp AI bên ngoài. Nội dung tài liệu của bạn không được bán hay chia sẻ để huấn luyện mô hình của bên khác. Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
+          "Trên dịch vụ weRAG do chúng tôi cung cấp, nhận dạng chữ (OCR), kiểm tra chính tả và một số trợ lý chạy trên máy chủ do chúng tôi vận hành. Các trợ lý cơ bản (Suy luận, Suy luận nâng cao, Soạn thảo văn bản, Trả lời nhanh, Tư vấn doanh nghiệp nhỏ – thuế) dùng mô hình ngôn ngữ của DeepSeek qua API: câu hỏi, lịch sử trò chuyện gần đây, ghi nhớ liên quan, nội dung văn bản bạn đang soạn hoặc tệp đính kèm, và các đoạn tài liệu liên quan được gửi tới máy chủ của DeepSeek ở nước ngoài để tạo câu trả lời. DeepSeek xử lý phần nội dung này theo điều khoản API của họ. Nội dung trò chuyện dùng để huấn luyện (mục 2) chỉ phục vụ mô hình của chính weRAG; chúng tôi không bán hay cung cấp nội dung tài liệu của bạn để bên khác huấn luyện mô hình (việc DeepSeek xử lý phần nội dung được gửi tới họ theo điều khoản API của DeepSeek, như nêu ở trên). Tổ chức tự triển khai weRAG trên máy chủ riêng có thể cấu hình mô hình khác; khi đó chính sách của tổ chức đó được áp dụng.",
           "Khi tính năng tìm kiếm web được bật, một câu truy vấn ngắn được tạo từ yêu cầu của bạn (không phải toàn bộ tài liệu) được gửi tới dịch vụ tìm kiếm đã cấu hình.",
         ],
       },
@@ -60,6 +60,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
         bullets: [
           "Trong tổ chức của bạn: theo quyền mà quản trị viên tổ chức thiết lập (ví dụ kho tri thức được chia sẻ).",
           "Nhà cung cấp hạ tầng phục vụ việc vận hành (máy chủ, lưu trữ), theo cam kết bảo mật.",
+          "Nhà cung cấp mô hình AI DeepSeek, chỉ phần nội dung cần để trả lời khi bạn dùng các trợ lý cơ bản (xem mục 3).",
           "Khi pháp luật yêu cầu hoặc theo yêu cầu hợp pháp của cơ quan có thẩm quyền.",
           "Chúng tôi không bán dữ liệu cá nhân.",
         ],
@@ -67,19 +68,24 @@ const vi: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "5. Lưu trữ và bảo mật",
         paragraphs: [
-          "Dữ liệu được lưu trên máy chủ đặt tại Việt Nam, truyền qua kết nối mã hóa HTTPS, phân quyền truy cập theo tổ chức và vai trò, và được sao lưu định kỳ.",
+          "Dữ liệu được lưu trên máy chủ đặt tại Việt Nam (riêng nội dung gửi tới DeepSeek để tạo câu trả lời được xử lý ở nước ngoài, xem mục 3), truyền qua kết nối mã hóa HTTPS, phân quyền truy cập theo tổ chức và vai trò, và được sao lưu định kỳ.",
         ],
       },
       {
         heading: "6. Thời gian lưu giữ",
         paragraphs: [
-          `Dữ liệu được giữ trong thời gian tài khoản còn hoạt động. Khi bạn xóa cuộc trò chuyện hoặc tài liệu, dữ liệu đó không còn truy cập được qua dịch vụ và tệp gốc được xóa khỏi kho lưu trữ. Để xóa hẳn toàn bộ dữ liệu hoặc xóa tài khoản, gửi yêu cầu tới ${op.email}; các bản sao lưu cũ tự hết hạn theo chu kỳ sao lưu.`,
+          `Dữ liệu được giữ trong thời gian tài khoản còn hoạt động. Khi bạn xóa cuộc trò chuyện hoặc tài liệu, dữ liệu đó không còn truy cập được qua dịch vụ.`,
+          "Bạn tự xóa tài khoản trong mục Tài khoản. Khi đó các cuộc trò chuyện, tệp đính kèm, ghi nhớ, thông báo và phiên đăng nhập của bạn bị xóa hẳn, kể cả tệp gốc trong kho lưu trữ; kho tri thức của tổ chức chỉ có mình bạn cũng bị xóa (trừ kho đang chia sẻ cho tổ chức khác hoặc công khai — trang xóa tài khoản cho biết trước). Tài khoản được ẩn danh nên email có thể đăng ký lại.",
+          "Nội dung trò chuyện của bạn cũng được gỡ khỏi kho dữ liệu huấn luyện trong vòng vài ngày sau khi tài khoản bị xóa; các bộ dữ liệu đã trích ra để huấn luyện trước thời điểm đó và các bản sao lưu cũ không được sửa lại mà hết hạn theo chu kỳ của chúng. Nhật ký kỹ thuật thô của hệ thống tự hết hạn sau 30 ngày.",
+          "Sau khi xóa tài khoản, chúng tôi vẫn giữ đơn hàng, hóa đơn và nhật ký kiểm toán (có thể chứa email của bạn) theo nghĩa vụ kế toán và an ninh; tài liệu bạn đã đưa vào kho tri thức của một tổ chức thuộc về tổ chức đó. Các bản sao lưu cũ tự hết hạn theo chu kỳ sao lưu.",
         ],
       },
       {
         heading: "7. Quyền của bạn",
         paragraphs: [
-          `Theo pháp luật Việt Nam về bảo vệ dữ liệu cá nhân, bạn có quyền xem, sửa, xóa dữ liệu của mình, rút lại sự đồng ý và khiếu nại. Gửi yêu cầu tới ${op.email}.`,
+          `Theo pháp luật Việt Nam về bảo vệ dữ liệu cá nhân, bạn có quyền xem, sửa, xóa dữ liệu của mình, rút lại sự đồng ý và khiếu nại.`,
+          "Bạn tự thực hiện trong mục Tài khoản: tải dữ liệu của tôi (tệp .zip gồm hồ sơ, tổ chức, cuộc trò chuyện, ghi nhớ, thông báo và đơn hàng), sửa hồ sơ, đổi email (có xác nhận qua email mới và liên kết hoàn tác gửi về email cũ) và xóa tài khoản. Rút lại sự đồng ý được thực hiện bằng cách xóa tài khoản.",
+          `Yêu cầu khác hoặc khiếu nại: gửi tới ${op.email}.`,
         ],
       },
       {
@@ -113,6 +119,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
         heading: "2. Tài khoản",
         bullets: [
           "Bạn chịu trách nhiệm giữ bí mật thông tin đăng nhập và mọi hoạt động dưới tài khoản của mình.",
+          "Để bảo vệ tài khoản, đăng nhập sai nhiều lần sẽ bị tạm khóa trong thời gian ngắn; bạn được thông báo khi mật khẩu đổi, 2FA tắt hoặc đăng nhập bị khóa.",
           "Quản trị viên tổ chức có thể quản lý thành viên và quyền truy cập trong tổ chức.",
         ],
       },
@@ -146,7 +153,7 @@ const vi: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "7. Tạm ngừng và chấm dứt",
         paragraphs: [
-          "Chúng tôi có thể tạm khóa tài khoản vi phạm các điều khoản này. Bạn có thể ngừng sử dụng và yêu cầu xóa tài khoản bất cứ lúc nào.",
+          "Chúng tôi có thể tạm khóa tài khoản vi phạm các điều khoản này. Bạn có thể ngừng sử dụng và tự xóa tài khoản trong mục Tài khoản bất cứ lúc nào (xem Chính sách quyền riêng tư về dữ liệu được giữ lại).",
         ],
       },
       {
@@ -208,7 +215,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
           "Content you provide: questions, messages, and files uploaded to a knowledge base or a conversation.",
           "Word document content: when you use the add-in, the text of the open document (or the passage you selected) is sent to the weRAG server to answer, check spelling or formatting, or suggest rewrites.",
           "Usage data: number of questions, tokens, processed pages and times of use — to meter plan quotas.",
-          "Technical data: IP address, browser type and error logs — to run and secure the service.",
+          "Technical data: the IP address, browser and device of each sign-in session, sign-in and error logs — to run and secure the service (you can review and sign out sessions under Security).",
           "Payment information: order codes and bank-transfer references. We never receive or store card numbers.",
         ],
       },
@@ -218,13 +225,13 @@ const en: Record<LegalPageKey, LegalDocument> = {
           "To provide the service: search, cited answers, document checks and drafting.",
           "To meter quotas, manage plans and confirm payments.",
           "For security, abuse detection and troubleshooting.",
-          "To improve quality: feedback you choose to give (for example \"Not an error\" or rating an answer) may be used to improve weRAG's own models.",
+          "To improve and train models: conversation content (your questions, the answers and the document passages used to answer them) and feedback you choose to give (for example \"Not an error\" or rating an answer) are used to improve and train weRAG's own models.",
         ],
       },
       {
         heading: "3. AI processing",
         paragraphs: [
-          "On the weRAG service we provide, the language, OCR and spelling models run on servers we operate; we do not use external AI providers. Your document content is never sold or shared to train other parties' models. Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
+          "On the weRAG service we provide, OCR, spell checking and some assistants run on servers we operate. The basic assistants (Reasoning, Advanced reasoning, Document drafting, Quick answers, Small-business tax advice) use DeepSeek's language model through its API: your question, recent conversation history, relevant memory notes, the text of the document you are drafting or attached files, and the relevant document passages are sent to DeepSeek's servers outside Vietnam to generate the answer. DeepSeek processes that content under its own API terms. Conversation content used for training (section 2) serves only weRAG's own models; we never sell or supply your document content for other parties to train their models (DeepSeek processes the content sent to it under DeepSeek's API terms, as stated above). Organisations that run weRAG on their own servers may configure other models; their own policy then applies.",
           "When web search is enabled, a short search query derived from your request (not your whole document) is sent to the configured search service.",
         ],
       },
@@ -233,6 +240,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
         bullets: [
           "Within your organisation, according to the permissions its administrators set (for example shared knowledge bases).",
           "With infrastructure providers that help run the service (servers, storage), under confidentiality obligations.",
+          "With the AI model provider DeepSeek, only the content needed to answer when you use the basic assistants (see section 3).",
           "When required by law or a lawful request from a competent authority.",
           "We do not sell personal data.",
         ],
@@ -240,19 +248,24 @@ const en: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "5. Storage and security",
         paragraphs: [
-          "Data is stored on servers located in Vietnam, sent over encrypted HTTPS connections, protected by organisation- and role-based access control, and backed up regularly.",
+          "Data is stored on servers located in Vietnam (except the content sent to DeepSeek to generate answers, which is processed abroad — see section 3), sent over encrypted HTTPS connections, protected by organisation- and role-based access control, and backed up regularly.",
         ],
       },
       {
         heading: "6. Retention",
         paragraphs: [
-          `Data is kept while your account is active. When you delete a conversation or document, it is no longer accessible through the service and the original file is removed from storage. To have all your data purged or your account deleted, send a request to ${op.email}; older backups expire on the backup schedule.`,
+          `Data is kept while your account is active. When you delete a conversation or document, it is no longer accessible through the service.`,
+          "You can delete your account yourself under Account. Your conversations, attachments, memory, notifications and sign-in sessions are then removed for good, including the original files in storage; knowledge bases of an organisation that has only you are deleted too (except ones shared with another organisation or public — the deletion page tells you first). The account is anonymised, so the email can be registered again.",
+          "Your conversation content is also removed from the training data store within a few days of the account being deleted; training sets extracted before then and older backups are not rewritten but expire on their own schedule. Raw technical logs of the system expire after 30 days.",
+          "After an account is deleted we keep orders, invoices and audit logs (which may contain your email) for accounting and security obligations; documents you added to an organisation's knowledge base belong to that organisation. Older backups expire on the backup schedule.",
         ],
       },
       {
         heading: "7. Your rights",
         paragraphs: [
-          `Under Vietnamese personal data protection law you may access, correct and delete your data, withdraw consent and lodge a complaint. Send requests to ${op.email}.`,
+          `Under Vietnamese personal data protection law you may access, correct and delete your data, withdraw consent and lodge a complaint.`,
+          "You can do this yourself under Account: download my data (a .zip with your profile, organisations, conversations, memory, notifications and orders), edit your profile, change your email (confirmed through the new address, with an undo link sent to the old one) and delete your account. Consent is withdrawn by deleting the account.",
+          `Other requests or complaints: ${op.email}.`,
         ],
       },
       {
@@ -286,6 +299,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
         heading: "2. Accounts",
         bullets: [
           "You are responsible for keeping your sign-in details secret and for all activity under your account.",
+          "To protect accounts, repeated failed sign-ins are locked for a short time; you are notified when your password changes, 2FA is turned off or sign-in is locked.",
           "Organisation administrators may manage members and access within their organisation.",
         ],
       },
@@ -319,7 +333,7 @@ const en: Record<LegalPageKey, LegalDocument> = {
       {
         heading: "7. Suspension and termination",
         paragraphs: [
-          "We may suspend accounts that breach these terms. You may stop using the service and ask us to delete your account at any time.",
+          "We may suspend accounts that breach these terms. You may stop using the service and delete your account yourself under Account at any time (see the privacy policy for what is kept).",
         ],
       },
       {

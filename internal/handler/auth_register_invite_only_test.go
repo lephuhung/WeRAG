@@ -68,11 +68,12 @@ func doRegister(t *testing.T, r *gin.Engine, body any) *httptest.ResponseRecorde
 
 // validRegisterBody returns a payload that passes parameter validation, so
 // each test is exercising the gate logic and not the body parser.
-func validRegisterBody() map[string]string {
-	return map[string]string{
-		"username": "alice",
-		"email":    "alice@example.com",
-		"password": "supersecret1",
+func validRegisterBody() map[string]any {
+	return map[string]any{
+		"username":     "alice",
+		"email":        "alice@example.com",
+		"password":     "supersecret1",
+		"accept_terms": true,
 	}
 }
 
@@ -90,7 +91,7 @@ func TestRegister_InviteOnlyRejects(t *testing.T) {
 	}
 	h := NewAuthHandler(&config.Config{
 		Auth: &config.AuthConfig{RegistrationMode: config.AuthRegistrationModeInviteOnly},
-	}, us, nil, nil, nil)
+	}, us, nil, nil, nil, nil)
 
 	w := doRegister(t, newRegisterTestRouter(h), validRegisterBody())
 	if w.Code != http.StatusForbidden {
@@ -115,7 +116,7 @@ func TestRegister_SelfServeAllowsRegistration(t *testing.T) {
 	}
 	h := NewAuthHandler(&config.Config{
 		Auth: &config.AuthConfig{RegistrationMode: config.AuthRegistrationModeSelfServe},
-	}, us, nil, nil, nil)
+	}, us, nil, nil, nil, nil)
 
 	w := doRegister(t, newRegisterTestRouter(h), validRegisterBody())
 	if w.Code != http.StatusCreated {
@@ -157,7 +158,7 @@ func TestRegister_NilAuthConfigDoesNotPanic(t *testing.T) {
 			return &types.User{ID: "u1", Email: "alice@example.com"}, nil
 		},
 	}
-	h := NewAuthHandler(&config.Config{}, us, nil, nil, nil)
+	h := NewAuthHandler(&config.Config{}, us, nil, nil, nil, nil)
 
 	w := doRegister(t, newRegisterTestRouter(h), validRegisterBody())
 	if w.Code != http.StatusCreated {
@@ -184,7 +185,7 @@ func TestRegister_PreservesPasswordBytes(t *testing.T) {
 	}
 	h := NewAuthHandler(&config.Config{
 		Auth: &config.AuthConfig{RegistrationMode: config.AuthRegistrationModeSelfServe},
-	}, us, nil, nil, nil)
+	}, us, nil, nil, nil, nil)
 
 	body := validRegisterBody()
 	body["password"] = originalPassword

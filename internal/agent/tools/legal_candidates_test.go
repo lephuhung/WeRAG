@@ -115,3 +115,27 @@ func (*fakeCatalog) NamedCopies(context.Context, []string, []string) ([]types.Le
 func (*fakeCatalog) ArticleChunkIDs(context.Context, []string, []string, int) (map[string][]string, error) {
 	return nil, nil
 }
+
+func TestLegalCandidatesFromTitleMessage(t *testing.T) {
+	docs := []*types.LegalDocument{
+		{DocumentNumber: "31/2024/QH15", Title: "Luật Đất đai số 31/2024/QH15"},
+		{DocumentNumber: "45/2013/QH13", Title: "Luật Đất đai số 45/2013/QH13"},
+	}
+	// MCP calls carry no user question
+	card := LegalCandidatesFromTitle("", "  Luật  Đất đai ", docs)
+	msg := card.Message()
+	if !strings.HasPrefix(msg, "“Luật Đất đai” bạn đang nói đến văn bản nào? Danh mục có 2 văn bản có tên chứa các từ này") ||
+		strings.Contains(msg, "mang số này") {
+		t.Fatalf("message %q", msg)
+	}
+	if got := card.Resend(docs[0]); got != "31/2024/QH15" {
+		t.Fatalf("resend %q", got)
+	}
+	if LegalCandidatesFromTitle("", "Luật Đất đai", docs[:1]) != nil {
+		t.Fatal("one document needs no card")
+	}
+	empty := &LegalCandidatesCard{Total: 2, Candidates: docs}
+	if strings.Contains(empty.Message(), "“”") {
+		t.Fatalf("empty reference message %q", empty.Message())
+	}
+}

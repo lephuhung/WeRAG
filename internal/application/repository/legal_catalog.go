@@ -231,23 +231,47 @@ func (r *legalCatalogRepository) SearchByTitle(
 ) ([]*types.LegalDocument, error) {
 	var docs []*types.LegalDocument
 	query := r.db.WithContext(ctx).Model(&types.LegalDocument{})
-	n := 0
+	postgres := query.Dialector.Name() == "postgres"
+	var kept []string
 	for _, w := range words {
 		if w = strings.TrimSpace(w); w == "" {
 			continue
 		}
 		like := "%" + escapeLikeKeyword(w) + "%"
-		if query.Dialector.Name() == "postgres" {
+		if postgres {
 			query = query.Where("title ILIKE ? ESCAPE ?", like, likeEscapeChar)
 		} else {
 			query = query.Where("lower(title) LIKE lower(?) ESCAPE ?", like, likeEscapeChar)
 		}
-		n++
+		kept = append(kept, w)
 	}
-	if n == 0 {
+	if len(kept) == 0 {
 		return docs, nil
 	}
-	err := query.Order("issued_on DESC").Limit(limit).Find(&docs).Error
+	// Rank the title that IS the words before titles that only mention
+	// them: "Luật Đất đai" must find "Luật Đất đai số 31/2024/QH15" ahead
+	// of the newer documents that guide or amend it. Catalogue titles read
+	// "<loại> số <số hiệu> <trích yếu>", so the first "số <số hiệu>" is
+	// dropped before comparing (Postgres; SQLite only backs the tests).
+	phrase := escapeLikeKeyword(strings.Join(kept, " "))
+	var rank clause.Expr
+	if postgres {
+		rank = gorm.Expr(`CASE
+			WHEN regexp_replace(title, '\s+số\s+\S+', '') ILIKE ? ESCAPE ? THEN 0
+			WHEN regexp_replace(title, '\s+số\s+\S+', '') ILIKE ? ESCAPE ? THEN 1
+			WHEN title ILIKE ? ESCAPE ? THEN 2
+			ELSE 3 END`,
+			phrase, likeEscapeChar, phrase+"%", likeEscapeChar, "%"+phrase+"%", likeEscapeChar)
+	} else {
+		rank = gorm.Expr(`CASE
+			WHEN lower(title) LIKE lower(?) ESCAPE ? THEN 1
+			WHEN lower(title) LIKE lower(?) ESCAPE ? THEN 2
+			ELSE 3 END`,
+			phrase+"%", likeEscapeChar, "%"+phrase+"%", likeEscapeChar)
+	}
+	err := query.Clauses(clause.OrderBy{Expression: clause.Expr{
+		SQL: "? , issued_on DESC", Vars: []interface{}{rank}, WithoutParentheses: true,
+	}}).Limit(limit).Find(&docs).Error
 	return docs, err
 }
 

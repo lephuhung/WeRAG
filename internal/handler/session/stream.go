@@ -348,6 +348,7 @@ func (h *Handler) handleAgentEventsForSSE(
 	eventBus *event.EventBus,
 	waitForTitle bool,
 	resourceRewriter *storageurl.StreamRewriter,
+	turnDone <-chan struct{},
 ) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -419,6 +420,11 @@ func (h *Handler) handleAgentEventsForSSE(
 					// the holdback buffer.
 					flushHeldStreamContent(ctx, c, requestID, resourceRewriter)
 
+					// Clients treat stop like complete: let the cancelled
+					// turn release the session first, but only briefly so
+					// the stop button stays responsive.
+					waitForTurnDone(c.Request.Context(), turnDone, turnStopWait)
+
 					// Send stop notification to frontend
 					c.SSEvent("message", &types.StreamResponse{
 						ID:           requestID,
@@ -430,9 +436,16 @@ func (h *Handler) handleAgentEventsForSSE(
 					return
 				}
 
-				// Check for completion event
+				// Check for completion event. Clients end the turn on this
+				// event and may send the next message at once, so it goes
+				// out only after the turn goroutine has finished (live-run
+				// marker cleared); sent earlier, that message hits 409.
 				if evt.Type == "complete" {
 					streamCompleted = true
+					if !waitForTurnDone(c.Request.Context(), turnDone, turnDoneWait) {
+						log.Warnf("Turn still finishing %s after the complete event (session=%s, message=%s); sending it anyway",
+							turnDoneWait, sessionID, assistantMessageID)
+					}
 				}
 
 				// Check for title event
@@ -500,5 +513,34 @@ func (h *Handler) handleAgentEventsForSSE(
 				return
 			}
 		}
+	}
+}
+
+// turnDoneWait bounds how long the complete event waits for the turn
+// goroutine; past it the event is sent anyway so a slow cleanup never hangs
+// the client. Keep it below sseHeartbeatInterval: no ping is sent while
+// waiting. turnStopWait is the shorter bound for a user stop. Tests swap
+// these package variables, so those tests must not run in parallel.
+var (
+	turnDoneWait = 10 * time.Second
+	turnStopWait = 3 * time.Second
+)
+
+// waitForTurnDone waits until done closes, the request ends or the wait
+// runs out. It reports false only when the wait ran out; a nil channel
+// means there is nothing to wait for.
+func waitForTurnDone(ctx context.Context, done <-chan struct{}, wait time.Duration) bool {
+	if done == nil {
+		return true
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return true
+	case <-timer.C:
+		return false
 	}
 }

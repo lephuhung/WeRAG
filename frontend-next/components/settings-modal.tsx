@@ -39,6 +39,7 @@ import { ConfirmProvider } from "@/components/confirm-dialog";
 import { GeneralSettings } from "@/components/settings/general-settings";
 import { Loading } from "@/components/settings/loading";
 import { ProfileSettings } from "@/components/settings/profile-settings";
+import { AccountSelfService } from "@/components/settings/account-self-service";
 import { SecuritySettings } from "@/components/settings/security-settings";
 import { MemoryHub } from "@/components/settings/memory-hub";
 import { TenantInfo } from "@/components/settings/tenant-info";
@@ -47,8 +48,10 @@ import { TenantMembers } from "@/components/settings/tenant-members";
 import { DocumentLabels } from "@/components/settings/document-labels";
 import { TenantUsage } from "@/components/settings/tenant-usage";
 import { BillingPage } from "@/components/settings/billing";
+import { IconGift, ReferralPage } from "@/components/settings/referrals";
 import { ApiKeysSection } from "@/components/settings/api-keys";
 import { BrowserConnectionSettings } from "@/components/settings/browser-connection-settings";
+import { MCPConnectSettings } from "@/components/settings/mcp-connect-settings";
 import { EnvVarsSettings } from "@/components/settings/env-vars-settings";
 import { AbbreviationsSettings } from "@/components/settings/abbreviations-settings";
 import { SkillsSettings } from "@/components/settings/skills-settings";
@@ -63,6 +66,7 @@ import {
   IconChat,
   IconClose,
   IconCode,
+  IconExternal,
   IconGlobe,
   IconGraph,
   IconInfoCircle,
@@ -130,7 +134,7 @@ const GROUPS: SettingsGroup[] = [
     labelKey: "settingsNav.groups.account",
     items: [
       { key: "general", labelKey: "settingsNav.general", fallback: "General", icon: IconSettings, minRole: "guest", render: () => <GeneralSettings />, route: W },
-      { key: "profile", labelKey: "userSettings.profile", fallback: "Profile", icon: IconUser, minRole: "guest", render: () => <ProfileSettings /> },
+      { key: "profile", labelKey: "userSettings.profile", fallback: "Profile", icon: IconUser, minRole: "guest", render: () => (<div className="flex flex-col gap-5"><ProfileSettings /><AccountSelfService /></div>) },
       { key: "security", labelKey: "userSettings.security", fallback: "Security", icon: IconLock, minRole: "guest", render: () => <SecuritySettings /> },
     ],
   },
@@ -140,6 +144,7 @@ const GROUPS: SettingsGroup[] = [
     items: [
       { key: "usage", labelKey: "settingsNav.usage", fallback: "Usage package", icon: IconIdCard, minRole: "guest", render: () => <TenantUsage />, route: `${W}/usage` },
       { key: "billing", labelKey: "settingsNav.billing", fallback: "Buy a package", icon: IconCreditCard, minRole: "guest", render: () => <BillingPage />, route: `${W}/billing` },
+      { key: "referrals", labelKey: "settingsNav.referrals", fallback: "Referrals", icon: IconGift, minRole: "guest", render: () => <ReferralPage />, route: `${W}/referrals` },
     ],
   },
   {
@@ -159,6 +164,8 @@ const GROUPS: SettingsGroup[] = [
     key: "extensions",
     labelKey: "systemNav.extensions",
     items: [
+      // every signed-in person, Guests included: their own MCP tokens
+      { key: "mcp-connect", labelKey: "settingsNav.mcpConnect", fallback: "Connect an agent (MCP)", icon: IconExternal, minRole: "guest", render: () => <MCPConnectSettings />, route: `${E}/mcp-connect` },
       { key: "browserconnection", labelKey: "systemNav.browserconnection", fallback: "Browser connection", icon: IconGlobe, render: () => <BrowserConnectionSettings />, route: `${E}/browserconnection` },
       { key: "envvars", labelKey: "settingsNav.envvars", fallback: "Environment variables", icon: IconCode, minRole: "system", render: () => <EnvVarsSettings />, route: `${E}/envvars` },
       { key: "abbreviations", labelKey: "settingsNav.abbreviations", fallback: "Abbreviations", icon: IconBook, render: () => <AbbreviationsSettings />, route: `${E}/abbreviations` },

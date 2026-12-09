@@ -98,6 +98,10 @@ func (m *LegalSyncMonitor) Check(ctx context.Context) error {
 			logger.Warnf(ctx, "[LegalSyncMonitor] %d silent %s run(s) closed as interrupted", n, c.worker)
 		}
 	}
+	// the night's result, told whether or not the alerts are on
+	m.runReportNightly(ctx, now)
+	// image rebuilds nobody claimed or that died are told as failed
+	m.expireImageRebuilds(ctx)
 	if !m.alertsEnabled(ctx) {
 		// silenced (a sync stopped on purpose): close what is open
 		return m.alerts.incident.resolve(ctx)

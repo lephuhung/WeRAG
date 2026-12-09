@@ -15,8 +15,14 @@ import (
 // allowedKnowledgeBases returns every knowledge base the endpoint may touch,
 // each one re-authorized for the calling principal through access.ResolveKB
 // so a stale or foreign ID in the allowlist is dropped rather than trusted.
-// An unrestricted endpoint sees the workspace's own knowledge bases.
+// An unrestricted endpoint sees the workspace's own knowledge bases. A
+// personal-token call gets the personal scope instead (personalKnowledgeBases);
+// every KB path (list, select, read by document id, search targets) goes
+// through here, so that rule holds everywhere.
 func (s *Server) allowedKnowledgeBases(ctx context.Context, ep *types.MCPEndpoint) ([]*types.KnowledgeBase, error) {
+	if _, personal := types.MCPUserTokenFromContext(ctx); personal {
+		return s.personalKnowledgeBases(ctx)
+	}
 	if !ep.RestrictsKnowledgeBases() {
 		return s.kbService.ListKnowledgeBases(ctx)
 	}
@@ -31,6 +37,67 @@ func (s *Server) allowedKnowledgeBases(ctx context.Context, ep *types.MCPEndpoin
 		out = append(out, kb)
 	}
 	return out, nil
+}
+
+// personalKnowledgeBases is the scope of a personal token: what the person
+// may read on the web (the readable listing, each KB re-authorized through
+// access.ResolveKB), narrowed to platform-public KBs plus — when the
+// organization switched on members' MCP access, or the token's owner is a
+// SuperAdmin — KBs the token's organization owns. KBs of other organizations (shared, published, ACL)
+// never qualify; a Guest (public portal) gets public KBs only.
+func (s *Server) personalKnowledgeBases(ctx context.Context) ([]*types.KnowledgeBase, error) {
+	listed, err := s.kbService.ListKnowledgeBases(ctx)
+	if err != nil {
+		return nil, err
+	}
+	orgTenantID := personalOrgTenantID(ctx)
+	out := make([]*types.KnowledgeBase, 0, len(listed))
+	for _, kb := range listed {
+		if !personalKBInScope(kb, orgTenantID) {
+			continue
+		}
+		if _, err := s.resolveKB(ctx, kb, types.KBPermissionViewer); err != nil {
+			continue
+		}
+		out = append(out, kb)
+	}
+	return out, nil
+}
+
+// personalOrgTenantID is the organization whose own KBs a personal-token
+// call may reach: the session's organization when it switched the member
+// MCP access on, or when the token's owner is a SuperAdmin (who reads the
+// organization's KBs on the web, so the members' switch does not narrow
+// them), else 0. The tenant row is the one auth loaded for this call. Each
+// KB is still re-authorized for the session's own role (resolveKB), and
+// other organizations' KBs stay out (personalKBInScope).
+func personalOrgTenantID(ctx context.Context) uint64 {
+	tenant, ok := types.TenantInfoFromContext(ctx)
+	if !ok || tenant.IsHiddenTenant() {
+		return 0
+	}
+	if !tenant.MCPMemberKBAccess && !personalTokenOwnerIsSystemAdmin(ctx) {
+		return 0
+	}
+	if caller := types.CallerFromContext(ctx); caller.TenantID != tenant.ID || !caller.HasTenantRole() {
+		return 0
+	}
+	return tenant.ID
+}
+
+func personalTokenOwnerIsSystemAdmin(ctx context.Context) bool {
+	tok, ok := types.MCPUserTokenFromContext(ctx)
+	return ok && tok.OwnerIsSystemAdmin
+}
+
+func personalKBInScope(kb *types.KnowledgeBase, orgTenantID uint64) bool {
+	if kb == nil {
+		return false
+	}
+	if access.IsPlatformPublicKB(kb) {
+		return true
+	}
+	return orgTenantID != 0 && kb.OwnerTenantID == orgTenantID
 }
 
 // authorizedKnowledgeBase loads a knowledge base by ID and resolves the

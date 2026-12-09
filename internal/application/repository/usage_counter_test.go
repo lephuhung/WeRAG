@@ -168,3 +168,35 @@ func TestUsageMemberScopeIDBounds(t *testing.T) {
 	require.Equal(t, "u-1", types.UsageMemberIDFromScope(10003, "10003:u-1"))
 	require.Empty(t, types.UsageMemberIDFromScope(1000, "10003:u-1"))
 }
+
+// SumDays sums the day rows of one scope in an inclusive range, per metric:
+// month rows, other scopes, other metrics and days outside are left out.
+func TestUsageCounterSumDays(t *testing.T) {
+	repo, _ := newUsageCounterTestRepo(t)
+	ctx := context.Background()
+	inc := func(scope, id, metric, period string, d int64) types.UsageIncrement {
+		return types.UsageIncrement{ScopeType: scope, ScopeID: id, Metric: metric, PeriodKey: period, Delta: d}
+	}
+	require.NoError(t, repo.Add(ctx, []types.UsageIncrement{
+		inc("tenant", "1", "tokens", "2026-11-25", 1000), // before the range
+		inc("tenant", "1", "tokens", "2026-11-26", 400),
+		inc("tenant", "1", "tokens", "2026-12-03", 500),
+		inc("tenant", "1", "tokens", "2026-12-04", 7000), // after the range
+		inc("tenant", "1", "tokens", "2026-12", 90000),   // month row
+		inc("tenant", "1", "questions", "2026-12-01", 3),
+		inc("tenant", "1", "prompt_tokens", "2026-12-01", 80),
+		inc("tenant", "2", "tokens", "2026-12-01", 60),
+		inc("user", "1", "tokens", "2026-12-01", 50),
+	}))
+
+	sums, err := repo.SumDays(ctx, "tenant", "1", []string{"tokens", "questions"}, "2026-11-26", "2026-12-03")
+	require.NoError(t, err)
+	require.Equal(t, map[string]int64{"tokens": 900, "questions": 3}, sums)
+
+	sums, err = repo.SumDays(ctx, "tenant", "1", []string{"tokens"}, "2026-12-05", "2026-12-09")
+	require.NoError(t, err)
+	require.Empty(t, sums)
+	sums, err = repo.SumDays(ctx, "tenant", "1", nil, "2026-11-01", "2026-12-31")
+	require.NoError(t, err)
+	require.Empty(t, sums)
+}

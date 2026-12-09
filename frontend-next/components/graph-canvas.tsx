@@ -134,6 +134,7 @@ export function GraphCanvas({
   renderDetails,
   onNodeClick,
   centreId,
+  fitZoomMax = 2,
 }: {
   nodes: CanvasNode[];
   edges: CanvasEdge[];
@@ -150,6 +151,9 @@ export function GraphCanvas({
   /** A node pinned at the middle of the layout and drawn larger (the
    * document a map is drawn around); the first view centres on it. */
   centreId?: string;
+  /** The largest zoom the automatic fit may pick (1 = 100 %): a small
+   * graph is centred at this size instead of being blown up to fill. */
+  fitZoomMax?: number;
 }) {
   const { t } = useT();
   const [hovered, setHovered] = useState<string | null>(null);
@@ -183,6 +187,8 @@ export function GraphCanvas({
 
   const centreIdRef = useRef(centreId);
   centreIdRef.current = centreId;
+  const fitZoomMaxRef = useRef(fitZoomMax);
+  fitZoomMaxRef.current = fitZoomMax;
 
   const setView = useCallback((z: number, p: { x: number; y: number }) => {
     viewRef.current = { zoom: z, pan: p };
@@ -215,12 +221,12 @@ export function GraphCanvas({
       minX = Math.min(minX, n.x - n.radius);
       maxX = Math.max(maxX, n.x + n.radius);
       minY = Math.min(minY, n.y - n.radius);
-      maxY = Math.max(maxY, n.y + n.radius + 16); // room for the label
+      maxY = Math.max(maxY, n.y + n.radius); // labels sit inside the bubbles
     }
     const padding = 40;
     const graphW = Math.max(maxX - minX, 1);
     const graphH = Math.max(maxY - minY, 1);
-    let z = Math.max(0.2, Math.min(2, Math.min((width - padding * 2) / graphW, (height - padding * 2) / graphH)));
+    let z = Math.max(0.2, Math.min(fitZoomMaxRef.current, Math.min((width - padding * 2) / graphW, (height - padding * 2) / graphH)));
     let cx = minX + graphW / 2;
     let cy = minY + graphH / 2;
     // A big network fitted whole is a cloud of dots: keep the bubbles
@@ -236,9 +242,17 @@ export function GraphCanvas({
   }, [setView]);
 
   useEffect(() => {
+    const prev = sizeRef.current;
     sizeRef.current = size;
-    if (autoFitRef.current) fitView();
-  }, [size, fitView]);
+    if (autoFitRef.current) {
+      fitView();
+      return;
+    }
+    // The user's zoom and pan stay, but what was at the middle of the frame
+    // stays at the middle when it resizes (fullscreen on/off).
+    const { zoom: z, pan: p } = viewRef.current;
+    setView(z, { x: p.x + (size.width - prev.width) / 2, y: p.y + (size.height - prev.height) / 2 });
+  }, [size, fitView, setView]);
 
   useEffect(() => {
     // x/y left unset so d3 seeds a phyllotaxis spiral; ticking fills them in.

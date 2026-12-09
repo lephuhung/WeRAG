@@ -209,8 +209,13 @@ type LegalRequestRepository interface {
 	// ListByNumberKey returns every request (any status, any catalogue
 	// id) recorded for a number key, oldest first.
 	ListByNumberKey(ctx context.Context, numberKey string) ([]*types.LegalDocumentRequest, error)
-	// List pages requests of a status ("" = all), newest last request first.
-	List(ctx context.Context, status string, offset, limit int) ([]*types.LegalDocumentRequest, int64, error)
+	// List pages requests of a status ("" = all) and a document type ("" =
+	// any; the catalogue row's type, else the request's own), newest last
+	// request first.
+	List(ctx context.Context, status, docType string, offset, limit int) ([]*types.LegalDocumentRequest, int64, error)
+	// CountByDocType counts the requests of a status ("" = all) per
+	// document type (as List filters it), most first; untyped rows are left out.
+	CountByDocType(ctx context.Context, status string) ([]types.LegalRequestTypeCount, error)
 	// Decide sets the status of one request with the decision fields. A
 	// decision clears the operator lease.
 	Decide(ctx context.Context, id, status, decidedBy, note, knowledgeID, kbID string) (*types.LegalDocumentRequest, error)
@@ -278,8 +283,9 @@ type LegalRequestRepository interface {
 // LegalRequestService drives the SuperAdmin queue of legal document requests.
 type LegalRequestService interface {
 	// List pages the queue by status ("requested", "added", "rejected",
-	// "all"/"" = every status) with the per-status counts.
-	List(ctx context.Context, status string, offset, limit int) ([]*types.LegalRequestItem, int64, map[string]int64, error)
+	// "all"/"" = every status) and document type ("" = any), with the
+	// per-status counts and the per-type counts of that status.
+	List(ctx context.Context, status, docType string, offset, limit int) (*types.LegalRequestPage, error)
 	// Decide applies a SuperAdmin decision; "ingest" fetches the document
 	// from vbpl.vn into a public KB first.
 	Decide(ctx context.Context, id string, d *types.LegalRequestDecision) (*types.LegalRequestItem, error)
@@ -334,8 +340,9 @@ type LegalDraftService interface {
 	// Structure checks the legal structure of the draft's current text.
 	Structure(ctx context.Context, id string) (*types.LegalDraftStructure, error)
 	// Approve converts the reviewed draft to vbpl-style HTML and ingests it
-	// into the public knowledge base kbID.
-	Approve(ctx context.Context, id, kbID string) (*types.LegalDraftApproveResult, error)
+	// into the public knowledge base opts.KnowledgeBaseID; opts.Identity
+	// settles a header that disagrees with the catalogue row.
+	Approve(ctx context.Context, id string, opts types.LegalDraftApproveOptions) (*types.LegalDraftApproveResult, error)
 	// Discard deletes the draft (the PDF stays stored); its requests go
 	// back to "requested".
 	Discard(ctx context.Context, id string) error

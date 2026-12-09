@@ -17,6 +17,9 @@ export interface TenantInfo {
   business?: string;
   storage_quota?: number;
   storage_used?: number;
+  /** Members' personal MCP tokens also reach this organization's knowledge
+   * bases (Admin switch, /tenant/mcp-access). */
+  mcp_member_kb_access?: boolean;
   created_at: string;
   updated_at: string;
 }

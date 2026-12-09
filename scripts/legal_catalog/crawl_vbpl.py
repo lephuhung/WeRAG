@@ -4,20 +4,31 @@
 Keeps the catalogue fresh without waiting for a new Hugging Face snapshot of
 th1nhng0/vietnamese-legal-documents. Sources, all public (checked 2026-10-12):
 
-  list       Next.js server action on https://vbpl.vn/van-ban/trung-uong
-             ({total, items[]}, 500 items per page)
-  detail     GET https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc/{id}
-             (metadata + full text HTML)
-  relations  the "diagram" server action: documentNamesByType = this
-             document acts on others, documentNamesBySource = others act on it.
-             The detail's "references" field the HF crawler read is now null.
+  list       POST <gateway>/qtdc/public/doc/all ({total, items[]}, at most
+             100 items per page; total is capped at 10000, so paging runs
+             until a short page)
+  recent     GET <gateway>/qtdc/public/doc/latest: the documents of the last
+             ~6 months with the effFrom/updatedDate the list rows lack
+  detail     GET <gateway>/qtdc/public/doc/{id} (metadata + full text HTML)
+  relations  GET <gateway>/qtdc/public/doc/{id}/diagram: documentNamesByType =
+             this document acts on others, documentNamesBySource = others act
+             on it. The detail's "references" field the HF crawler read is
+             now null.
+
+  <gateway> = https://vbpl-bientap-gateway.moj.gov.vn/api. Until 2026-12-06
+  the list and relations came from Next.js server actions on vbpl.vn; since
+  2026-12-07 vbpl.vn answers every scripted request with a WAF browser
+  challenge, while the gateway serves the same data as JSON.
 
 Document ids are the ones of the HF dataset and of legal_documents, so the
 output imports over the existing catalogue.
 
 Every run lists the whole central catalogue, then fetches detail, full text
 and relations only for documents that are new or whose list row changed
-(status, dates, updatedDate). State lives in <out-dir>/state.sqlite and is
+(status, dates, updatedDate). The gateway list rows carry no effFrom,
+effTo or updatedDate: a row keeps the stored values of the fields it lacks,
+and /latest refreshes effFrom/updatedDate of the recent documents, so the
+change signature stays comparable with the rows stored before. State lives in <out-dir>/state.sqlite and is
 committed per document, so an interrupted run resumes where it stopped.
 After crawling, the full set is exported:
 
@@ -67,11 +78,20 @@ import urllib.error
 import urllib.request
 
 SITE = "https://vbpl.vn"
-LIST_PAGE = SITE + "/van-ban/trung-uong"
-LOCAL_PAGE = SITE + "/van-ban/dia-phuong"
-DETAIL_URL = "https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc/{}"
-# The portal's WAF answers 403 to non-browser user agents.
+GATEWAY = "https://vbpl-bientap-gateway.moj.gov.vn/api/qtdc/public/doc"
+LIST_URL = GATEWAY + "/all"
+RECENT_URL = GATEWAY + "/latest?pageNumber={}&pageSize={}"
+DETAIL_URL = GATEWAY + "/{}"
+DIAGRAM_URL = GATEWAY + "/{}/diagram"
+# The gateway answers at most this many rows per page, whatever is asked.
+GATEWAY_PAGE_MAX = 100
+# List-row fields /latest knows and the gateway list rows lack.
+RECENT_FIELDS = ("effFrom", "effTo", "updatedDate")
+# The portal's WAF answers 403 to non-browser user agents and, since
+# 2026-12-04, to a request without Accept-Language (every page, at once: the
+# whole night failed on the list page).
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
+ACCEPT_LANGUAGE = "vi-VN,vi;q=0.9,en;q=0.8"
 # 403/429 mean "too fast": back off for long. Some documents answer 500 every
 # time, so server errors get only a few short retries before being skipped —
 # except on the catalogue list, where a 5xx is the portal's nightly outage
@@ -168,7 +188,7 @@ class Client:
     def fetch(self, url, data=None, headers=None, patient=False):
         """patient=True retries server errors as long as throttling (the
         request is essential, e.g. the list), else only a few times."""
-        hdrs = {"User-Agent": USER_AGENT, "Referer": SITE + "/"}
+        hdrs = {"User-Agent": USER_AGENT, "Accept-Language": ACCEPT_LANGUAGE, "Referer": SITE + "/"}
         hdrs.update(headers or {})
         for attempt in range(self.retries + 1):
             wait = self.last + self.delay - time.monotonic()
@@ -196,14 +216,18 @@ class Client:
             time.sleep(pause)
         raise RuntimeError("unreachable")
 
-    def action(self, action_id, args, page=LIST_PAGE, patient=False):
-        body = json.dumps(args, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        return self.fetch(page, data=body, patient=patient, headers={
-            "Next-Action": action_id,
-            "Accept": "text/x-component",
-            "Content-Type": "text/plain;charset=UTF-8",
-            "Origin": SITE,
-        })
+    def gateway(self, url, body=None, patient=False):
+        """The "data" of a gateway JSON answer (GET, or POST of body);
+        ValueError when the gateway reports a failure."""
+        data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
+        headers = {"Accept": "application/json", "Origin": SITE}
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        payload = json.loads(self.fetch(url, data=data, headers=headers, patient=patient))
+        if not isinstance(payload, dict) or payload.get("success") is not True:
+            msg = payload.get("message") or payload.get("messageCode") if isinstance(payload, dict) else payload
+            raise ValueError(str(msg)[:200])
+        return payload.get("data")
 
 
 def open_state(db):
@@ -219,58 +243,6 @@ def open_state(db):
 
 def log(msg):
     print(f"{dt.datetime.now():%H:%M:%S} {msg}", flush=True)
-
-
-def rsc_object(text, key):
-    """Return the first JSON object holding key in a React Server Components
-    response. Large rows are length-prefixed, so objects are not line-aligned."""
-    dec = json.JSONDecoder()
-    for m in re.finditer(r"[0-9a-f]+:(?=\{)", text):
-        try:
-            obj, _ = dec.raw_decode(text, m.end())
-        except json.JSONDecodeError:
-            continue
-        if isinstance(obj, dict) and key in obj:
-            return obj
-    return None
-
-
-def discover_actions(client):
-    """Find the list and diagram server-action ids in the site's JS bundle.
-
-    The ids change with every portal deployment. They are resolved by code
-    structure — the react-query hooks with queryKey ["documents","all"] and
-    ["documents","diagram"] call an export of the documents service module,
-    whose exports are server references — so no unknown action is ever called
-    (the bundle also holds actions that write, e.g. feedback)."""
-    html = client.fetch(LIST_PAGE)
-    chunks = [client.fetch(SITE + p) for p in sorted(set(re.findall(r'/_next/static/chunks/[^"\']+\.js', html)))]
-    found = {}
-    for js in chunks:
-        for name, key in (("list", "all"), ("diagram", "diagram")):
-            m = re.search(r'queryKey:\["documents","%s",\w+\],queryFn:.{0,200}?\(0,(\w+)\.(\w+)\)' % key, js)
-            if name in found or not m:
-                continue
-            var, export = m.groups()
-            # The import nearest before the hook belongs to the same module.
-            imports = re.findall(r"\b%s=\w+\((\d+)\)" % re.escape(var), js[:m.start()])
-            if not imports:
-                continue
-            for other in chunks:
-                start = other.find("%s:function(e,t,n)" % imports[-1])
-                if start < 0:
-                    continue
-                body = other[start:start + 4000]
-                local = re.search(r"\b%s:function\(\)\{return (\w+)\}" % re.escape(export), body)
-                ref = local and re.search(
-                    r'\b%s=\(0,\w+\.\$\)\("([0-9a-f]{40,42})"\)' % re.escape(local.group(1)), body)
-                if ref:
-                    found[name] = ref.group(1)
-                    break
-    if len(found) == 2:
-        return found["list"], found["diagram"]
-    raise SystemExit(f"could not find the server actions in the vbpl.vn bundle (found {found}); "
-                     "pass --list-action / --diagram-action")
 
 
 def vn_date(value):
@@ -321,22 +293,65 @@ def issued_since(doc, min_year, unknown):
         return unknown
 
 
-def crawl_list(client, db, action, args):
-    page, size, seen = 1, args.page_size, 0
+def recent_fields(client):
+    """{id: {effFrom, effTo, updatedDate}} of the documents /latest lists
+    (about the last 6 months, newest first). Optional: on a failure the rows
+    keep their stored values."""
+    out, page = {}, 1
+    try:
+        while True:
+            res = client.gateway(RECENT_URL.format(page, GATEWAY_PAGE_MAX)) or {}
+            items = res.get("items") or []
+            for item in items:
+                if item.get("id"):
+                    out[str(item["id"])] = {k: item[k] for k in RECENT_FIELDS if k in item}
+            if len(items) < GATEWAY_PAGE_MAX:
+                break
+            page += 1
+    except (urllib.error.URLError, ValueError, TimeoutError, ConnectionError) as e:
+        log(f"recent documents page {page}: {e} (the stored effFrom/updatedDate stay)")
+    log(f"{len(out)} recent documents with their update date")
+    return out
+
+
+def merge_list_item(stored, item, recent):
+    """The gateway row over the stored one: fields the row lacks (effFrom,
+    effTo, updatedDate, docAbs…) keep their stored value, /latest's values
+    win for the recent documents."""
+    merged = dict(stored or {})
+    merged.update(item)
+    merged.update(recent or {})
+    return merged
+
+
+def crawl_list(client, db, args):
+    page, seen = 1, 0
+    size = max(1, min(args.page_size, GATEWAY_PAGE_MAX))
     level = "DIA_PHUONG" if args.province else "TRUNG_UONG"
+    recent = recent_fields(client)
+    listed = set()
     while True:
-        text = client.action(action, [{
+        res = client.gateway(LIST_URL, {
             "pageNumber": page, "pageSize": size, "sortBy": "issueDate",
             "sortDirection": "desc", "agencyLevel": level,
-        }], page=LOCAL_PAGE if args.province else LIST_PAGE, patient=True)
-        res = rsc_object(text, "items")
-        if res is None:
-            raise SystemExit(f"list page {page}: unexpected response (action id changed?): {text[:200]!r}")
-        items = res.get("items") or []
+        }, patient=True)
+        if not isinstance(res, dict) or not isinstance(res.get("items", []), list):
+            raise SystemExit(f"list page {page}: unexpected response: {str(res)[:200]!r}")
+        items = [i for i in res.get("items") or [] if i.get("id")]
+        ids = [str(i["id"]) for i in items]
+        if items and listed.issuperset(ids):
+            raise SystemExit(f"list page {page}: only rows already listed (paging ignored?)")
+        listed.update(ids)
+        stored = {}
+        for i in range(0, len(ids), 500):
+            chunk = ids[i:i + 500]
+            stored.update((r[0], json.loads(r[1])) for r in db.execute(
+                "SELECT id, list_item FROM docs WHERE id IN (%s)" % ",".join("?" * len(chunk)), chunk))
         with db:
             for item in items:
-                if not item.get("id") or args.province and not in_provinces(item, args.province):
+                if args.province and not in_provinces(item, args.province):
                     continue
+                item = merge_list_item(stored.get(str(item["id"])), item, recent.get(str(item["id"])))
                 db.execute(
                     "INSERT INTO docs (id, list_sig, list_item, kept) VALUES (?,?,?,?) "
                     "ON CONFLICT(id) DO UPDATE SET list_sig=excluded.list_sig, "
@@ -344,14 +359,14 @@ def crawl_list(client, db, action, args):
                     (str(item["id"]), list_signature(item), json.dumps(item, ensure_ascii=False),
                      int(is_kept(item, args.min_year, args.all_central, args.province))))
         seen += len(items)
-        total = int(res.get("total") or 0)
-        if page == 1 or page % 20 == 0:
-            log(f"list page {page}: {seen}/{total}")
-        if not items or seen >= total:
-            log(f"listed {seen} of {total} {level} documents")
+        if page == 1 or page % 50 == 0:
+            log(f"list page {page}: {seen}")
+        # total is capped at 10000: the list ends with a short page
+        if len(items) < size:
+            log(f"listed {seen} {level} documents")
             return
         if args.province and not any(issued_since(i, args.min_year, unknown=False) for i in items):
-            log(f"listed {seen} of {total} {level} documents, the rest issued before {args.min_year}")
+            log(f"listed {seen} {level} documents, the rest issued before {args.min_year}")
             return
         page += 1
 
@@ -377,7 +392,7 @@ def save_fetched(db, doc_id, detail, diagram, sig):
              sig, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), doc_id))
 
 
-def crawl_documents(client, db, action, args):
+def crawl_documents(client, db, args):
     """Fetch the new or changed documents. The stored full text is removed
     only when a document turns fully expired; an empty text for any other
     document keeps the previous one (fetched again next run). The expiry
@@ -399,12 +414,17 @@ def crawl_documents(client, db, action, args):
     for n, doc_id in enumerate(todo, 1):
         sig = db.execute("SELECT list_sig FROM docs WHERE id=?", (doc_id,)).fetchone()[0]
         try:
-            payload = json.loads(client.fetch(DETAIL_URL.format(doc_id), headers={"Accept": "application/json"}))
-            detail = payload.get("data") if payload.get("success") is True else None
+            try:
+                detail = client.gateway(DETAIL_URL.format(doc_id))
+            except ValueError as e:
+                raise ValueError(f"detail: {e}") from None
             if not isinstance(detail, dict):
-                raise ValueError(f"detail: {payload.get('message') or payload.get('messageCode')}")
-            diagram = rsc_object(client.action(action, [doc_id]), "documentNamesByType")
-            if diagram is None:
+                raise ValueError("detail: empty")
+            try:
+                diagram = client.gateway(DIAGRAM_URL.format(doc_id))
+            except ValueError as e:
+                raise ValueError(f"diagram: {e}") from None
+            if not isinstance(diagram, dict) or "documentNamesByType" not in diagram:
                 raise ValueError("diagram: unexpected response")
         except (urllib.error.URLError, ValueError, TimeoutError, ConnectionError) as e:
             with db:
@@ -590,7 +610,8 @@ def main():
     ap.add_argument("--all-central", action="store_true", help="keep every central document, no type/year filter")
     ap.add_argument("--delay", type=float, default=0.5, help="seconds between requests (default 0.5)")
     ap.add_argument("--retries", type=int, default=6)
-    ap.add_argument("--page-size", type=int, default=500)
+    ap.add_argument("--page-size", type=int, default=GATEWAY_PAGE_MAX,
+                    help=f"list rows per page (the gateway serves at most {GATEWAY_PAGE_MAX})")
     ap.add_argument("--limit", type=int, default=0, help="fetch at most N documents this run")
     ap.add_argument("--refetch-all", action="store_true", help="refetch every kept document, changed or not")
     ap.add_argument("--skip-list", action="store_true", help="reuse the stored list, only fetch and export")
@@ -600,8 +621,6 @@ def main():
                          "not the list metadata of the other central ones")
     ap.add_argument("--province", action="append", default=[], metavar="UNIT_ID",
                     help="crawl local documents of this province (vbpl administrative unit id; repeatable)")
-    ap.add_argument("--list-action", help="server action id of the catalogue search")
-    ap.add_argument("--diagram-action", help="server action id of the relation diagram")
     ap.add_argument("--summary", help="write this run's counts as JSON to this file (the sync's run monitor)")
     ap.add_argument("--max-expired-removals", type=int, default=None, metavar="N",
                     help="remove at most N full texts of newly fully expired documents per run "
@@ -615,21 +634,15 @@ def main():
     db = open_state(sqlite3.connect(os.path.join(args.out_dir, "state.sqlite")))
     if not args.export_only:
         client = Client(args.delay, args.retries)
-        list_action, diagram_action = args.list_action, args.diagram_action
-        if not (list_action and diagram_action):
-            found = discover_actions(client)
-            list_action = list_action or found[0]
-            diagram_action = diagram_action or found[1]
-        log(f"actions: list {list_action}, diagram {diagram_action}")
         if not args.skip_list:
-            crawl_list(client, db, list_action, args)
+            crawl_list(client, db, args)
             # Filters may have changed since the rows were stored.
             with db:
                 for doc_id, item in db.execute("SELECT id, list_item FROM docs").fetchall():
                     db.execute("UPDATE docs SET kept=? WHERE id=?",
                                (int(is_kept(json.loads(item), args.min_year, args.all_central, args.province)),
                                 doc_id))
-        summary.update(crawl_documents(client, db, diagram_action, args))
+        summary.update(crawl_documents(client, db, args))
         log(f"{client.requests} requests")
         summary["requests"] = client.requests
     summary.update(export(db, args))

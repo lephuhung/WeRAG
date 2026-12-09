@@ -17,15 +17,22 @@ import {
   createSystemUser,
   listSystemUsers,
   promoteUserToSystemAdmin,
+  resendSystemUserVerification,
   resetUserPassword,
   revokeSystemAdmin,
+  setSystemUserActive,
+  systemUserStatus,
   updateSystemUserRole,
+  verifySystemUserEmail,
   type SystemAdminUser,
+  type SystemUserFilter,
+  type SystemUserStatus,
 } from "@/lib/api/system";
 import type { TenantRole } from "@/lib/api/tenants";
 import { ApiError } from "@/lib/api-client";
-import { formatDate } from "@/lib/datetime";
+import { formatDate, formatDateTime } from "@/lib/datetime";
 import { userErrorMessage } from "@/lib/user-error";
+import { AdminDeleteUserButton } from "@/components/settings/admin-delete-user-button";
 
 const initials = (name: string) =>
   name
@@ -48,6 +55,60 @@ const ROLE_BADGE_STYLES: Record<TenantRole, string> = {
 
 /* Page size of the user list — the API is offset/limit based. */
 const USERS_PAGE_SIZE = 200;
+
+const STATUS_FILTERS: ("" | SystemUserFilter)[] = ["", "active", "unverified", "disabled", "idle"];
+
+const STATUS_LABEL_KEYS = {
+  active: "usrp.statusActive",
+  unverified: "usrp.statusUnverified",
+  disabled: "usrp.statusDisabled",
+} as const;
+
+const FILTER_LABEL_KEYS = { ...STATUS_LABEL_KEYS, idle: "usrp.filterIdle" } as const;
+
+type TFn = ReturnType<typeof useT>["t"];
+
+/* "5 phút trước", "3 ngày trước"… for the last sign-in; the exact time is
+ * in the tooltip. */
+function relativeAgo(iso: string, t: TFn, now: number = Date.now()): string {
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return "—";
+  const sec = Math.max(0, Math.floor((now - at) / 1000));
+  if (sec < 60) return t("usrp.agoJustNow");
+  const unit = (n: number, one: Parameters<TFn>[0], many: Parameters<TFn>[0]) => t(n === 1 ? one : many, { n });
+  const min = Math.floor(sec / 60);
+  if (min < 60) return unit(min, "usrp.agoMinute", "usrp.agoMinutes");
+  const hours = Math.floor(min / 60);
+  if (hours < 24) return unit(hours, "usrp.agoHour", "usrp.agoHours");
+  const days = Math.floor(hours / 24);
+  if (days < 30) return unit(days, "usrp.agoDay", "usrp.agoDays");
+  if (days < 365) return unit(Math.floor(days / 30), "usrp.agoMonth", "usrp.agoMonths");
+  return unit(Math.floor(days / 365), "usrp.agoYear", "usrp.agoYears");
+}
+
+const STATUS_BADGE_STYLES: Record<SystemUserStatus, string> = {
+  active: "badge-success",
+  unverified: "badge-warning",
+  disabled: "badge-error",
+};
+
+/* Backend string codes of the account-state endpoints → their own text. */
+const STATUS_ERROR_KEYS = {
+  CANNOT_LOCK_SELF: "usrp.err.lockSelf",
+  LAST_ACTIVE_SUPERADMIN: "usrp.err.lastAdmin",
+  EMAIL_NOT_CONFIGURED: "usrp.err.mailOff",
+  EMAIL_RESEND_TOO_SOON: "usrp.err.tooSoon",
+  EMAIL_ALREADY_VERIFIED: "usrp.err.alreadyVerified",
+  ACCOUNT_LOCKED: "usrp.err.lockedAccount",
+} as const;
+
+function statusErrorKey(e: unknown): (typeof STATUS_ERROR_KEYS)[keyof typeof STATUS_ERROR_KEYS] | null {
+  if (!(e instanceof ApiError) || !e.payload || typeof e.payload !== "object") return null;
+  const code = (e.payload as { code?: unknown }).code;
+  return typeof code === "string" && Object.prototype.hasOwnProperty.call(STATUS_ERROR_KEYS, code)
+    ? STATUS_ERROR_KEYS[code as keyof typeof STATUS_ERROR_KEYS]
+    : null;
+}
 
 /* Three-role segmented pill — click a segment to switch the user's role. */
 function RolePillToggle({
@@ -78,7 +139,7 @@ function RolePillToggle({
 }
 
 export default function SystemUsers() {
-  const { t } = useT();
+  const { t, locale } = useT();
   const toast = useToast();
   const auth = useAuth();
   const [allowed, setAllowed] = useState<boolean | null>(null);
@@ -91,6 +152,7 @@ export default function SystemUsers() {
    * loading row instead of the (still unknown) empty state. */
   const [loaded, setLoaded] = useState(false);
   const [q, setQ] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"" | SystemUserFilter>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [detail, setDetail] = useState<SystemAdminUser | null>(null);
@@ -105,24 +167,43 @@ export default function SystemUsers() {
   const [newPassword, setNewPassword] = useState("");
   const [revoking, setRevoking] = useState<SystemAdminUser | null>(null);
   const [promoting, setPromoting] = useState<SystemAdminUser | null>(null);
+  const [locking, setLocking] = useState<SystemAdminUser | null>(null);
+  const [lockReason, setLockReason] = useState("");
+
+  /* The filter is read through a ref so `load` keeps one identity (the
+   * retry / after-action reloads call it with the current filter). */
+  const statusRef = useRef<"" | SystemUserFilter>("");
+  useEffect(() => {
+    statusRef.current = statusFilter;
+  }, [statusFilter]);
+
+  /* Each load takes a number; an answer that is not the latest one (the
+   * filter or search changed meanwhile) is dropped. */
+  const loadSeq = useRef(0);
 
   const load = useCallback(async (query: string, pageNum: number) => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     try {
       const res = await listSystemUsers({
         limit: USERS_PAGE_SIZE,
         offset: (pageNum - 1) * USERS_PAGE_SIZE,
         q: query || undefined,
+        status: statusRef.current || undefined,
       });
+      if (seq !== loadSeq.current) return;
       setUsers(res.users ?? []);
       setTotal(res.total ?? 0);
       setError("");
     } catch (e) {
+      if (seq !== loadSeq.current) return;
       if (e instanceof ApiError && e.status === 403) setAllowed(false);
       else setError(userErrorMessage(e, t, "usrp.loadFailed"));
     } finally {
-      setLoading(false);
-      setLoaded(true);
+      if (seq === loadSeq.current) {
+        setLoading(false);
+        setLoaded(true);
+      }
     }
   }, []);
 
@@ -134,12 +215,12 @@ export default function SystemUsers() {
     return () => {
       clearTimeout(searchTimer.current);
     };
-  }, [q, page, allowed, load]);
+  }, [q, page, statusFilter, allowed, load]);
 
-  /* A new search always starts on the first page. */
+  /* A new search or filter always starts on the first page. */
   useEffect(() => {
     setPage(1);
-  }, [q]);
+  }, [q, statusFilter]);
 
   useEffect(() => {
     let alive = true;
@@ -170,7 +251,8 @@ export default function SystemUsers() {
       await load(q.trim(), page);
       return true;
     } catch (e) {
-      setError(userErrorMessage(e, t, "usrp.opFailed"));
+      const key = statusErrorKey(e);
+      setError(key ? t(key) : userErrorMessage(e, t, "usrp.opFailed"));
       return false;
     } finally {
       setBusy(false);
@@ -235,6 +317,36 @@ export default function SystemUsers() {
     });
   };
 
+  const submitLock = () => {
+    if (!locking) return;
+    const target = locking;
+    void run(() => setSystemUserActive(target.id, false, lockReason.trim() || undefined)).then((ok) => {
+      if (ok) {
+        setLocking(null);
+        setLockReason("");
+        toast.success(t("usrp.locked"));
+      }
+    });
+  };
+
+  const unlock = (u: SystemAdminUser) => {
+    void run(() => setSystemUserActive(u.id, true)).then((ok) => {
+      if (ok) toast.success(t("usrp.unlocked"));
+    });
+  };
+
+  const verifyEmail = (u: SystemAdminUser) => {
+    void run(() => verifySystemUserEmail(u.id)).then((ok) => {
+      if (ok) toast.success(t("usrp.verified"));
+    });
+  };
+
+  const resendVerification = (u: SystemAdminUser) => {
+    void run(() => resendSystemUserVerification(u.id)).then((ok) => {
+      if (ok) toast.success(t("usrp.resent", { email: u.email }));
+    });
+  };
+
   const currentTenantId = String(auth.selectedTenantId ?? auth.tenant?.id ?? "");
 
   const patchMembershipRole = (
@@ -275,6 +387,11 @@ export default function SystemUsers() {
     });
 
   const adminCount = users.filter((u) => u.is_system_admin).length;
+  /* Organizations the account being locked administers: their API keys act
+   * as the earliest admin and stop working when that admin is locked. */
+  const lockAdminOrgs = (locking?.memberships ?? [])
+    .filter((m) => m.role === "admin" || m.role === "owner")
+    .map((m) => m.tenant_name);
   const pageCount = Math.max(1, Math.ceil(total / USERS_PAGE_SIZE));
 
   return (
@@ -325,6 +442,18 @@ export default function SystemUsers() {
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
+        <PillGroup ariaLabel={t("usrp.filterAria")} className="shrink-0">
+          {STATUS_FILTERS.map((f) => (
+            <Pill
+              key={f || "all"}
+              active={statusFilter === f}
+              onClick={() => setStatusFilter(f)}
+              className="px-3 py-1.5 text-[13px]"
+            >
+              {f ? t(FILTER_LABEL_KEYS[f]) : t("usrp.filterAll")}
+            </Pill>
+          ))}
+        </PillGroup>
       </div>
 
       <DataTable
@@ -346,13 +475,14 @@ export default function SystemUsers() {
             ),
             className: "min-w-[280px]",
           },
-          { key: "status", header: t("usrp.colStatus"), className: "w-28" },
+          { key: "status", header: t("usrp.colStatus"), className: "w-44" },
           { key: "created", header: t("usrp.colCreated"), className: "w-32" },
-          { key: "actions", header: t("users.actions"), className: "w-[280px]", align: "right" },
+          { key: "lastLogin", header: t("usrp.colLastLogin"), className: "w-36" },
+          { key: "actions", header: t("users.actions"), className: "w-[400px]", align: "right" },
         ]}
         rows={users}
         rowKey={(u) => u.id}
-        minWidth="min-w-[960px]"
+        minWidth="min-w-[1280px]"
         loading={!loaded || loading}
         loadingLabel={t("common.loading")}
         emptyLabel={t("usrp.empty")}
@@ -362,6 +492,7 @@ export default function SystemUsers() {
         }}
         renderRow={(u) => {
           const memberships = sortedMemberships(u);
+          const status = systemUserStatus(u);
           return (
             <>
               <td className="px-5 py-3.5 align-middle">
@@ -413,23 +544,50 @@ export default function SystemUsers() {
                 )}
               </td>
               <td className="px-5 py-3.5 align-middle whitespace-nowrap">
-                <span
-                  className={`inline-flex items-center gap-1.5 text-xs font-medium ${
-                    u.is_active ? "text-success" : "text-muted"
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      u.is_active ? "bg-success" : "bg-muted-soft"
-                    }`}
-                  />
-                  {u.is_active ? t("mdl.active") : t("mdl.disabled")}
+                <span className={`badge-pill ${STATUS_BADGE_STYLES[status]} text-[10px] normal-case tracking-normal`}>
+                  {t(STATUS_LABEL_KEYS[status])}
                 </span>
+                {status === "unverified" && (
+                  <div className="mt-1.5 flex flex-col items-start gap-1">
+                    <button
+                      type="button"
+                      className="caption text-info hover:underline disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        verifyEmail(u);
+                      }}
+                      disabled={busy}
+                      title={t("usrp.verifyTip")}
+                    >
+                      {t("usrp.verifyCta")}
+                    </button>
+                    <button
+                      type="button"
+                      className="caption text-info hover:underline disabled:opacity-50"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        resendVerification(u);
+                      }}
+                      disabled={busy}
+                    >
+                      {t("usrp.resendCta")}
+                    </button>
+                  </div>
+                )}
               </td>
               <td className="px-5 py-3.5 align-middle whitespace-nowrap">
                 <span className="caption text-muted">
                   {u.created_at ? formatDate(u.created_at) : "—"}
                 </span>
+              </td>
+              <td className="px-5 py-3.5 align-middle whitespace-nowrap">
+                {u.last_login_at ? (
+                  <span className="caption text-muted" title={formatDateTime(u.last_login_at, locale) || undefined}>
+                    {relativeAgo(u.last_login_at, t)}
+                  </span>
+                ) : (
+                  <span className="caption text-muted-soft">{t("usrp.neverLoggedIn")}</span>
+                )}
               </td>
               <td
                 className="px-5 py-3.5 align-middle text-right whitespace-nowrap"
@@ -470,6 +628,33 @@ export default function SystemUsers() {
                     >
                       {t("usrp.resetCta")}
                     </button>
+                  )}
+                  {u.is_active ? (
+                    <button
+                      className="btn btn-row btn-soft text-error"
+                      onClick={() => {
+                        setLockReason("");
+                        setError("");
+                        setLocking(u);
+                      }}
+                      disabled={busy || u.id === meId}
+                      title={u.id === meId ? t("usrp.lockSelfTip") : t("usrp.lockCta")}
+                      aria-label={t("usrp.lockCta")}
+                    >
+                      {t("usrp.lockCta")}
+                    </button>
+                  ) : (
+                    <button
+                      className="btn btn-row btn-soft"
+                      onClick={() => unlock(u)}
+                      disabled={busy}
+                      aria-label={t("usrp.unlockCta")}
+                    >
+                      {t("usrp.unlockCta")}
+                    </button>
+                  )}
+                  {u.id !== meId && (
+                    <AdminDeleteUserButton user={u} disabled={busy} onDeleted={() => void load(q, page)} />
                   )}
                 </div>
               </td>
@@ -525,7 +710,7 @@ export default function SystemUsers() {
                 .map((m) => (
                   <div
                     key={m.tenant_id}
-                    className="card-inset flex items-center justify-between gap-3 px-3 py-2.5"
+                    className="card-inset flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-2.5"
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded bg-surface-strong text-[11px] font-semibold text-muted">
@@ -700,6 +885,45 @@ export default function SystemUsers() {
           <button className="btn btn-danger" onClick={submitRevoke} disabled={busy}>
             {t("usrp.revokeBtn")}
           </button>
+        </div>
+      </Modal>
+
+      {/* lock confirm */}
+      <Modal
+        open={locking !== null}
+        title={t("usrp.lockTitle", { name: locking?.username ?? "" })}
+        onClose={() => setLocking(null)}
+        width="w-[460px]"
+      >
+        <div className="flex flex-col gap-4">
+          <p className="body-sm text-body">
+            {t("usrp.lockBody", { name: locking?.username ?? "", email: locking?.email ?? "" })}
+          </p>
+          {lockAdminOrgs.length > 0 && (
+            <Notice tone="warning">
+              {t("usrp.lockAdminWarn", { orgs: lockAdminOrgs.join(", ") })}
+            </Notice>
+          )}
+          {error && <Notice tone="error">{error}</Notice>}
+          <div>
+            <FieldLabel htmlFor="usrp-lock-reason">{t("usrp.lockReason")}</FieldLabel>
+            <textarea
+              id="usrp-lock-reason"
+              className="input min-h-[72px] py-2"
+              maxLength={500}
+              placeholder={t("usrp.lockReasonPh")}
+              value={lockReason}
+              onChange={(e) => setLockReason(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-3">
+            <button className="btn btn-outline" onClick={() => setLocking(null)}>
+              {t("common.cancel")}
+            </button>
+            <button className="btn btn-danger" onClick={submitLock} disabled={busy}>
+              {t("usrp.lockBtn")}
+            </button>
+          </div>
         </div>
       </Modal>
 

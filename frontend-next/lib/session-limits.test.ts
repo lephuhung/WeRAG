@@ -44,3 +44,12 @@ describe("plan features", () => {
     assert.equal(planFeatureValue({ "agent.turn_token_cap": "x" }, "agent.turn_token_cap"), 0);
   });
 });
+
+describe("MCP plan features", () => {
+  it("stores the daily cap and keeps a stale unknown key as it is", () => {
+    const stale = { "mcp.enabled": 1 };
+    const f = withPlanFeature(stale, "mcp.daily_tokens", 200000);
+    assert.equal(planFeatureValue(f, "mcp.daily_tokens"), 200000);
+    assert.deepEqual(withPlanFeature(f, "mcp.daily_tokens", 0), stale);
+  });
+});

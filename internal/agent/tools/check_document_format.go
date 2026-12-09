@@ -246,6 +246,7 @@ func (t *CheckDocumentFormatTool) Execute(ctx context.Context, args json.RawMess
 	}
 	var (
 		content  []byte
+		docID    string // the checked document (workspace only)
 		fileName string
 		revision int
 		seq      int
@@ -253,7 +254,7 @@ func (t *CheckDocumentFormatTool) Execute(ctx context.Context, args json.RawMess
 		err      error
 	)
 	if t.workspace != nil {
-		content, fileName, revision, seq, snapped, err = t.readCurrent(ctx, in.Document)
+		content, docID, fileName, revision, seq, snapped, err = t.readCurrent(ctx, in.Document)
 	} else {
 		content, fileName, revision, err = t.source(ctx, tenantID, in.FileName)
 	}
@@ -275,7 +276,11 @@ func (t *CheckDocumentFormatTool) Execute(ctx context.Context, args json.RawMess
 	var spelling chan *spellingPass
 	if mark && t.speller != nil {
 		spelling = make(chan *spellingPass, 1)
-		go func() { spelling <- t.speller.spellingPassOf(ctx, content) }()
+		// bound to the document so its findings are remembered for a later
+		// "sửa các lỗi đó" (spelling_fix_proposal.go) and its "not a mistake"
+		// verdicts apply
+		speller := t.speller.ForDocument(docID)
+		go func() { spelling <- speller.spellingPassOf(ctx, content) }()
 	}
 
 	out := t.check(ctx, content, fileName, in.DocumentType)
@@ -394,22 +399,22 @@ func (t *CheckDocumentFormatTool) recordResult(ctx context.Context, ref string, 
 // saved file. When the snapshot fails the saved version is checked, and
 // snapped is false: nothing is marked then.
 func (t *CheckDocumentFormatTool) readCurrent(ctx context.Context, ref string) (
-	content []byte, fileName string, revision, seq int, snapped bool, err error,
+	content []byte, docID, fileName string, revision, seq int, snapped bool, err error,
 ) {
 	target, err := resolveTargetDocument(ctx, t.workspace, t.sessionID, ref, false)
 	if err != nil {
-		return nil, "", -1, 0, false, err
+		return nil, "", "", -1, 0, false, err
 	}
 	content, ws, seq, err := snapshotDocument(ctx, t.workspace, t.sessionID, target.ID, "kiểm tra thể thức")
 	if err != nil {
 		logger.Warnf(ctx, "check_document_format: no snapshot, checking the saved version unmarked: %v", err)
 		content, ws, err = readListedDocument(ctx, t.workspace, t.sessionID, target)
 		if err != nil {
-			return nil, "", -1, 0, false, err
+			return nil, "", "", -1, 0, false, err
 		}
-		return content, ws.FileName, ws.Revision, 0, false, nil
+		return content, target.ID, ws.FileName, ws.Revision, 0, false, nil
 	}
-	return content, ws.FileName, ws.Revision, seq, true, nil
+	return content, target.ID, ws.FileName, ws.Revision, seq, true, nil
 }
 
 // markFindings plans the editor marks on the checked version: the

@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../styles/theme-anthropic.css";
+@import "../styles/theme-white.css"; /* neutral white preset */
 @import "../styles/font-scale.css";
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -571,6 +572,7 @@ html.dark {
   }
   .chat-markdown p {
     margin: 0 0 16px;
+    text-align: justify;
   }
   .chat-markdown p:last-child {
     margin-bottom: 0;
@@ -600,6 +602,7 @@ html.dark {
   }
   .chat-markdown li {
     margin: 2px 0;
+    text-align: justify;
   }
   .chat-markdown ul {
     list-style: disc;

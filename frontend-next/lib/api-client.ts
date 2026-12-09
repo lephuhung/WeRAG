@@ -299,6 +299,8 @@ const PUBLIC_AUTH_PATHS = [
   "/auth/register",
   "/auth/oidc/",
   "/auth/invitations/lookup",
+  "/auth/email/",
+  "/auth/password/",
   "/api/v1/embed/",
 ];
 

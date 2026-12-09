@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/logger"
 	"github.com/Tencent/WeKnora/internal/types"
 	"github.com/Tencent/WeKnora/internal/types/interfaces"
 )
@@ -25,7 +26,10 @@ type usageBillingService struct {
 	tenants  interfaces.TenantRepository
 	users    interfaces.UserRepository
 	settings interfaces.SystemSettingService
-	now      func() time.Time
+	// referrals holds, releases and earns referral reward balances with
+	// the order changes (nil = no referral rewards).
+	referrals interfaces.ReferralLedger
+	now       func() time.Time
 }
 
 // NewUsageBillingService creates the service.
@@ -36,10 +40,11 @@ func NewUsageBillingService(
 	tenants interfaces.TenantRepository,
 	users interfaces.UserRepository,
 	settings interfaces.SystemSettingService,
+	referrals interfaces.ReferralLedger,
 ) interfaces.UsageBillingService {
 	return &usageBillingService{
 		repo: repo, plans: plans, planRepo: planRepo, tenants: tenants, users: users,
-		settings: settings, now: time.Now,
+		settings: settings, referrals: referrals, now: time.Now,
 	}
 }
 
@@ -337,7 +342,41 @@ func renewsSubscription(cur *types.UsageSubscription, planID, mode string, now t
 
 func (s *usageBillingService) Quote(ctx context.Context, req types.UsageQuoteRequest, scopeID string) (*types.UsageQuote, error) {
 	q, _, err := s.quote(ctx, req, strings.TrimSpace(scopeID), false)
-	return q, err
+	if err != nil {
+		return nil, err
+	}
+	if err := s.applyReward(ctx, q, req.CallerUserID, req.UseReward); err != nil {
+		return nil, err
+	}
+	return q, nil
+}
+
+// applyReward pays part of what is left (after the credit and the promo
+// code) with userID's referral reward balance when use is set: at most
+// referral.spend_max_percent of the total, at most the balance. The
+// balance and the most the order may take are always filled for the page.
+func (s *usageBillingService) applyReward(ctx context.Context, q *types.UsageQuote, userID string, use bool) error {
+	if s.referrals == nil || userID == "" || types.IsSyntheticUserID(userID) {
+		return nil
+	}
+	balance, err := s.referrals.SpendableBalance(ctx, userID)
+	if err != nil {
+		if use {
+			return err
+		}
+		// the balance only informs the page: a failed read never blocks
+		// a quote or an order that does not use it
+		logger.Warnf(ctx, "[Billing] reading the reward balance of %s failed: %v", userID, err)
+		return nil
+	}
+	q.RewardBalanceVND = balance
+	limit := mulDivFloor(q.TotalVND, s.referrals.SpendMaxPercent(ctx), 100)
+	q.RewardMaxVND = min(balance, limit)
+	if use && q.RewardMaxVND > 0 {
+		q.RewardVND = q.RewardMaxVND
+		q.TotalVND -= q.RewardVND
+	}
+	return nil
 }
 
 func newUsageOrderCode() (string, error) {
@@ -373,6 +412,10 @@ func (s *usageBillingService) CreateOrder(
 	if err != nil {
 		return nil, err
 	}
+	// the creator's own reward balance (re-checked under their lock below)
+	if err := s.applyReward(ctx, q, createdBy, req.UseReward); err != nil {
+		return nil, err
+	}
 	now := s.now()
 	order := &types.UsageOrder{
 		ID:            uuid.New().String(),
@@ -388,6 +431,7 @@ func (s *usageBillingService) CreateOrder(
 		SubtotalVND:   q.SubtotalVND,
 		PromoCode:     q.PromoCode,
 		DiscountVND:   q.DiscountVND,
+		RewardVND:     q.RewardVND,
 		TotalVND:      q.TotalVND,
 		Status:        types.UsageOrderPending,
 		PaymentMethod: types.UsagePaymentBankTransfer,
@@ -490,11 +534,16 @@ func (s *usageBillingService) CreateOrder(
 				return s.repo.CreateOrder(ctx, order)
 			})
 			if err == nil {
-				return nil
+				break
 			}
 			if !isUniqueViolation(err) || attempt == 4 {
 				return err
 			}
+		}
+		// the reward balance the order uses is held like the promo use:
+		// under the buyer's lock, refused when it no longer covers it
+		if order.RewardVND > 0 && s.referrals != nil {
+			return s.referrals.HoldForOrder(ctx, order)
 		}
 		return nil
 	})
@@ -520,9 +569,21 @@ func (s *usageBillingService) expireDue(ctx context.Context) error {
 					return err
 				}
 			}
+			if err := s.releaseReward(ctx, o); err != nil {
+				return err
+			}
 		}
 		return nil
 	})
+}
+
+// releaseReward gives back the reward balance a cancelled or expired order
+// held (as its promo use is given back).
+func (s *usageBillingService) releaseReward(ctx context.Context, o *types.UsageOrder) error {
+	if o.RewardVND <= 0 || s.referrals == nil {
+		return nil
+	}
+	return s.referrals.ReleaseForOrder(ctx, o)
 }
 
 func (s *usageBillingService) GetOrder(ctx context.Context, id string) (*types.UsageOrderView, error) {
@@ -605,9 +666,11 @@ func (s *usageBillingService) CancelOrder(ctx context.Context, id string, force 
 			return err
 		}
 		if o.PromoCodeID != nil {
-			return s.repo.AddPromoUse(ctx, *o.PromoCodeID, -1)
+			if err := s.repo.AddPromoUse(ctx, *o.PromoCodeID, -1); err != nil {
+				return err
+			}
 		}
-		return nil
+		return s.releaseReward(ctx, o)
 	})
 	if err != nil {
 		return nil, err
@@ -622,7 +685,9 @@ func (s *usageBillingService) CancelOrder(ctx context.Context, id string, force 
 // paid.
 func (s *usageBillingService) ConfirmOrder(ctx context.Context, id, confirmedBy string) (*types.UsageOrderView, error) {
 	var o *types.UsageOrder
+	var earned *types.ReferralLedgerEntry
 	err := s.repo.InTransaction(ctx, func(ctx context.Context) error {
+		earned = nil
 		var err error
 		if o, err = s.getPendingOrderForUpdate(ctx, id, "confirmed"); err != nil {
 			return err
@@ -642,6 +707,11 @@ func (s *usageBillingService) ConfirmOrder(ctx context.Context, id, confirmedBy 
 		if err := s.repo.UpdateOrder(ctx, o); err != nil {
 			return err
 		}
+		// the referrer of the buyer earns their reward (a savepoint: a
+		// failure there is logged and never blocks the confirmation)
+		if s.referrals != nil {
+			earned = s.referrals.EarnForOrder(ctx, o)
+		}
 		// the payment checker marks the transfers it confirmed with itself
 		// (confirmPaid); a SuperAdmin's confirmation settles the money the
 		// order was holding, so it no longer shows as refused
@@ -652,6 +722,9 @@ func (s *usageBillingService) ConfirmOrder(ctx context.Context, id, confirmedBy 
 	})
 	if err != nil {
 		return nil, err
+	}
+	if earned != nil {
+		s.referrals.NotifyEarned(ctx, earned)
 	}
 	return s.view(ctx, o), nil
 }
@@ -704,6 +777,9 @@ func (s *usageBillingService) apply(ctx context.Context, o *types.UsageOrder, no
 		from := now
 		if cur.EndsAt != nil && cur.EndsAt.After(now) {
 			from = *cur.EndsAt
+		} else {
+			// the paid period starts now: so do its quota cycles
+			cur.CycleAnchor, cur.CycleCarryFrom, cur.CycleCarryUntil = timePtr(now), nil, nil
 		}
 		ends := types.SubscriptionEndVN(from, o.Months)
 		cur.EndsAt = &ends

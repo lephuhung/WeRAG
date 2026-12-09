@@ -13,7 +13,12 @@ COPY . .
 # /files itself, so this only matters for requests that reach Next directly.
 ARG WERAG_BACKEND_URL=http://app:8080
 ARG NODE_MAX_OLD_SPACE_SIZE=4096
+# Public origin baked into canonical links, sitemap and link-preview
+# (og:image) URLs of the statically rendered pages; empty = the production
+# domain (lib/site-metadata.ts).
+ARG WERAG_SITE_URL=
 ENV WERAG_BACKEND_URL=${WERAG_BACKEND_URL} \
+    WERAG_SITE_URL=${WERAG_SITE_URL} \
     NEXT_OUTPUT_STANDALONE=1 \
     NEXT_TELEMETRY_DISABLED=1 \
     NODE_OPTIONS=--max-old-space-size=${NODE_MAX_OLD_SPACE_SIZE}

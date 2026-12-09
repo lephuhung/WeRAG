@@ -3,7 +3,9 @@
  * "ABC — which meaning?" / "what is the word X?" (display_type
  * abbreviation_choice). Picking an option sends option.resend as the next
  * user message and the assistant continues; an option with an input asks
- * for text first and sends its template with "{text}" filled in.
+ * for text first and sends its template with "{text}" filled in. Under
+ * the options a free text box takes the answer none of them gives (the
+ * full số hiệu or title, another meaning, a sharper question).
  *
  * The payload arrives as a tool result (live) or an agent step (history).
  * Pure helpers here; the component is choice-list.tsx.
@@ -46,6 +48,23 @@ export function optionMessage(o: ChoiceOption, text = ""): string {
   return o.input ? (o.template ?? "").split("{text}").join(text.trim()) : o.resend;
 }
 
+/** The free answer under the options, for when none of them is what the
+ * user meant. */
+export interface ChoiceOther {
+  /** The message sent: "{text}" replaced by what was typed. */
+  template: string;
+  /** Put before a typed bare number ("53/2024/NĐ-CP" → "Nghị định 53/2024/NĐ-CP"). */
+  numberPrefix?: string;
+}
+
+/** The message the free answer sends. */
+export function otherMessage(other: ChoiceOther, text: string): string {
+  let v = text.trim();
+  const prefix = other.numberPrefix?.trim();
+  if (prefix && /^\d/.test(v)) v = `${prefix} ${v}`;
+  return other.template.split("{text}").join(v);
+}
+
 export interface ChoiceList {
   kind: typeof LEGAL_CANDIDATES_TYPE | typeof ABBREVIATION_CHOICE_TYPE | typeof BROAD_QUERY_TYPE | typeof AGENT_HANDOFF_TYPE;
   /** What is being asked about ("Nghị định 53", "ABC"). */
@@ -53,6 +72,8 @@ export interface ChoiceList {
   /** How many options there are in all (the list may be shorter). */
   total: number;
   options: ChoiceOption[];
+  /** The free text box under the options (none for the agent hand-off). */
+  other?: ChoiceOther;
 }
 
 function rec(v: unknown): Record<string, unknown> | null {
@@ -88,7 +109,14 @@ export function parseChoiceList(data: unknown): ChoiceList | null {
       });
     }
     if (options.length === 0) return null;
-    return { kind: LEGAL_CANDIDATES_TYPE, subject: str(d.reference), total: Number(d.total) || options.length, options };
+    // the typed answer takes the place of the bare reference in the question
+    const query = str(d.query).trim();
+    const reference = str(d.reference).trim();
+    const template = !query ? "{text}" : reference && query.includes(reference) ? query.replace(reference, "{text}") : `${query} ({text})`;
+    return {
+      kind: LEGAL_CANDIDATES_TYPE, subject: reference, total: Number(d.total) || options.length, options,
+      other: { template, numberPrefix: str(d.doc_type) || undefined },
+    };
   }
   if (d.display_type === BROAD_QUERY_TYPE) {
     const options: ChoiceOption[] = [];
@@ -98,7 +126,7 @@ export function parseChoiceList(data: unknown): ChoiceList | null {
       options.push({ label: str(o.label), detail: str(o.detail) || undefined, resend: str(o.resend) });
     }
     if (options.length === 0) return null;
-    return { kind: BROAD_QUERY_TYPE, subject: str(d.topic), total: options.length, options };
+    return { kind: BROAD_QUERY_TYPE, subject: str(d.topic), total: options.length, options, other: { template: "{text}" } };
   }
   if (d.display_type === AGENT_HANDOFF_TYPE) {
     const agentId = str(d.target_agent_id);
@@ -133,7 +161,11 @@ export function parseChoiceList(data: unknown): ChoiceList | null {
       }
     }
     if (options.length === 0) return null;
-    return { kind: ABBREVIATION_CHOICE_TYPE, subject: str(d.subject), total: options.length, options };
+    // the meanings card: another meaning is answered as "ABC = …"; the
+    // unclear-word card already has its own "another answer" input
+    const subject = str(d.subject).trim();
+    const other = subject && !options.some((o) => o.input) ? { template: `${subject} = {text}` } : undefined;
+    return { kind: ABBREVIATION_CHOICE_TYPE, subject, total: options.length, options, other };
   }
   return null;
 }

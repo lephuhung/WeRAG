@@ -27,6 +27,9 @@ const (
 	UsageFeatureSessionMaxTurns = "session.max_turns"
 	// UsageFeatureSessionMaxTokens caps the tokens of one session.
 	UsageFeatureSessionMaxTokens = "session.max_tokens"
+	// UsageFeatureMCPDailyTokens caps the charged MCP tokens of one person
+	// per Vietnam day (UsageMetricMCPChargedTokens); absent or 0 = no cap.
+	UsageFeatureMCPDailyTokens = "mcp.daily_tokens"
 )
 
 // MinHistoryTokens is the floor of a plan's history budget: below it a
@@ -46,6 +49,9 @@ type UsagePlanFeatures struct {
 	HistoryTokens    int64 `json:"context.history_tokens,omitempty"`
 	SessionMaxTurns  int64 `json:"session.max_turns,omitempty"`
 	SessionMaxTokens int64 `json:"session.max_tokens,omitempty"`
+	// MCPDailyTokens is the optional daily MCP cap; personal MCP itself is
+	// in every package (no per-plan switch).
+	MCPDailyTokens int64 `json:"mcp.daily_tokens,omitempty"`
 }
 
 // usageFeatureFields maps each known key to its field, for parsing.
@@ -56,12 +62,14 @@ func (f *UsagePlanFeatures) fields() map[string]*int64 {
 		UsageFeatureHistoryTokens:    &f.HistoryTokens,
 		UsageFeatureSessionMaxTurns:  &f.SessionMaxTurns,
 		UsageFeatureSessionMaxTokens: &f.SessionMaxTokens,
+		UsageFeatureMCPDailyTokens:   &f.MCPDailyTokens,
 	}
 }
 
 // ParseUsagePlanFeatures reads the known keys of a plan's features object.
 // Empty or null input is no features. A known key must be a non-negative
-// whole number; unknown keys are ignored here and kept in storage.
+// whole number; unknown keys (a retired "mcp.enabled" included) are ignored
+// here and kept in storage.
 func ParseUsagePlanFeatures(raw JSON) (UsagePlanFeatures, error) {
 	var out UsagePlanFeatures
 	if len(raw) == 0 || string(raw) == "null" {
@@ -88,7 +96,7 @@ func ParseUsagePlanFeatures(raw JSON) (UsagePlanFeatures, error) {
 	return out, nil
 }
 
-// IsZero reports a plan without any cap.
+// IsZero reports a plan without any feature cap.
 func (f UsagePlanFeatures) IsZero() bool {
 	return f == UsagePlanFeatures{}
 }
@@ -133,6 +141,11 @@ type UsageTurnGrant struct {
 	// under the plan's questions caps; nil when nothing was reserved. Call
 	// ReleaseReservation once the question is in the counters.
 	Release func() `json:"-"`
+	// ReleaseTokens frees the place the usage check holds for this turn's
+	// tokens under the plan's tokens limits; nil when nothing was held.
+	// Call ReleaseTokenReservation once the turn is over (its token usage
+	// is then in the counters).
+	ReleaseTokens func() `json:"-"`
 }
 
 // ReleaseReservation releases the turn's reserved question. Nil-safe and
@@ -141,6 +154,21 @@ func (g *UsageTurnGrant) ReleaseReservation() {
 	if g != nil && g.Release != nil {
 		g.Release()
 	}
+}
+
+// ReleaseTokenReservation releases the place held for the turn's tokens.
+// Nil-safe and idempotent.
+func (g *UsageTurnGrant) ReleaseTokenReservation() {
+	if g != nil && g.ReleaseTokens != nil {
+		g.ReleaseTokens()
+	}
+}
+
+// ReleaseAll releases both reservations, for a turn that will not run or
+// is over. Nil-safe and idempotent.
+func (g *UsageTurnGrant) ReleaseAll() {
+	g.ReleaseReservation()
+	g.ReleaseTokenReservation()
 }
 
 // SessionCapMode says what reaching a per-session cap does to a turn.

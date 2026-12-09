@@ -142,6 +142,9 @@ func (h *UsageBillingHandler) Quote(c *gin.Context) {
 	if !ok {
 		return
 	}
+	// the caller's own referral reward balance is shown (and, with
+	// use_reward, applied) on the quote
+	req.CallerUserID, _ = types.UserIDFromContext(c.Request.Context())
 	q, err := h.billing.Quote(c.Request.Context(), req, scopeID)
 	if err != nil {
 		usageAdminFail(c, err)

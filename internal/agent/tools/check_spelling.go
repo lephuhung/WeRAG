@@ -268,6 +268,8 @@ func (t *CheckSpellingTool) Execute(ctx context.Context, args json.RawMessage) (
 	if truncated {
 		findings = findings[:spellMaxFindings]
 	}
+	// a failed batch drops its paragraphs' earlier findings (fail closed)
+	reportedSpelling.record(t.sessionID, target.ID, spellParaIndexes(scoped), findings)
 
 	var ops []DocumentOp
 	if mark {
@@ -448,7 +450,9 @@ func (t *CheckSpellingTool) documentSpelling(ctx context.Context, paras []docxed
 	}
 	key := spellPassKey(t, scoped)
 	if cached, hit := spellPasses.get(key); hit {
-		return t.dropDismissed(ctx, cached, scopedText(scoped)), len(scoped), true
+		findings = t.dropDismissed(ctx, cached, scopedText(scoped))
+		reportedSpelling.record(t.sessionID, t.documentID, spellParaIndexes(scoped), findings)
+		return findings, len(scoped), true
 	}
 	findings, batches, failed := t.review(ctx, scoped)
 	if len(findings) > spellMaxFindings {
@@ -459,7 +463,18 @@ func (t *CheckSpellingTool) documentSpelling(ctx context.Context, paras []docxed
 		spellPasses.put(key, findings)
 	}
 	ok = batches == 0 || failed < batches || len(findings) > 0
-	return t.dropDismissed(ctx, findings, scopedText(scoped)), len(scoped), ok
+	findings = t.dropDismissed(ctx, findings, scopedText(scoped))
+	reportedSpelling.record(t.sessionID, t.documentID, spellParaIndexes(scoped), findings)
+	return findings, len(scoped), ok
+}
+
+// spellParaIndexes lists the paragraph indexes of a review scope.
+func spellParaIndexes(scoped []spellPara) []int {
+	out := make([]int, len(scoped))
+	for i, p := range scoped {
+		out[i] = p.Index
+	}
+	return out
 }
 
 // spellPassTTL keeps a document's spelling pass as long as a format result.

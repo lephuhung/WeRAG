@@ -20,12 +20,13 @@ export function withNext(base: string, next: string | null | undefined): string 
   return next ? `${base}?next=${encodeURIComponent(next)}` : base;
 }
 
-/** The scope and plan of a shop deep link's query ("?scope=user&plan=…"),
- * or null when it names no valid pair. */
+/** The scope and plan of a shop deep link's query ("?scope=user&plan=…";
+ * planId "" when only the scope is named, e.g. a renew notice of a package
+ * that is not sold), or null when the scope or plan is not valid. */
 export function checkoutFromSearch(search: string | URLSearchParams): { scope: CheckoutScope; planId: string } | null {
   const q = typeof search === "string" ? new URLSearchParams(search) : search;
   const scope = q.get("scope");
   const planId = (q.get("plan") ?? "").trim();
-  if ((scope !== "user" && scope !== "tenant") || !planId || planId.length > MAX_PLAN_ID) return null;
+  if ((scope !== "user" && scope !== "tenant") || planId.length > MAX_PLAN_ID) return null;
   return { scope, planId };
 }
