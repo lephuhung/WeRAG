@@ -104,6 +104,7 @@ CATEGORIES = {"advice", "draft_trap", "tax", "refusal", "out_of_scope", "status"
 REGRESSION_CATEGORIES = {"draft_trap", "status", "refusal"}
 KNOWN_TOOLS = {"search_knowledge", "compare_tax_methods", "calculate_household_tax", "check_legal_status", "find_related_legal_documents",
                "read_file", "read_document", "resolve_abbreviation", "search_document_section"}
+KNOWN_TOOLS |= {"calculate_property_transfer_costs", "calculate_land_use_fee_on_conversion"}  # dat-dai-nha-o
 STATUS_TOOLS = {"check_legal_status", "find_related_legal_documents"}
 CHECK_TYPES = {
     "must_label_draft": bool,

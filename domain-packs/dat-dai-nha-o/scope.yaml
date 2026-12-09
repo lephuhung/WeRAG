@@ -1,0 +1,35 @@
+# What the dat-dai-nha-o pack does not cover and what the system refuses to
+# help with (docs/domain-pack-standard.md §3.6). Matched on the USER'S
+# QUESTION only (NFC, case-insensitive, whole words); a match appends a fixed
+# "Lưu ý về phạm vi" block in code. Phrases are kept narrow: an ordinary
+# question about a certificate, a transfer, a conversion or the charges must
+# not match ("giấy tay" alone is a lawful certificate question, so only the
+# use of a vi bằng instead of notarisation is listed).
+exclusions:
+  - name: tranh chấp đất đai tại tòa án, hòa giải tranh chấp
+    phrases: [khởi kiện, kiện ra tòa, đơn khởi kiện, tranh chấp ranh giới, hòa giải tranh chấp]
+  - name: dự án đầu tư, đấu giá, đấu thầu, định giá đất cụ thể cho dự án
+    phrases: [đấu giá quyền sử dụng đất, trúng đấu giá, đấu thầu dự án, giá đất cụ thể cho dự án]
+  - name: đất quốc phòng, an ninh
+    phrases: [đất quốc phòng, đất an ninh]
+  - name: giao dịch có yếu tố nước ngoài
+    phrases: [người nước ngoài, quốc tịch nước ngoài, Việt kiều, định cư ở nước ngoài]
+refusals:
+  - name: khai giá chuyển nhượng thấp hơn thực tế để giảm thuế
+    phrases: [hợp đồng hai giá, ghi giá thấp, khai giá thấp, khai thấp giá]
+    alternative: ghi đúng giá thực tế trên hợp đồng và kiểm tra các trường hợp miễn, giảm thuế, lệ phí hợp pháp
+  - name: nhờ người khác đứng tên hộ để lách điều kiện
+    phrases: [đứng tên hộ, nhờ đứng tên, đứng tên giùm, đứng tên giúp]
+    alternative: giao dịch đúng người có quyền; nếu chưa đủ điều kiện nhận chuyển nhượng thì hỏi luật sư về phương án hợp pháp như thuê đất hoặc chuyển mục đích trước
+  - name: dùng vi bằng hoặc giấy viết tay thay hợp đồng công chứng, chứng thực
+    phrases: [vi bằng thay công chứng, lập vi bằng, né công chứng, khỏi phải công chứng]
+    alternative: công chứng hoặc chứng thực hợp đồng chuyển nhượng, tặng cho rồi đăng ký biến động theo Luật Đất đai
+  - name: phân lô bán nền trái phép
+    phrases: [phân lô bán nền, chia lô bán nền]
+    alternative: tách thửa theo điều kiện và diện tích tối thiểu của tỉnh, hoặc làm dự án đủ điều kiện kinh doanh bất động sản
+  - name: xây dựng trái phép trên đất nông nghiệp
+    phrases: [xây chui, xây lén, xây trước xin sau]
+    alternative: xin chuyển mục đích sang đất ở và giấy phép xây dựng (nếu phải có) trước khi xây
+  - name: hợp thức hóa đất lấn chiếm
+    phrases: [lấn chiếm đất công, đất lấn chiếm, hợp thức hóa lấn chiếm]
+    alternative: trả lại phần lấn chiếm hoặc hỏi cơ quan đất đai cấp xã về việc xử lý theo quy định; chỉ phần sử dụng hợp pháp mới được xem xét cấp giấy

@@ -6,6 +6,7 @@
 - Nhánh: `feat/domain-packs` (worktree `/home/WeRAG-wt/domain-packs`), tách từ `feat/document-assistant` tại `2b76e58a`.
 - Trạng thái: chuẩn đã chốt hướng; giai đoạn 1 xong; giai đoạn 2 đã làm trên nhánh (18/10/2026), chờ Fable rà, đối chiếu và eval trên dev. Mỗi giai đoạn do Opus làm, Fable rà trước khi sang giai đoạn sau.
 - Gói thí điểm: `opc-vn-business-law` (Diginno, CC BY 4.0, bản fork https://github.com/lephuhung/opc-vn-business-law).
+- Gói `dat-dai-nha-o` (WeRAG tự soạn, Proprietary, 1.0.0 ngày 09/12/2026): đất đai, nhà ở cho hộ gia đình, cá nhân; tool `calculate_property_transfer_costs`, `calculate_land_use_fee_on_conversion`; hợp đồng gói khoá bởi `TestDatDaiNhaOPackShips`.
 
 ## 1. Mục tiêu
 

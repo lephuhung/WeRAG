@@ -1,0 +1,87 @@
+# Documents the dat-dai-nha-o pack relies on (no status column: validity comes
+# only from legal_documents; run POST /api/v1/system/domain-packs/dat-dai-nha-o/reconcile).
+# Every number and article was checked on 2026-12-09 against the catalogue
+# and the text held in the public knowledge base (see ATTRIBUTION.md).
+# articles: provisions the pack cites; where each number is cited is
+# computed at load from SKILL.md, references/ and assets/.
+documents:
+  - number: 31/2024/QH15
+    title: Luật Đất đai
+    used_for: quyền và điều kiện chuyển nhượng, tặng cho, thừa kế; công chứng, chứng thực; chuyển mục đích; đăng ký biến động; cấp giấy chứng nhận; tách thửa, hợp thửa
+    articles: ["Điều 27", "Điều 45", "Điều 121", "Điều 133", "Điều 137", "Điều 138", "Điều 220"]
+  - number: 254/2025/QH15
+    title: Nghị quyết quy định một số cơ chế, chính sách tháo gỡ khó khăn, vướng mắc trong tổ chức thi hành Luật Đất đai
+    used_for: bảng giá đất, hệ số điều chỉnh giá đất, căn cứ tính tiền sử dụng đất, tiền sử dụng đất khi chuyển mục đích, tách thửa và hợp thửa, thu hồi và bồi thường
+    articles: ["Điều 3", "Điều 5", "Điều 7", "Điều 8", "Điều 10", "Điều 11"]
+  - number: 49/2026/NĐ-CP
+    title: Nghị định quy định chi tiết và hướng dẫn một số điều của Nghị quyết số 254/2025/QH15
+    used_for: thẩm quyền về đất đai sau sắp xếp chính quyền hai cấp, thẩm quyền cấp giấy chứng nhận, trình tự thủ tục do Ủy ban nhân dân cấp tỉnh quy định, đăng ký biến động
+    articles: ["Điều 14", "Điều 15", "Điều 20"]
+  - number: 151/2025/NĐ-CP
+    title: Nghị định quy định về phân định thẩm quyền của chính quyền địa phương 02 cấp, phân quyền, phân cấp trong lĩnh vực đất đai
+    used_for: thẩm quyền của Chủ tịch Ủy ban nhân dân cấp xã chuyển từ cấp huyện (một phần đã được văn bản sau thay)
+    articles: ["Điều 5"]
+  - number: 226/2025/NĐ-CP
+    title: Nghị định sửa đổi, bổ sung một số điều của các nghị định quy định chi tiết thi hành Luật Đất đai
+    used_for: sửa đổi các nghị định 71/2024, 88/2024, 101/2024, 102/2024 và 151/2025
+  - number: 101/2024/NĐ-CP
+    title: Nghị định quy định về điều tra cơ bản đất đai; đăng ký, cấp Giấy chứng nhận và Hệ thống thông tin đất đai
+    used_for: hồ sơ, trình tự đăng ký lần đầu, đăng ký biến động, cấp đổi giấy chứng nhận
+    articles: ["Điều 28", "Điều 29", "Điều 37", "Điều 38"]
+  - number: 103/2024/NĐ-CP
+    title: Nghị định quy định về tiền sử dụng đất, tiền thuê đất
+    used_for: giá đất tính tiền sử dụng đất, tiền sử dụng đất khi chuyển mục đích và khi cấp giấy chứng nhận, miễn giảm, ghi nợ
+    articles: ["Điều 5", "Điều 8", "Điều 9", "Điều 10", "Điều 20"]
+  - number: 291/2025/NĐ-CP
+    title: Nghị định sửa đổi, bổ sung một số điều của Nghị định số 103/2024/NĐ-CP
+    used_for: sửa đổi quy định về tiền sử dụng đất, tiền thuê đất
+  - number: 50/2026/NĐ-CP
+    title: Nghị định quy định chi tiết một số điều của Nghị quyết số 254/2025/QH15 về tiền sử dụng đất, tiền thuê đất
+    used_for: căn cứ tính tiền sử dụng đất, tiền sử dụng đất khi chuyển đất vườn ao sang đất ở theo hạn mức, sửa đổi Nghị định 103/2024
+    articles: ["Điều 3", "Điều 6", "Điều 13"]
+  - number: 88/2024/NĐ-CP
+    title: Nghị định quy định về bồi thường, hỗ trợ, tái định cư khi Nhà nước thu hồi đất
+    used_for: định hướng bồi thường, hỗ trợ, tái định cư
+  - number: 10/2022/NĐ-CP
+    title: Nghị định quy định về lệ phí trước bạ
+    used_for: giá tính và mức thu lệ phí trước bạ nhà, đất
+    articles: ["Điều 7", "Điều 8"]
+  - number: 175/2025/NĐ-CP
+    title: Nghị định sửa đổi, bổ sung một số điều của Nghị định số 10/2022/NĐ-CP quy định về lệ phí trước bạ
+    used_for: giá tính lệ phí trước bạ khi giá trên hợp đồng mua bán nhà, đất cao hơn giá Ủy ban nhân dân cấp tỉnh
+    articles: ["Điều 1"]
+  - number: 13/2022/TT-BTC
+    title: Thông tư quy định chi tiết một số điều của Nghị định số 10/2022/NĐ-CP
+    used_for: cách xác định giá tính lệ phí trước bạ đối với đất, nhà và hợp đồng không tách riêng giá
+    articles: ["Điều 3"]
+  - number: 117/2026/TT-BTC
+    title: Thông tư quy định miễn, giảm một số khoản phí, lệ phí để triển khai Nghị quyết về phát triển công dân số
+    used_for: giảm lệ phí trước bạ nhà, đất nhận chuyển nhượng có thời hạn và điều kiện
+    articles: ["Điều 1"]
+  - number: 109/2025/QH15
+    title: Luật Thuế thu nhập cá nhân
+    used_for: người nộp thuế, miễn thuế bất động sản, thuế TNCN khi chuyển nhượng và khi nhận thừa kế, quà tặng
+    articles: ["Điều 2", "Điều 4", "Điều 14", "Điều 18"]
+  - number: 253/2026/NĐ-CP
+    title: Nghị định quy định chi tiết một số điều và biện pháp thi hành Luật Thuế thu nhập cá nhân
+    used_for: điều kiện miễn thuế nhà ở, đất ở duy nhất; giá chuyển nhượng tính thuế khi giá hợp đồng thấp hơn bảng giá đất
+    articles: ["Điều 19", "Điều 57"]
+  - number: 27/2023/QH15
+    title: Luật Nhà ở
+    used_for: điều kiện nhà ở tham gia giao dịch, công chứng hợp đồng về nhà ở, thuê nhà ở
+    articles: ["Điều 160", "Điều 164"]
+  - number: 29/2023/QH15
+    title: Luật Kinh doanh bất động sản
+    used_for: điều kiện nhà ở hình thành trong tương lai đưa vào kinh doanh, bảo lãnh của ngân hàng
+    articles: ["Điều 24", "Điều 26"]
+  - number: 46/2024/QH15
+    title: Luật Công chứng
+    used_for: thẩm quyền công chứng giao dịch về bất động sản, công chứng văn bản phân chia di sản
+    articles: ["Điều 44", "Điều 59"]
+  - number: 91/2015/QH13
+    title: Bộ luật Dân sự
+    used_for: hình thức hợp đồng về quyền sử dụng đất, hiệu lực chuyển quyền, thừa kế theo pháp luật
+    articles: ["Điều 502", "Điều 503", "Điều 650", "Điều 651"]
+  - number: 123/2024/NĐ-CP
+    title: Nghị định quy định xử phạt vi phạm hành chính trong lĩnh vực đất đai
+    used_for: rủi ro xử phạt khi lấn chiếm, chuyển mục đích trái phép, không đăng ký biến động
