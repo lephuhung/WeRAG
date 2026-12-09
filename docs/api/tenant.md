@@ -639,11 +639,4 @@ curl --location --request PUT 'http://localhost:8080/api/v1/tenants/kv/agent-con
 
 ## 空间邀请（邮箱邀请已注册用户）
 
-`POST /tenants/:id/invitations` 通过邮箱邀请**已注册**用户。全局开关 `tenant.auto_accept_invitation`（环境变量 `WEKNORA_TENANT_AUTO_ACCEPT_INVITATION`，默认 `false`）控制行为：
-
-| 开关 | 行为 | 成功响应 `data` 形状 |
-| ---- | ---- | -------------------- |
-| `false` | 创建 pending 邀请，受邀人须在 `/me/invitations` 接受 | `TenantInvitation`（含 `id`、`status: pending`） |
-| `true` | 直接写入 `tenant_members`，并 reconcile 已有 pending 行 | `TenantMember`（含 `user_id`、`status: active`） |
-
-开启 auto-accept 时，无默认空间的受邀人会将该空间设为 home tenant（与手动接受邀请一致）。SPA 通过 `GET /auth/me` 的 `capabilities.auto_accept_invitation` 感知开关，无需读取系统设置 API。
+`POST /tenants/:id/invitations`（`POST /tenants/:id/members` 等价）通过邮箱邀请**已注册**用户。始终创建 pending 邀请（成功响应 `data` 为 `TenantInvitation`，含 `id`、`status: pending`），受邀人收到站内通知（3 天有效），须在 `/me/invitations` 接受后才加入；原 `tenant.auto_accept_invitation` 开关已移除。SuperAdmin 在创建/管理 Tổ chức 时指定的管理员直接加入，并收到 `org_admin_assigned` 通知。

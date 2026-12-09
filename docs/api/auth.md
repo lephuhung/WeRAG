@@ -342,8 +342,7 @@ curl --location 'http://localhost:8080/api/v1/auth/me' \
         ],
         "tenant_required": false,
         "capabilities": {
-            "can_create_tenant": false,
-            "auto_accept_invitation": false
+            "can_create_tenant": false
         }
     }
 }
@@ -354,7 +353,6 @@ curl --location 'http://localhost:8080/api/v1/auth/me' \
 | 字段 | 说明 |
 | ---- | ---- |
 | `can_create_tenant` | 当前用户是否可自助创建空间 |
-| `auto_accept_invitation` | 全局 `tenant.auto_accept_invitation`：邮箱邀请已注册用户时是否直接加入（无需收件箱确认） |
 
 ---
 
