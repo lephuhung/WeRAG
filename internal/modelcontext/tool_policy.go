@@ -148,6 +148,9 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	// figures in, figures out.
 	"calculate_fine_level":        {},
 	"calculate_late_fine_payment": {},
+	// the dat-dai-nha-o calculation tools likewise: figures in, figures out.
+	"calculate_property_transfer_costs":    {},
+	"calculate_land_use_fee_on_conversion": {},
 	"query_knowledge_graph": {
 		sourceIDKeys: map[string]struct{}{"knowledge_base_ids": {}},
 		sourceOutput: true,

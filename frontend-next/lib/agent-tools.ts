@@ -90,6 +90,8 @@ export const AGENT_TOOLS: AgentToolDef[] = [
   { name: "calculate_social_insurance_contribution", group: "calc" },
   { name: "calculate_fine_level", group: "calc" },
   { name: "calculate_late_fine_payment", group: "calc" },
+  { name: "calculate_property_transfer_costs", group: "calc" },
+  { name: "calculate_land_use_fee_on_conversion", group: "calc" },
 ];
 
 const KNOWN = new Set(AGENT_TOOLS.map((t) => t.name));

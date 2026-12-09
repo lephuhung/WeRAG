@@ -16,6 +16,9 @@ var calculationTools = map[string]bool{
 	ToolCalculateSocialInsuranceContribution: true,
 	ToolCalculateFineLevel:                   true,
 	ToolCalculateLateFinePayment:             true,
+	// dat-dai-nha-o
+	ToolCalculatePropertyTransferCosts:  true,
+	ToolCalculateLandUseFeeOnConversion: true,
 }
 
 // IsCalculationTool reports whether name is a calculation tool.

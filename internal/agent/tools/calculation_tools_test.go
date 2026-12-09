@@ -25,6 +25,8 @@ func TestCalculationToolsListAnswerBlockTools(t *testing.T) {
 	known["ToolCalculateSocialInsuranceContribution"] = ToolCalculateSocialInsuranceContribution
 	known["ToolCalculateFineLevel"] = ToolCalculateFineLevel
 	known["ToolCalculateLateFinePayment"] = ToolCalculateLateFinePayment
+	known["ToolCalculatePropertyTransferCosts"] = ToolCalculatePropertyTransferCosts
+	known["ToolCalculateLandUseFeeOnConversion"] = ToolCalculateLandUseFeeOnConversion
 	found := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {

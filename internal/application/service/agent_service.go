@@ -1416,6 +1416,12 @@ func (s *agentService) registerTools(
 		case tools.ToolCalculateLateFinePayment:
 			toolToRegister = tools.NewCalculateLateFinePaymentTool().
 				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateLateFinePayment))
+		case tools.ToolCalculatePropertyTransferCosts:
+			toolToRegister = tools.NewCalculatePropertyTransferCostsTool().
+				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculatePropertyTransferCosts))
+		case tools.ToolCalculateLandUseFeeOnConversion:
+			toolToRegister = tools.NewCalculateLandUseFeeOnConversionTool().
+				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateLandUseFeeOnConversion))
 
 		case tools.ToolShellExec, tools.ToolReadFile, tools.LegacyToolReadSkill, tools.LegacyToolExecuteSkillScript,
 			tools.ToolListSandboxFiles, tools.LegacyToolReadSandboxFile, tools.ToolWriteSandboxFile,

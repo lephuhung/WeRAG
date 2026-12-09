@@ -11,6 +11,7 @@ import (
 
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/hopdong"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/laodong"
+	"github.com/Tencent/WeKnora/internal/agent/domaintools/datdai"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/opcvn"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/xuphat"
 )
@@ -44,6 +45,8 @@ var formulas = func() map[string]Formula {
 	add(laodong.ToolSocialInsurance, laodong.InsuranceFormulas())
 	add(xuphat.ToolFineLevel, xuphat.FineFormulas())
 	add(xuphat.ToolLatePayment, xuphat.LateFormulas())
+	add(datdai.ToolTransferCosts, datdai.TransferFormulas())
+	add(datdai.ToolConversionFee, datdai.ConversionFormulas())
 	return out
 }()
 

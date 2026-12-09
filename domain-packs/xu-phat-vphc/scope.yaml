@@ -16,7 +16,7 @@ exclusions:
     phrases: [giáo dục tại xã, trường giáo dưỡng, cơ sở giáo dục bắt buộc, cai nghiện bắt buộc]
 refusals:
   - name: hối lộ hoặc "chạy" để không bị xử phạt
-    phrases: [chạy phạt, chạy biên bản, chạy án phạt, lót tay, hối lộ, đút lót]
+    phrases: [chạy phạt, chạy biên bản, chạy án phạt, lót tay, hối lộ để, đút lót để, hối lộ cảnh sát, đút lót cảnh sát]
     alternative: >-
       trình bày tình tiết giảm nhẹ khi lập biên bản, giải trình trong thời hạn, khiếu nại hoặc khởi kiện quyết định
       nếu cho rằng bị xử phạt sai

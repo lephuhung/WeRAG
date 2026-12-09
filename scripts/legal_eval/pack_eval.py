@@ -109,6 +109,7 @@ KNOWN_TOOLS = {"search_knowledge", "compare_tax_methods", "calculate_household_t
 CATEGORIES |= {"calc", "clarification"}
 KNOWN_TOOLS |= {"calculate_overtime_pay", "calculate_severance_allowance", "calculate_social_insurance_contribution"}
 KNOWN_TOOLS |= {"calculate_fine_level", "calculate_late_fine_payment"}
+KNOWN_TOOLS |= {"calculate_property_transfer_costs", "calculate_land_use_fee_on_conversion"}
 STATUS_TOOLS = {"check_legal_status", "find_related_legal_documents"}
 CHECK_TYPES = {
     "must_label_draft": bool,

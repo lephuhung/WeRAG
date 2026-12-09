@@ -39,6 +39,8 @@ var (
 	// what the fine tools compute: the fine within a frame and the late-payment
 	// surcharge (not any "bị phạt 20 triệu": a complaint is not a calculation)
 	calcFineSubjectRe = regexp.MustCompile(`(?i)mức\s+phạt|khung\s+(?:tiền\s+)?phạt|phạt\s+bao\s+nhiêu|tình\s+tiết\s+(?:giảm\s+nhẹ|tăng\s+nặng)|nộp\s+chậm|chậm\s+nộp`)
+	// what the land tools compute: the charges of a house or land transfer or conversion
+	calcLandSubjectRe = regexp.MustCompile(`(?i)thuế|tncn|trước\s+bạ|tiền\s+sử\s+dụng\s+đất`)
 	// a conclusion on an obligation or an amount owed
 	calcConclusionRe = regexp.MustCompile(`(?i)(?:phải|cần|không phải|không cần)\s+nộp|được\s+miễn|miễn\s+thuế|không\s+chịu\s+thuế|thuộc\s+(?:diện|đối tượng)\s+(?:không\s+)?(?:phải\s+)?nộp|` +
 		`(?:phải|bị)\s+(?:trả|chịu|nộp)\s+(?:tiền\s+)?(?:phạt|lãi)|vượt\s+(?:mức\s+)?(?:trần|lãi\s+suất\s+giới\s+hạn)|` +
@@ -57,6 +59,8 @@ var calcToolSubjects = map[string]*regexp.Regexp{
 	agenttools.ToolCalculateLatePaymentInterest:         calcContractSubjectRe,
 	agenttools.ToolCalculateFineLevel:                   calcFineSubjectRe,
 	agenttools.ToolCalculateLateFinePayment:             calcFineSubjectRe,
+	agenttools.ToolCalculatePropertyTransferCosts:       calcLandSubjectRe,
+	agenttools.ToolCalculateLandUseFeeOnConversion:      calcLandSubjectRe,
 	agenttools.ToolCalculateOvertimePay:                 calcLabourSubjectRe,
 	agenttools.ToolCalculateSeveranceAllowance:          calcLabourSubjectRe,
 	agenttools.ToolCalculateSocialInsuranceContribution: calcLabourSubjectRe,

@@ -323,7 +323,7 @@ func TestDomainPackDetailIsReadOnly(t *testing.T) {
 		}
 	}
 	require.NotNil(t, opc)
-	for _, n := range []string{"hop-dong-dan-su-thuong-mai", "lao-dong-bhxh", "xu-phat-vphc"} {
+	for _, n := range []string{"hop-dong-dan-su-thuong-mai", "lao-dong-bhxh", "xu-phat-vphc", "dat-dai-nha-o"} {
 		assert.True(t, names[n], n)
 	}
 	assert.Equal(t, 2, opc.AgentCount)

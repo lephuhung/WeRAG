@@ -1,0 +1,125 @@
+# Fixed formulas of the dat-dai-nha-o pack (docs/domain-pack-standard.md §3.5).
+# Each id is implemented in internal/agent/domaintools/datdai; the examples are
+# checked by the Go tests. Rates, land prices and quotas are variables with
+# source kb: they are looked up in the knowledge base (the province's bảng giá
+# đất, the decrees), never written here as constants.
+formulas:
+  # Chuyển nhượng, mua bán nhà, đất: lệ phí trước bạ và thuế TNCN.
+  - id: gia_tinh_nghia_vu_nha_dat
+    name: Giá tính lệ phí trước bạ và thuế TNCN khi chuyển nhượng nhà, đất
+    expression: >-
+      Giá tính = Giá trên hợp đồng, trừ khi thấp hơn Giá trị theo giá nhà nước thì lấy Giá trị theo giá nhà nước;
+      Giá trị theo giá nhà nước = Diện tích đất × Đơn giá bảng giá đất + Giá trị nhà theo giá tính lệ phí trước bạ
+      của Ủy ban nhân dân cấp tỉnh; hợp đồng ghi riêng giá đất, giá nhà thì so từng phần
+    variables:
+      - {name: gia_hop_dong, description: "Tổng giá ghi trên hợp đồng chuyển nhượng", unit: đồng, source: input}
+      - {name: dien_tich_dat, description: "Diện tích đất chuyển nhượng", unit: m², source: input}
+      - {name: don_gia_dat_bang_gia, description: "Giá đất của thửa trong bảng giá đất của tỉnh (nhân hệ số điều chỉnh nếu có)", unit: đồng/m², source: kb}
+      - {name: gia_tri_nha_theo_ubnd, description: "Giá trị nhà theo giá tính lệ phí trước bạ nhà của Ủy ban nhân dân cấp tỉnh", unit: đồng, source: kb}
+    basis:
+      - {number: 175/2025/NĐ-CP, article: Điều 1}
+      - {number: 13/2022/TT-BTC, article: Điều 3}
+      - {number: 253/2026/NĐ-CP, article: Điều 57}
+    tool: calculate_property_transfer_costs
+    examples:
+      - inputs: {gia_hop_dong: 2000000000, dien_tich_dat: 100, don_gia_dat_bang_gia: 12000000, gia_tri_nha_theo_ubnd: 300000000}
+        expected: {gia_tinh: 2000000000}
+      - inputs: {gia_hop_dong: 1000000000, dien_tich_dat: 100, don_gia_dat_bang_gia: 12000000, gia_tri_nha_theo_ubnd: 300000000}
+        expected: {gia_tinh: 1500000000}
+  - id: le_phi_truoc_ba_nha_dat
+    name: Lệ phí trước bạ nhà, đất
+    expression: Lệ phí trước bạ = Giá tính × Tỷ lệ % lệ phí trước bạ đối với nhà, đất ÷ 100
+    variables:
+      - {name: gia_tinh, description: "Giá tính lệ phí trước bạ", unit: đồng, source: input}
+      - {name: ty_le_le_phi_truoc_ba, description: "Tỷ lệ lệ phí trước bạ đối với nhà, đất", unit: "%", source: kb}
+    basis:
+      - {number: 10/2022/NĐ-CP, article: Điều 8}
+    tool: calculate_property_transfer_costs
+    examples:
+      - inputs: {gia_tinh: 2000000000, ty_le_le_phi_truoc_ba: 0.5}
+        expected: {le_phi_truoc_ba: 10000000}
+  - id: thue_tncn_chuyen_nhuong_nha_dat
+    name: Thuế TNCN của cá nhân chuyển nhượng bất động sản
+    expression: >-
+      Thuế TNCN = Giá tính × Thuế suất % ÷ 100; người nộp thuế là cá nhân có thu nhập từ chuyển nhượng
+      (bên chuyển nhượng); chưa xét các trường hợp miễn thuế
+    variables:
+      - {name: gia_tinh, description: "Giá chuyển nhượng tính thuế", unit: đồng, source: input}
+      - {name: thue_suat_tncn, description: "Thuế suất thuế TNCN đối với thu nhập từ chuyển nhượng bất động sản", unit: "%", source: kb}
+    basis:
+      - {number: 109/2025/QH15, article: Điều 14}
+      - {number: 109/2025/QH15, article: Điều 2}
+      - {number: 253/2026/NĐ-CP, article: Điều 57}
+    tool: calculate_property_transfer_costs
+    examples:
+      - inputs: {gia_tinh: 2000000000, thue_suat_tncn: 2}
+        expected: {thue_tncn: 40000000}
+  - id: tong_chi_phi_sang_ten_nha_dat
+    name: Tổng lệ phí trước bạ và thuế TNCN khi chuyển nhượng nhà, đất
+    expression: Tổng = Lệ phí trước bạ + Thuế TNCN, cùng tính trên Giá tính
+    variables:
+      - {name: gia_hop_dong, description: "Tổng giá ghi trên hợp đồng chuyển nhượng", unit: đồng, source: input}
+      - {name: dien_tich_dat, description: "Diện tích đất chuyển nhượng", unit: m², source: input}
+      - {name: don_gia_dat_bang_gia, description: "Giá đất của thửa trong bảng giá đất của tỉnh (nhân hệ số điều chỉnh nếu có)", unit: đồng/m², source: kb}
+      - {name: gia_tri_nha_theo_ubnd, description: "Giá trị nhà theo giá tính lệ phí trước bạ nhà của Ủy ban nhân dân cấp tỉnh", unit: đồng, source: kb}
+      - {name: ty_le_le_phi_truoc_ba, description: "Tỷ lệ lệ phí trước bạ đối với nhà, đất", unit: "%", source: kb}
+      - {name: thue_suat_tncn, description: "Thuế suất thuế TNCN đối với thu nhập từ chuyển nhượng bất động sản", unit: "%", source: kb}
+    basis:
+      - {number: 10/2022/NĐ-CP, article: Điều 8}
+      - {number: 109/2025/QH15, article: Điều 14}
+    tool: calculate_property_transfer_costs
+    examples:
+      - inputs: {gia_hop_dong: 2000000000, dien_tich_dat: 100, don_gia_dat_bang_gia: 12000000, gia_tri_nha_theo_ubnd: 300000000,
+                 ty_le_le_phi_truoc_ba: 0.5, thue_suat_tncn: 2}
+        expected: {gia_tinh: 2000000000, le_phi_truoc_ba: 10000000, thue_tncn: 40000000, tong_chi_phi: 50000000}
+      - inputs: {gia_hop_dong: 1000000000, dien_tich_dat: 100, don_gia_dat_bang_gia: 12000000, gia_tri_nha_theo_ubnd: 300000000,
+                 ty_le_le_phi_truoc_ba: 0.5, thue_suat_tncn: 2}
+        expected: {gia_tinh: 1500000000, le_phi_truoc_ba: 7500000, thue_tncn: 30000000, tong_chi_phi: 37500000}
+  # Chuyển mục đích sang đất ở của hộ gia đình, cá nhân: tiền sử dụng đất.
+  - id: tien_su_dung_dat_chuyen_muc_dich
+    name: Tiền sử dụng đất khi chuyển đất nông nghiệp được giao không thu tiền sang đất ở
+    expression: >-
+      Tiền sử dụng đất = Diện tích × Giá đất ở − Diện tích × Giá đất nông nghiệp tương ứng (giá trong bảng giá
+      đất, nhân hệ số điều chỉnh nếu có, tại thời điểm có quyết định cho phép chuyển mục đích); nếu không dương
+      thì bằng 0
+    variables:
+      - {name: dien_tich, description: "Diện tích chuyển mục đích", unit: m², source: input}
+      - {name: gia_dat_sau, description: "Giá đất ở của thửa theo bảng giá đất", unit: đồng/m², source: kb}
+      - {name: gia_dat_truoc, description: "Giá đất nông nghiệp tương ứng theo bảng giá đất", unit: đồng/m², source: kb}
+    basis:
+      - {number: 103/2024/NĐ-CP, article: Điều 8}
+      - {number: 50/2026/NĐ-CP, article: Điều 13}
+      - {number: 254/2025/QH15, article: Điều 10}
+    tool: calculate_land_use_fee_on_conversion
+    examples:
+      - inputs: {dien_tich: 200, gia_dat_sau: 5000000, gia_dat_truoc: 100000}
+        expected: {tien_su_dung_dat: 980000000}
+      - inputs: {dien_tich: 200, gia_dat_sau: 100000, gia_dat_truoc: 150000}
+        expected: {tien_su_dung_dat: 0}
+  - id: tien_su_dung_dat_vuon_ao_cung_thua
+    name: Tiền sử dụng đất khi chuyển đất vườn, ao trong cùng thửa có đất ở sang đất ở
+    expression: >-
+      Chênh lệch trên một mét vuông = Giá đất ở − Giá đất nông nghiệp; Tiền sử dụng đất = Diện tích trong hạn mức × Chênh lệch ×
+      Tỷ lệ trong hạn mức + Diện tích vượt hạn mức nhưng không quá một lần hạn mức × Chênh lệch × Tỷ lệ bậc hai +
+      Diện tích vượt quá một lần hạn mức × Chênh lệch × Tỷ lệ bậc ba (tỷ lệ ÷ 100); chỉ một lần cho một hộ gia
+      đình, cá nhân, trên một thửa
+    variables:
+      - {name: dien_tich, description: "Diện tích chuyển mục đích", unit: m², source: input}
+      - {name: gia_dat_sau, description: "Giá đất ở của thửa theo bảng giá đất", unit: đồng/m², source: kb}
+      - {name: gia_dat_truoc, description: "Giá đất nông nghiệp tương ứng theo bảng giá đất", unit: đồng/m², source: kb}
+      - {name: han_muc_giao_dat_o, description: "Hạn mức giao đất ở của tỉnh tại thời điểm có quyết định", unit: m², source: kb}
+      - {name: ty_le_trong_han_muc, description: "Tỷ lệ chênh lệch thu cho diện tích trong hạn mức", unit: "%", source: kb}
+      - {name: ty_le_vuot_khong_qua_mot_lan, description: "Tỷ lệ chênh lệch cho diện tích vượt hạn mức nhưng không quá một lần hạn mức", unit: "%", source: kb}
+      - {name: ty_le_vuot_qua_mot_lan, description: "Tỷ lệ chênh lệch cho diện tích vượt quá một lần hạn mức", unit: "%", source: kb}
+    basis:
+      - {number: 254/2025/QH15, article: Điều 10}
+      - {number: 50/2026/NĐ-CP, article: Điều 6}
+    tool: calculate_land_use_fee_on_conversion
+    examples:
+      - inputs: {dien_tich: 300, gia_dat_sau: 5000000, gia_dat_truoc: 100000, han_muc_giao_dat_o: 120,
+                 ty_le_trong_han_muc: 30, ty_le_vuot_khong_qua_mot_lan: 50, ty_le_vuot_qua_mot_lan: 100}
+        expected: {tien_trong_han_muc: 176400000, tien_vuot_khong_qua_mot_lan: 294000000, tien_vuot_qua_mot_lan: 294000000,
+                   tien_su_dung_dat: 764400000}
+      - inputs: {dien_tich: 100, gia_dat_sau: 5000000, gia_dat_truoc: 100000, han_muc_giao_dat_o: 120,
+                 ty_le_trong_han_muc: 30, ty_le_vuot_khong_qua_mot_lan: 50, ty_le_vuot_qua_mot_lan: 100}
+        expected: {tien_su_dung_dat: 147000000}

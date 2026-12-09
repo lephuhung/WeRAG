@@ -58,6 +58,10 @@ func TestMarkCalcRequired(t *testing.T) {
 			calcRequiredTools(markCalcRequired(types.WithUserQuery(context.Background(), q), labour, nil)), q)
 	}
 	require.Nil(t, calcRequiredTools(markCalcRequired(types.WithUserQuery(context.Background(), "Hợp đồng lao động phải có những nội dung gì?"), labour, nil)))
+	land := calcTools(agenttools.ToolCalculatePropertyTransferCosts, agenttools.ToolCalculateLandUseFeeOnConversion)
+	for _, text := range []string{"Mua nhà 2 tỷ đồng thì lệ phí trước bạ bao nhiêu?", "Chuyển 200 m² đất vườn lên thổ cư, giá đất ở 5 triệu đồng/m², tiền sử dụng đất bao nhiêu?"} {
+		require.NotNil(t, calcRequiredTools(markCalcRequired(types.WithUserQuery(context.Background(), text), land, nil)), text)
+	}
 }
 
 func TestConcludesWithoutTool(t *testing.T) {

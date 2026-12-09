@@ -23,6 +23,9 @@ describe("agent tools", () => {
     for (const n of ["calculate_overtime_pay", "calculate_severance_allowance", "calculate_social_insurance_contribution", "calculate_fine_level", "calculate_late_fine_payment"]) {
       assert.ok(names.includes(n), n);
     }
+    for (const n of ["calculate_property_transfer_costs", "calculate_land_use_fee_on_conversion"]) {
+      assert.equal(AGENT_TOOLS.find((t) => t.name === n)?.group, "calc", n);
+    }
   });
 
   it("maps retired names and drops duplicates", () => {

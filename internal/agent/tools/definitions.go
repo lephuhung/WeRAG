@@ -213,6 +213,16 @@ func AvailableToolDefinitions() []AvailableTool {
 			Label:       "Tính tiền chậm nộp phạt",
 			Description: "Tiền chậm nộp phạt vi phạm hành chính theo số tiền chưa nộp, tỷ lệ mỗi ngày và số ngày chậm, kèm giả định (bộ kỹ năng xu-phat-vphc)",
 		},
+		{
+			Name:        ToolCalculatePropertyTransferCosts,
+			Label:       "Tính chi phí sang tên nhà đất",
+			Description: "Tính lệ phí trước bạ và thuế TNCN khi chuyển nhượng nhà, đất trên giá hợp đồng hoặc giá nhà nước, kèm giả định (bộ kỹ năng dat-dai-nha-o)",
+		},
+		{
+			Name:        ToolCalculateLandUseFeeOnConversion,
+			Label:       "Tính tiền sử dụng đất khi chuyển mục đích",
+			Description: "Tính tiền sử dụng đất khi hộ gia đình, cá nhân chuyển đất nông nghiệp, đất vườn ao sang đất ở theo bảng giá đất, kèm giả định (bộ kỹ năng dat-dai-nha-o)",
+		},
 	}
 }
 
