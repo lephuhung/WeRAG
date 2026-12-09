@@ -18,7 +18,8 @@ func TestCalculationToolsListAnswerBlockTools(t *testing.T) {
 	files, err := filepath.Glob("*.go")
 	require.NoError(t, err)
 	nameRe := regexp.MustCompile(`(?m)^const (Tool\w+) = `)
-	known := map[string]string{"ToolCalculateHouseholdTax": ToolCalculateHouseholdTax, "ToolCompareTaxMethods": ToolCompareTaxMethods}
+	known := map[string]string{"ToolCalculateHouseholdTax": ToolCalculateHouseholdTax, "ToolCompareTaxMethods": ToolCompareTaxMethods,
+		"ToolCalculateFineLevel": ToolCalculateFineLevel, "ToolCalculateLateFinePayment": ToolCalculateLateFinePayment}
 	found := 0
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") {
