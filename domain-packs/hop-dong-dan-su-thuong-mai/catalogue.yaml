@@ -1,0 +1,62 @@
+# Documents the hop-dong-dan-su-thuong-mai pack relies on. Each number was
+# checked against legal_documents on the dev catalogue on 2026-12-09 and each
+# article against the text held in the knowledge base (Luật Thương mại
+# 36/2005/QH11 is in the catalogue but not held in any knowledge base: its
+# articles are cross-checked against Nghị quyết 01/2019/NQ-HĐTP and
+# secondary sources, see ATTRIBUTION.md). No status column: validity comes
+# only from legal_documents (POST /api/v1/system/domain-packs/<name>/reconcile).
+# Where each number is cited is computed at load from SKILL.md, references/
+# and assets/ (never written here).
+documents:
+  - number: 91/2015/QH13
+    title: Bộ luật Dân sự
+    used_for: >-
+      điều kiện có hiệu lực, hình thức, giao dịch vô hiệu; biện pháp bảo đảm, đặt cọc; trách nhiệm do vi phạm
+      nghĩa vụ, lãi chậm trả, bồi thường; nội dung, hợp đồng theo mẫu, phạt vi phạm, hoàn cảnh thay đổi cơ bản,
+      hủy bỏ, đơn phương chấm dứt; thời hiệu; lãi suất; các hợp đồng thông dụng
+    articles: ["Điều 117", "Điều 119", "Điều 123", "Điều 124", "Điều 129", "Điều 131", "Điều 132", "Điều 156",
+               "Điều 292", "Điều 328", "Điều 351", "Điều 357", "Điều 360", "Điều 398", "Điều 405", "Điều 406",
+               "Điều 418", "Điều 419", "Điều 420", "Điều 423", "Điều 427", "Điều 428", "Điều 429", "Điều 430", "Điều 463",
+               "Điều 468", "Điều 472", "Điều 513", "Điều 542"]
+  - number: 36/2005/QH11
+    title: Luật Thương mại
+    used_for: mức trần phạt vi phạm, lãi chậm trả và thời hiệu khởi kiện trong hoạt động thương mại
+    articles: ["Điều 301", "Điều 306", "Điều 319"]
+  - number: 27/2026/QH16
+    title: Luật sửa đổi, bổ sung một số điều của Luật Thương mại, Luật Cạnh tranh, Luật Quản lý ngoại thương và Luật Bảo vệ quyền lợi người tiêu dùng
+    used_for: >-
+      luật đã thông qua nhưng chưa có hiệu lực tại mốc của cẩm nang: bãi bỏ các mục hợp đồng mua bán hàng hóa,
+      dịch vụ và chương chế tài của Luật Thương mại theo lộ trình; chuyển tiếp cho hợp đồng giao kết trước đó
+    articles: ["Điều 1", "Điều 5", "Điều 6"]
+  - number: 01/2019/NQ-HĐTP
+    title: Nghị quyết hướng dẫn áp dụng một số quy định của pháp luật về lãi, lãi suất, phạt vi phạm
+    used_for: lãi trong hợp đồng vay, thời gian chậm trả, lãi suất vượt giới hạn, lãi chậm trả trong thương mại, xử lý một lần mỗi vi phạm
+    articles: ["Điều 5", "Điều 6", "Điều 9", "Điều 11", "Điều 12", "Điều 13"]
+  - number: 21/2021/NĐ-CP
+    title: Nghị định quy định thi hành Bộ luật Dân sự về bảo đảm thực hiện nghĩa vụ
+    used_for: tiền đặt cọc và tiền trả trước, quyền và nghĩa vụ trong đặt cọc
+    articles: ["Điều 37", "Điều 38"]
+  - number: 46/2024/QH15
+    title: Luật Công chứng
+    used_for: giao dịch phải công chứng, hiệu lực của văn bản công chứng
+    articles: ["Điều 3", "Điều 6"]
+  - number: 20/2023/QH15
+    title: Luật Giao dịch điện tử
+    used_for: hợp đồng điện tử, giao kết và nguyên tắc thực hiện hợp đồng điện tử
+    articles: ["Điều 34", "Điều 35", "Điều 36"]
+  - number: 19/2023/QH15
+    title: Luật Bảo vệ quyền lợi người tiêu dùng
+    used_for: hợp đồng theo mẫu, điều kiện giao dịch chung với người tiêu dùng, điều khoản không được quy định, đăng ký
+    articles: ["Điều 23", "Điều 25", "Điều 28"]
+  - number: 54/2010/QH12
+    title: Luật Trọng tài thương mại
+    used_for: thẩm quyền và điều kiện giải quyết tranh chấp bằng trọng tài, hình thức và vô hiệu của thỏa thuận trọng tài
+    articles: ["Điều 2", "Điều 5", "Điều 16", "Điều 18"]
+  - number: 27/2023/QH15
+    title: Luật Nhà ở
+    used_for: công chứng, chứng thực và thời điểm có hiệu lực của hợp đồng về nhà ở
+    articles: ["Điều 164"]
+  - number: 29/2023/QH15
+    title: Luật Kinh doanh bất động sản
+    used_for: công chứng, chứng thực và thời điểm có hiệu lực của hợp đồng kinh doanh bất động sản
+    articles: ["Điều 44"]
