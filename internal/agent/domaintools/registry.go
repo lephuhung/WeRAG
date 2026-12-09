@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/opcvn"
+	"github.com/Tencent/WeKnora/internal/agent/domaintools/xuphat"
 )
 
 // Func is one formula: named inputs to named outputs, pure, no defaults.
@@ -34,6 +35,8 @@ var formulas = func() map[string]Formula {
 	}
 	add(opcvn.ToolCompareTaxMethods, opcvn.Formulas())
 	add(opcvn.ToolHouseholdTax, opcvn.HouseholdFormulas())
+	add(xuphat.ToolFineLevel, xuphat.FineFormulas())
+	add(xuphat.ToolLatePayment, xuphat.LateFormulas())
 	return out
 }()
 
