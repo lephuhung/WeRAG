@@ -216,8 +216,9 @@ func (s *Server) runQA(
 		}
 		ctx = types.WithUsageTurnGrant(ctx, grant)
 		// saving the user message releases the reserved question; a turn
-		// that fails before it frees the place on return
-		defer grant.ReleaseReservation()
+		// that fails before it frees the place on return. The turn runs
+		// here, so return is also its end: the tokens' place goes then.
+		defer grant.ReleaseAll()
 	}
 
 	requestID := uuid.New().String()

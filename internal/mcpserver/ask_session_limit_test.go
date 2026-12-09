@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	apperrors "github.com/Tencent/WeKnora/internal/errors"
+	"github.com/Tencent/WeKnora/internal/event"
 	"github.com/Tencent/WeKnora/internal/types"
 )
 
@@ -45,5 +46,50 @@ func TestAskSessionLimitTellsClientToStartANewSession(t *testing.T) {
 	_, _, err = s.runQA(context.Background(), &types.Session{ID: "s1", TenantID: 1}, nil, "q", nil)
 	if err == nil || strings.Contains(err.Error(), "session_id") {
 		t.Fatalf("other refusals keep their own message, got %v", err)
+	}
+}
+
+type grantingGuard struct {
+	cappedGuard
+	grant *types.UsageTurnGrant
+}
+
+func (g grantingGuard) CheckTurn(context.Context, uint64, string, string, types.SessionCapMode) (*types.UsageTurnGrant, error) {
+	return g.grant, nil
+}
+
+// usageSavingMessages records whether the turn's tokens were still held
+// when its assistant message was saved with usage.
+type usageSavingMessages struct {
+	lastMessageService
+	tokens         *int
+	heldAtSave     bool
+	savedWithUsage bool
+}
+
+func (m *usageSavingMessages) UpdateMessage(ctx context.Context, msg *types.Message) error {
+	if msg.Usage != nil {
+		m.savedWithUsage = true
+		m.heldAtSave = *m.tokens == 0
+	}
+	return m.lastMessageService.UpdateMessage(ctx, msg)
+}
+
+// ask runs its turn synchronously: the place held for the turn's tokens is
+// released when runQA returns, after the usage was saved.
+func TestAskReleasesTheTokensAtTheTurnEnd(t *testing.T) {
+	tokens := 0
+	messages := &usageSavingMessages{tokens: &tokens}
+	s := &Server{
+		usageGuard:     grantingGuard{grant: &types.UsageTurnGrant{ReleaseTokens: func() { tokens++ }}},
+		messageService: messages,
+		sessionService: &scriptedSessionService{events: []event.Event{{Type: event.EventAgentFinalAnswer,
+			Data: event.AgentFinalAnswerData{Content: "ok", Done: true, Usage: &types.TokenUsage{TotalTokens: 10}}}}},
+	}
+	if _, _, err := s.runQA(context.Background(), &types.Session{ID: "s1", TenantID: 1}, &types.CustomAgent{}, "q", nil); err != nil {
+		t.Fatalf("runQA: %v", err)
+	}
+	if !messages.savedWithUsage || !messages.heldAtSave || tokens != 1 {
+		t.Fatalf("saved with usage %v, held at save %v, released %d", messages.savedWithUsage, messages.heldAtSave, tokens)
 	}
 }

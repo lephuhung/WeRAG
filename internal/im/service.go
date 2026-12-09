@@ -468,13 +468,15 @@ func (s *Service) preflightUsage(ctx context.Context, sessionID string) imUsageP
 }
 
 // releaseUsagePreflight frees the question the preflight reserved under the
-// plan's questions caps (UsageTurnGrant.ReleaseReservation). Saving the
-// user message releases it already; this covers a message that is never
-// run (queue full, /stop, unreadable attachment) or fails before its user
-// message is saved. Idempotent.
+// plan's questions caps (UsageTurnGrant.ReleaseReservation) and the place
+// held for the turn's tokens (ReleaseTokenReservation). Saving the user
+// message releases the question already; this covers a message that is
+// never run (queue full, /stop, unreadable attachment) or fails before its
+// user message is saved. The worker calls it when the turn is over, which
+// frees the tokens' place. Idempotent.
 func releaseUsagePreflight(ctx context.Context) {
 	if p, ok := ctx.Value(imUsagePreflightKey{}).(imUsagePreflight); ok {
-		p.grant.ReleaseReservation()
+		p.grant.ReleaseAll()
 	}
 }
 
@@ -2042,7 +2044,7 @@ func (s *Service) HandleMessage(ctx context.Context, msg *IncomingMessage, chann
 	pos, enqueueErr := s.qaQueue.Enqueue(req)
 	if enqueueErr != nil {
 		qaCancel()
-		preflight.grant.ReleaseReservation()
+		preflight.grant.ReleaseAll()
 		logger.Warnf(ctx, "[IM] Queue rejected: user=%s reason=%v", msg.UserID, enqueueErr)
 		_ = adapter.SendReply(ctx, msg, &ReplyMessage{
 			Content: "Hiện có nhiều người đang chờ, vui lòng thử lại sau.",

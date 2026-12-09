@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -254,8 +255,79 @@ func TestUsageGuardSeatModeNeedsSeatAndCountsUser(t *testing.T) {
 	require.NoError(t, checkTurn(g, context.Background(), 10003, "user-1"))
 	err := checkTurn(g, context.Background(), 10003, "user-2")
 	require.Equal(t, types.UsageDenialNoSeat, denialReason(t, err))
-	// Machine principals have no seat and are not capped per seat.
-	require.NoError(t, checkTurn(g, context.Background(), 10003, "system-10003"))
+	// Machine principals have no seat: they draw on the workspace counters
+	// under seats × the per-seat limit (1000 used of 2 × 100).
+	err = checkTurn(g, context.Background(), 10003, "system-10003")
+	require.Equal(t, types.UsageDenialLimit, denialReason(t, err))
+	require.EqualValues(t, 200, err.(*apperrors.AppError).Details.(types.UsageDenial).Limit)
+}
+
+// A machine principal (IM, API key) of a seat package is checked against the
+// organization's counters, which every member's turn also feeds, at seats ×
+// the per-seat limit; a seat holder keeps their own counters.
+func TestUsageGuardSeatModeMachinePrincipalUsesScaledWorkspaceLimits(t *testing.T) {
+	sub := &types.UsageSubscription{ID: "sub-1", Mode: "seat", Seats: 3, Status: "active",
+		Plan: poolPlan(types.UsageLimit{Metric: "tokens", Period: "month", Limit: 1000})}
+	plans := &fakeUsagePlanRepo{
+		active: map[string]*types.UsageSubscription{"tenant/10003": sub},
+		seats:  map[string]bool{"sub-1/user-1": true},
+	}
+	counters := &countingRepo{rows: map[string][]*types.UsageCounter{
+		"tenant/10003": {{Metric: "tokens", PeriodKey: "2026-10", Value: 2999}},
+		"user/user-1":  {{Metric: "tokens", PeriodKey: "2026-10", Value: 10}},
+	}}
+	g := newGuard(plans, counters, true)
+	ctx := context.Background()
+
+	ent, err := g.Entitlement(ctx, 10003, "system-10003")
+	require.NoError(t, err)
+	require.True(t, ent.HasSeat)
+	require.Equal(t, "tenant", ent.CountedScope)
+	require.Equal(t, "tenant", ent.CounterScopeType)
+	require.Equal(t, "10003", ent.CounterScopeID)
+	require.EqualValues(t, 3000, ent.Limits[0].Limit)
+	require.NoError(t, checkTurn(g, ctx, 10003, "system-10003"))
+
+	counters.rows["tenant/10003"][0].Value = 3000
+	err = checkTurn(g, ctx, 10003, "system-10003")
+	require.Equal(t, types.UsageDenialLimit, denialReason(t, err))
+	d := err.(*apperrors.AppError).Details.(types.UsageDenial)
+	require.EqualValues(t, 3000, d.Limit)
+	require.EqualValues(t, 3000, d.Used)
+
+	// the seat holder is counted on their own row, not the organization's
+	require.NoError(t, checkTurn(g, ctx, 10003, "user-1"))
+	ent, err = g.Entitlement(ctx, 10003, "user-1")
+	require.NoError(t, err)
+	require.Equal(t, "user", ent.CountedScope)
+	require.EqualValues(t, 1000, ent.Limits[0].Limit)
+
+	// Seats 0 counts as one seat
+	sub.Seats = 0
+	err = checkTurn(g, ctx, 10003, "system-10003")
+	require.EqualValues(t, 1000, err.(*apperrors.AppError).Details.(types.UsageDenial).Limit)
+	counters.rows["tenant/10003"][0].Value = 999
+	require.NoError(t, checkTurn(g, ctx, 10003, "system-10003"))
+
+	// an unlimited limit stays unlimited
+	sub.Seats = 3
+	sub.Plan = poolPlan(types.UsageLimit{Metric: "tokens", Period: "month", Limit: 0})
+	counters.rows["tenant/10003"][0].Value = 1 << 40
+	require.NoError(t, checkTurn(g, ctx, 10003, "system-10003"))
+	ent, err = g.Entitlement(ctx, 10003, "system-10003")
+	require.NoError(t, err)
+	require.Zero(t, ent.Limits[0].Limit)
+}
+
+func TestSeatPoolLimits(t *testing.T) {
+	in := types.UsageLimits{{Metric: "tokens", Period: "month", Limit: 4000000}, {Metric: "questions", Period: "day", Limit: 0},
+		{Metric: "questions", Period: "month", Limit: math.MaxInt64 / 2}}
+	out := seatPoolLimits(in, 3)
+	require.EqualValues(t, 12000000, out[0].Limit)
+	require.Zero(t, out[1].Limit)
+	require.EqualValues(t, int64(math.MaxInt64), out[2].Limit)
+	require.EqualValues(t, 4000000, in[0].Limit, "the plan's limits are not changed")
+	require.EqualValues(t, 4000000, seatPoolLimits(in, 0)[0].Limit)
 }
 
 func TestUsageGuardPersonalSubscriptionWhenWorkspaceHasNone(t *testing.T) {

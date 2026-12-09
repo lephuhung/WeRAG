@@ -28,3 +28,16 @@ func TestReleaseUsagePreflight(t *testing.T) {
 		t.Fatalf("released %d times, want 2", released)
 	}
 }
+
+// The worker calls releaseUsagePreflight when the turn is over (or never
+// ran): the place held for the turn's tokens goes too, also from the
+// continuation of a rotated session.
+func TestReleaseUsagePreflightReleasesTheTokens(t *testing.T) {
+	tokens := 0
+	pre := imUsagePreflight{grant: &types.UsageTurnGrant{ReleaseTokens: func() { tokens++ }}}
+	releaseUsagePreflight(withUsagePreflight(context.Background(), pre))
+	releaseUsagePreflight(withUsagePreflight(context.Background(), freshSessionPreflight(pre, "s2")))
+	if tokens != 2 {
+		t.Fatalf("tokens released %d times, want 2", tokens)
+	}
+}

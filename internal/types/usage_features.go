@@ -141,6 +141,11 @@ type UsageTurnGrant struct {
 	// under the plan's questions caps; nil when nothing was reserved. Call
 	// ReleaseReservation once the question is in the counters.
 	Release func() `json:"-"`
+	// ReleaseTokens frees the place the usage check holds for this turn's
+	// tokens under the plan's tokens limits; nil when nothing was held.
+	// Call ReleaseTokenReservation once the turn is over (its token usage
+	// is then in the counters).
+	ReleaseTokens func() `json:"-"`
 }
 
 // ReleaseReservation releases the turn's reserved question. Nil-safe and
@@ -149,6 +154,21 @@ func (g *UsageTurnGrant) ReleaseReservation() {
 	if g != nil && g.Release != nil {
 		g.Release()
 	}
+}
+
+// ReleaseTokenReservation releases the place held for the turn's tokens.
+// Nil-safe and idempotent.
+func (g *UsageTurnGrant) ReleaseTokenReservation() {
+	if g != nil && g.ReleaseTokens != nil {
+		g.ReleaseTokens()
+	}
+}
+
+// ReleaseAll releases both reservations, for a turn that will not run or
+// is over. Nil-safe and idempotent.
+func (g *UsageTurnGrant) ReleaseAll() {
+	g.ReleaseReservation()
+	g.ReleaseTokenReservation()
 }
 
 // SessionCapMode says what reaching a per-session cap does to a turn.

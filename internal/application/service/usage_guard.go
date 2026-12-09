@@ -25,6 +25,9 @@ type usageGuard struct {
 	// reservations hold the questions let through and not yet counted
 	// (reserveQuestion); nil skips them (unit-test guards).
 	reservations *questionReservations
+	// tokenReservations hold the places of turns still running under the
+	// tokens limits (reserveTokens); nil skips them.
+	tokenReservations *questionReservations
 }
 
 // NewUsageGuard creates the guard.
@@ -35,7 +38,7 @@ func NewUsageGuard(
 ) interfaces.UsageGuard {
 	return &usageGuard{
 		plans: plans, counters: counters, settings: settings, now: time.Now,
-		reservations: sharedQuestionReservations,
+		reservations: sharedQuestionReservations, tokenReservations: sharedTokenReservations,
 	}
 }
 
@@ -71,7 +74,14 @@ func (g *usageGuard) CheckTurn(
 	if err != nil {
 		return nil, err
 	}
-	grant := &types.UsageTurnGrant{Features: ent.Features, Release: release}
+	releaseTokens, err := g.reserveTokens(ctx, ent)
+	if err != nil {
+		if release != nil {
+			release()
+		}
+		return nil, err
+	}
+	grant := &types.UsageTurnGrant{Features: ent.Features, Release: release, ReleaseTokens: releaseTokens}
 	if sessionID == "" {
 		return grant, nil
 	}
@@ -84,7 +94,7 @@ func (g *usageGuard) CheckTurn(
 		if capMode == types.SessionCapSoft {
 			session.Soft = true
 		} else {
-			grant.ReleaseReservation()
+			grant.ReleaseAll()
 			metric, limit, used := session.ExhaustedMetric()
 			return nil, apperrors.NewTooManyRequestsError(
 				fmt.Sprintf("session limit reached: %d %s per session", limit, metric)).
@@ -210,7 +220,9 @@ func usageDenial(ent *types.UsageEntitlement, userID string) error {
 
 // Entitlement looks for the workspace's subscription first, then the
 // person's own. Pool subscriptions are checked against the workspace
-// counters; seat subscriptions and personal ones against the person's.
+// counters; seat subscriptions and personal ones against the person's,
+// except that machine principals of a seat subscription are checked against
+// the workspace counters at seats × the per-seat limits.
 //
 // A SuperAdmin is governed by their own package (the system-admin plan)
 // whatever workspace they are in; one promoted after migration 000140 gets
@@ -247,6 +259,7 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 		if sub != nil {
 			ent := entitlementFrom(sub, types.UsageScopeTenant, now)
 			countedScope, countedID := types.UsageScopeTenant, types.UsageTenantScopeID(tenantID)
+			limits := sub.EffectiveLimits()
 			if sub.Mode == types.UsageModeSeat {
 				if realUser {
 					has, err := g.plans.HasSeat(ctx, sub.ID, userID)
@@ -257,16 +270,15 @@ func (g *usageGuard) Entitlement(ctx context.Context, tenantID uint64, userID st
 					countedScope, countedID = types.UsageScopeUser, userID
 				} else {
 					// Machine principals (IM, API keys) have no seat; they draw
-					// on the workspace counters without a per-seat cap.
+					// on the workspace counters, which every member's turn also
+					// feeds, under the per-seat limits times the seats.
 					ent.HasSeat = true
-					countedScope, countedID = "", ""
+					limits = seatPoolLimits(limits, sub.Seats)
 				}
 			}
 			ent.CountedScope = countedScope
-			if countedID != "" {
-				if err := g.fillLimitStatus(ctx, ent, sub.EffectiveLimits(), countedScope, countedID, now); err != nil {
-					return nil, err
-				}
+			if err := g.fillLimitStatus(ctx, ent, limits, countedScope, countedID, now); err != nil {
+				return nil, err
 			}
 			// A Tổ chức package that ended (or has not started) yields to a
 			// current package of the person's own; without one the lapsed
@@ -437,6 +449,21 @@ func (g *usageGuard) planByCode(ctx context.Context, code string) (*types.UsageP
 		}
 	}
 	return nil, nil
+}
+
+// seatPoolLimits are a seat package's per-seat limits for the whole
+// organization: each times the seats (at least 1); an unlimited one (≤ 0)
+// stays unlimited.
+func seatPoolLimits(limits types.UsageLimits, seats int) types.UsageLimits {
+	n := int64(max(seats, 1))
+	out := make(types.UsageLimits, len(limits))
+	for i, lim := range limits {
+		if lim.Limit > 0 {
+			lim.Limit = mulCapped(lim.Limit, n)
+		}
+		out[i] = lim
+	}
+	return out
 }
 
 func entitlementFrom(sub *types.UsageSubscription, source string, now time.Time) *types.UsageEntitlement {

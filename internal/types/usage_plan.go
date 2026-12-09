@@ -356,6 +356,10 @@ const (
 	// UsageDenialMCPDailyLimit: the person's charged MCP tokens today
 	// reached the plan's mcp.daily_tokens.
 	UsageDenialMCPDailyLimit = "mcp_daily_limit"
+	// UsageDenialLimitReserved: what is left of a limit is held for turns
+	// still running (their tokens are not counted yet); retry when they
+	// finish.
+	UsageDenialLimitReserved = "limit_reserved"
 
 	// UsagePeriodSession is the Period of a session_limit denial.
 	UsagePeriodSession = "session"

@@ -25,6 +25,7 @@ export type ChatErrorKey =
   | "chat.err.usage.notStarted"
   | "chat.err.usage.noSeat"
   | "chat.err.usage.limit"
+  | "chat.err.usage.limitReserved"
   | "chat.err.usage.sessionLimit"
   | "chat.err.unauthorized"
   | "chat.err.forbidden"
@@ -129,6 +130,7 @@ const USAGE_REASON_KEYS: Record<string, ChatErrorKey> = {
   not_started: "chat.err.usage.notStarted",
   no_seat: "chat.err.usage.noSeat",
   limit_exhausted: "chat.err.usage.limit",
+  limit_reserved: "chat.err.usage.limitReserved",
   session_limit: "chat.err.usage.sessionLimit",
 };
 
