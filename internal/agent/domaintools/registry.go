@@ -9,6 +9,7 @@ package domaintools
 import (
 	"sort"
 
+	"github.com/Tencent/WeKnora/internal/agent/domaintools/hopdong"
 	"github.com/Tencent/WeKnora/internal/agent/domaintools/opcvn"
 )
 
@@ -34,6 +35,8 @@ var formulas = func() map[string]Formula {
 	}
 	add(opcvn.ToolCompareTaxMethods, opcvn.Formulas())
 	add(opcvn.ToolHouseholdTax, opcvn.HouseholdFormulas())
+	add(hopdong.ToolContractPenalty, hopdong.PenaltyFormulas())
+	add(hopdong.ToolLatePaymentInterest, hopdong.InterestFormulas())
 	return out
 }()
 

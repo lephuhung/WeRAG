@@ -1395,6 +1395,12 @@ func (s *agentService) registerTools(
 			toolToRegister = tools.NewCalculateHouseholdTaxTool().
 				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateHouseholdTax)).
 				WithLegalDocIdentity(s.legalDocIdentity)
+		case tools.ToolCalculateContractPenalty:
+			toolToRegister = tools.NewCalculateContractPenaltyTool().
+				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateContractPenalty))
+		case tools.ToolCalculateLatePaymentInterest:
+			toolToRegister = tools.NewCalculateLatePaymentInterestTool().
+				WithFormulaBlock(s.domainPacks.FormulaBlock(tools.ToolCalculateLatePaymentInterest))
 
 		case tools.ToolShellExec, tools.ToolReadFile, tools.LegacyToolReadSkill, tools.LegacyToolExecuteSkillScript,
 			tools.ToolListSandboxFiles, tools.LegacyToolReadSandboxFile, tools.ToolWriteSandboxFile,

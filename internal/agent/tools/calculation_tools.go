@@ -6,8 +6,10 @@ package tools
 // (agent/calc_gate.go). A new tool that sets an answer block belongs here;
 // TestCalculationToolsListAnswerBlockTools checks it.
 var calculationTools = map[string]bool{
-	ToolCalculateHouseholdTax: true,
-	ToolCompareTaxMethods:     true,
+	ToolCalculateHouseholdTax:        true,
+	ToolCompareTaxMethods:            true,
+	ToolCalculateContractPenalty:     true,
+	ToolCalculateLatePaymentInterest: true,
 }
 
 // IsCalculationTool reports whether name is a calculation tool.

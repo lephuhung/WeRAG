@@ -55,6 +55,8 @@ func TestEveryBuiltInToolDeclaresAModelHandlePolicy(t *testing.T) {
 		ToolCheckLegalStatus,
 		ToolFindRelatedLegalDocuments,
 		ToolCompareTaxMethods,
+		ToolCalculateContractPenalty,
+		ToolCalculateLatePaymentInterest,
 	}
 	for _, name := range builtIns {
 		if !modelcontext.HasToolPolicy(name) {

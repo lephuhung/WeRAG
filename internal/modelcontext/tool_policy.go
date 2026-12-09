@@ -137,6 +137,9 @@ var toolHandlePolicies = map[string]toolHandlePolicy{
 	"compare_tax_methods": {},
 	// calculate_household_tax likewise: figures in, figures out.
 	"calculate_household_tax": {},
+	// calculate_contract_penalty, calculate_late_payment_interest likewise.
+	"calculate_contract_penalty":      {},
+	"calculate_late_payment_interest": {},
 	"query_knowledge_graph": {
 		sourceIDKeys: map[string]struct{}{"knowledge_base_ids": {}},
 		sourceOutput: true,
