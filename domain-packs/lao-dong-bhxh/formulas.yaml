@@ -1,0 +1,208 @@
+# Fixed formulas of the lao-dong-bhxh pack (docs/domain-pack-standard.md §3.5).
+# Each id is implemented in internal/agent/domaintools/laodong; the examples
+# are checked by the Go tests. Every statutory rate, cap and allowance per
+# year is a variable with source kb: looked up in the knowledge base, never
+# written here as a constant. Rates are in percent ("÷ 100").
+formulas:
+  # Làm thêm giờ, làm việc ban đêm — calculate_overtime_pay
+  - id: tien_luong_gio_thuc_tra
+    name: Tiền lương giờ thực trả của ngày làm việc bình thường
+    expression: >-
+      Tiền lương giờ thực trả = Tiền lương thực trả của tháng (hoặc tuần) ÷ Tổng số giờ làm việc bình thường thực tế của
+      tháng (hoặc tuần) đó; tiền lương thực trả không gồm tiền làm thêm giờ, làm đêm, thưởng và các khoản hỗ trợ không
+      gắn với công việc
+    variables:
+      - {name: tien_luong_thuc_tra, description: Tiền lương thực trả của tháng hoặc tuần có làm thêm giờ, unit: đồng, source: input}
+      - {name: so_gio_thuc_te, description: Tổng số giờ làm việc bình thường thực tế của tháng hoặc tuần đó, unit: giờ, source: input}
+    basis:
+      - {number: 145/2020/NĐ-CP, article: Điều 55}
+    tool: calculate_overtime_pay
+    examples:
+      - inputs: {tien_luong_thuc_tra: 10400000, so_gio_thuc_te: 208}
+        expected: {tien_luong_gio: 50000}
+  - id: tien_luong_lam_them_gio
+    name: Tiền lương làm thêm giờ
+    expression: >-
+      Tiền lương làm thêm giờ = Tiền lương giờ thực trả × Tỷ lệ làm thêm giờ của loại ngày ÷ 100 × Số giờ làm thêm
+      (loại ngày: ngày thường, ngày nghỉ hằng tuần, ngày nghỉ lễ tết, ngày nghỉ có hưởng lương)
+    variables:
+      - {name: tien_luong_gio, description: Tiền lương giờ thực trả của ngày làm việc bình thường, unit: đồng, source: input}
+      - {name: ty_le_lam_them, description: Mức ít nhất của tiền lương làm thêm giờ theo loại ngày, unit: "%", source: kb}
+      - {name: so_gio_lam_them, description: Số giờ làm thêm vào ban ngày, unit: giờ, source: input}
+    basis:
+      - {number: 45/2019/QH14, article: Điều 98}
+      - {number: 145/2020/NĐ-CP, article: Điều 55}
+    tool: calculate_overtime_pay
+    examples:
+      - inputs: {tien_luong_gio: 50000, ty_le_lam_them: 150, so_gio_lam_them: 4}
+        expected: {tien_luong_lam_them: 300000}
+      - inputs: {tien_luong_gio: 50000, ty_le_lam_them: 200, so_gio_lam_them: 8}
+        expected: {tien_luong_lam_them: 800000}
+  - id: tien_luong_tra_them_ban_dem
+    name: Tiền lương trả thêm khi làm việc vào ban đêm
+    expression: >-
+      Tiền lương trả thêm làm đêm = Tiền lương giờ thực trả × Tỷ lệ trả thêm làm việc ban đêm ÷ 100 × Số giờ làm việc
+      vào ban đêm (chỉ phần trả thêm; tiền lương của chính giờ làm việc bình thường đã nằm trong lương)
+    variables:
+      - {name: tien_luong_gio, description: Tiền lương giờ thực trả của ngày làm việc bình thường, unit: đồng, source: input}
+      - {name: ty_le_lam_dem, description: Mức ít nhất trả thêm khi làm việc vào ban đêm, unit: "%", source: kb}
+      - {name: so_gio_lam_dem, description: Số giờ làm việc bình thường vào ban đêm, unit: giờ, source: input}
+    basis:
+      - {number: 45/2019/QH14, article: Điều 98}
+      - {number: 145/2020/NĐ-CP, article: Điều 56}
+    tool: calculate_overtime_pay
+    examples:
+      - inputs: {tien_luong_gio: 50000, ty_le_lam_dem: 30, so_gio_lam_dem: 8}
+        expected: {tien_luong_tra_them_dem: 120000}
+  - id: tien_luong_lam_them_gio_ban_dem
+    name: Tiền lương làm thêm giờ vào ban đêm
+    expression: >-
+      Tiền lương làm thêm giờ ban đêm = (Tiền lương giờ thực trả × Tỷ lệ làm thêm giờ ÷ 100 + Tiền lương giờ thực trả ×
+      Tỷ lệ trả thêm làm đêm ÷ 100 + Tỷ lệ trả thêm khi làm thêm ban đêm ÷ 100 × Tiền lương giờ thực trả × Tỷ lệ tiền
+      lương giờ ban ngày ÷ 100) × Số giờ làm thêm vào ban đêm; tỷ lệ tiền lương giờ ban ngày tra theo việc ban ngày của
+      ngày đó có làm thêm hay không và theo loại ngày
+    variables:
+      - {name: tien_luong_gio, description: Tiền lương giờ thực trả của ngày làm việc bình thường, unit: đồng, source: input}
+      - {name: ty_le_lam_them, description: Mức ít nhất của tiền lương làm thêm giờ theo loại ngày, unit: "%", source: kb}
+      - {name: ty_le_lam_dem, description: Mức ít nhất trả thêm khi làm việc vào ban đêm, unit: "%", source: kb}
+      - {name: ty_le_tra_them_lam_them_dem, description: Mức trả thêm tính trên tiền lương giờ ban ngày khi làm thêm giờ vào ban đêm, unit: "%", source: kb}
+      - {name: ty_le_luong_ban_ngay, description: Tiền lương giờ vào ban ngày của ngày đó so với tiền lương giờ thực trả, unit: "%", source: kb}
+      - {name: so_gio_lam_them_dem, description: Số giờ làm thêm vào ban đêm, unit: giờ, source: input}
+    basis:
+      - {number: 45/2019/QH14, article: Điều 98}
+      - {number: 145/2020/NĐ-CP, article: Điều 57}
+    tool: calculate_overtime_pay
+    examples:
+      - inputs: {tien_luong_gio: 50000, ty_le_lam_them: 150, ty_le_lam_dem: 30, ty_le_tra_them_lam_them_dem: 20, ty_le_luong_ban_ngay: 100, so_gio_lam_them_dem: 2}
+        expected: {tien_luong_lam_them_dem: 200000}
+      - inputs: {tien_luong_gio: 50000, ty_le_lam_them: 150, ty_le_lam_dem: 30, ty_le_tra_them_lam_them_dem: 20, ty_le_luong_ban_ngay: 150, so_gio_lam_them_dem: 2}
+        expected: {tien_luong_lam_them_dem: 210000}
+
+  # Trợ cấp thôi việc, mất việc làm — calculate_severance_allowance
+  - id: thoi_gian_tinh_tro_cap
+    name: Thời gian làm việc để tính trợ cấp thôi việc, mất việc làm
+    expression: >-
+      Số tháng tính trợ cấp = Tổng thời gian làm việc thực tế − Thời gian đã tham gia bảo hiểm thất nghiệp − Thời gian
+      đã được chi trả trợ cấp thôi việc, mất việc làm; đổi ra năm: mỗi 12 tháng là một năm, tháng lẻ không quá nửa năm
+      tính bằng nửa năm, trên nửa năm tính bằng một năm
+    variables:
+      - {name: tong_thoi_gian_lam_viec_thang, description: Tổng thời gian làm việc thực tế cho người sử dụng lao động, unit: tháng, source: input}
+      - {name: thoi_gian_tham_gia_bhtn_thang, description: Thời gian đã tham gia bảo hiểm thất nghiệp, unit: tháng, source: input}
+      - {name: thoi_gian_da_chi_tra_thang, description: Thời gian làm việc đã được chi trả trợ cấp, unit: tháng, source: input}
+    basis:
+      - {number: 45/2019/QH14, article: Điều 46}
+      - {number: 145/2020/NĐ-CP, article: Điều 8}
+    tool: calculate_severance_allowance
+    examples:
+      - inputs: {tong_thoi_gian_lam_viec_thang: 100, thoi_gian_tham_gia_bhtn_thang: 60, thoi_gian_da_chi_tra_thang: 0}
+        expected: {so_thang_tinh_tro_cap: 40, so_nam_tinh_tro_cap: 3.5}
+      - inputs: {tong_thoi_gian_lam_viec_thang: 107, thoi_gian_tham_gia_bhtn_thang: 0, thoi_gian_da_chi_tra_thang: 0}
+        expected: {so_thang_tinh_tro_cap: 107, so_nam_tinh_tro_cap: 9}
+  - id: tro_cap_thoi_viec
+    name: Trợ cấp thôi việc
+    expression: Trợ cấp thôi việc = Số năm tính trợ cấp × Số tháng lương cho mỗi năm làm việc × Tiền lương bình quân
+    variables:
+      - {name: tong_thoi_gian_lam_viec_thang, description: Tổng thời gian làm việc thực tế cho người sử dụng lao động, unit: tháng, source: input}
+      - {name: thoi_gian_tham_gia_bhtn_thang, description: Thời gian đã tham gia bảo hiểm thất nghiệp, unit: tháng, source: input}
+      - {name: thoi_gian_da_chi_tra_thang, description: Thời gian làm việc đã được chi trả trợ cấp, unit: tháng, source: input}
+      - {name: muc_huong_moi_nam, description: Số tháng tiền lương trợ cấp cho mỗi năm làm việc, unit: tháng lương, source: kb}
+      - {name: tien_luong_binh_quan, description: Tiền lương bình quân theo hợp đồng của các tháng liền kề trước khi thôi việc, unit: đồng, source: input}
+    basis:
+      - {number: 45/2019/QH14, article: Điều 46}
+      - {number: 145/2020/NĐ-CP, article: Điều 8}
+    tool: calculate_severance_allowance
+    examples:
+      - inputs: {tong_thoi_gian_lam_viec_thang: 100, thoi_gian_tham_gia_bhtn_thang: 60, thoi_gian_da_chi_tra_thang: 0, muc_huong_moi_nam: 0.5, tien_luong_binh_quan: 12000000}
+        expected: {tro_cap_thoi_viec: 21000000}
+  - id: tro_cap_mat_viec_lam
+    name: Trợ cấp mất việc làm
+    expression: >-
+      Trợ cấp mất việc làm = Số năm tính trợ cấp × Số tháng lương cho mỗi năm làm việc × Tiền lương bình quân, nhưng không
+      thấp hơn Số tháng lương tối thiểu × Tiền lương bình quân
+    variables:
+      - {name: tong_thoi_gian_lam_viec_thang, description: Tổng thời gian làm việc thực tế cho người sử dụng lao động, unit: tháng, source: input}
+      - {name: thoi_gian_tham_gia_bhtn_thang, description: Thời gian đã tham gia bảo hiểm thất nghiệp, unit: tháng, source: input}
+      - {name: thoi_gian_da_chi_tra_thang, description: Thời gian làm việc đã được chi trả trợ cấp, unit: tháng, source: input}
+      - {name: muc_huong_moi_nam, description: Số tháng tiền lương trợ cấp cho mỗi năm làm việc, unit: tháng lương, source: kb}
+      - {name: tien_luong_binh_quan, description: Tiền lương bình quân theo hợp đồng của các tháng liền kề trước khi mất việc, unit: đồng, source: input}
+      - {name: so_thang_luong_toi_thieu, description: Mức trợ cấp mất việc làm tối thiểu, unit: tháng lương, source: kb}
+    basis:
+      - {number: 45/2019/QH14, article: Điều 47}
+      - {number: 145/2020/NĐ-CP, article: Điều 8}
+    tool: calculate_severance_allowance
+    examples:
+      - inputs: {tong_thoi_gian_lam_viec_thang: 100, thoi_gian_tham_gia_bhtn_thang: 60, thoi_gian_da_chi_tra_thang: 0, muc_huong_moi_nam: 1, tien_luong_binh_quan: 12000000, so_thang_luong_toi_thieu: 2}
+        expected: {tro_cap_mat_viec_lam: 42000000}
+      - inputs: {tong_thoi_gian_lam_viec_thang: 18, thoi_gian_tham_gia_bhtn_thang: 0, thoi_gian_da_chi_tra_thang: 0, muc_huong_moi_nam: 1, tien_luong_binh_quan: 12000000, so_thang_luong_toi_thieu: 2}
+        expected: {tro_cap_mat_viec_lam: 24000000}
+
+  # Đóng bảo hiểm bắt buộc hằng tháng — calculate_social_insurance_contribution
+  - id: dong_bhxh_bat_buoc
+    name: Tiền đóng bảo hiểm xã hội bắt buộc hằng tháng
+    expression: >-
+      Tiền lương tính đóng = Tiền lương làm căn cứ đóng, không quá Mức trần; BHXH người lao động = Tiền lương tính đóng ×
+      Tỷ lệ đóng của người lao động ÷ 100; BHXH người sử dụng lao động = Tiền lương tính đóng × Tỷ lệ đóng của người sử
+      dụng lao động ÷ 100
+    variables:
+      - {name: tien_luong_dong, description: Tiền lương tháng làm căn cứ đóng theo hợp đồng, unit: đồng, source: input}
+      - {name: muc_tran_bhxh, description: Tiền lương làm căn cứ đóng BHXH cao nhất tại tháng đóng, unit: đồng, source: kb}
+      - {name: ty_le_bhxh_nld, description: Tỷ lệ đóng BHXH bắt buộc của người lao động, unit: "%", source: kb}
+      - {name: ty_le_bhxh_nsdld, description: Tỷ lệ đóng BHXH bắt buộc của người sử dụng lao động vào các quỹ BHXH, unit: "%", source: kb}
+    basis:
+      - {number: 41/2024/QH15, article: Điều 31}
+      - {number: 41/2024/QH15, article: Điều 33}
+      - {number: 41/2024/QH15, article: Điều 34}
+      - {number: 158/2025/NĐ-CP, article: Điều 7}
+    tool: calculate_social_insurance_contribution
+    examples:
+      - inputs: {tien_luong_dong: 10000000, muc_tran_bhxh: 50600000, ty_le_bhxh_nld: 8, ty_le_bhxh_nsdld: 17}
+        expected: {tien_luong_tinh_dong: 10000000, bhxh_nld: 800000, bhxh_nsdld: 1700000}
+      - inputs: {tien_luong_dong: 60000000, muc_tran_bhxh: 50600000, ty_le_bhxh_nld: 8, ty_le_bhxh_nsdld: 17}
+        expected: {tien_luong_tinh_dong: 50600000, bhxh_nld: 4048000, bhxh_nsdld: 8602000}
+  - id: dong_bh_tai_nan_lao_dong
+    name: Tiền đóng quỹ bảo hiểm tai nạn lao động, bệnh nghề nghiệp
+    expression: Tiền đóng của người sử dụng lao động = Tiền lương làm căn cứ đóng, không quá Mức trần BHXH × Tỷ lệ đóng quỹ ÷ 100
+    variables:
+      - {name: tien_luong_dong, description: Tiền lương tháng làm căn cứ đóng theo hợp đồng, unit: đồng, source: input}
+      - {name: muc_tran_bhxh, description: Tiền lương làm căn cứ đóng BHXH cao nhất tại tháng đóng, unit: đồng, source: kb}
+      - {name: ty_le_tai_nan_lao_dong, description: "Tỷ lệ đóng quỹ bảo hiểm tai nạn lao động, bệnh nghề nghiệp", unit: "%", source: kb}
+    basis:
+      - {number: 58/2020/NĐ-CP, article: Điều 4}
+    tool: calculate_social_insurance_contribution
+    examples:
+      - inputs: {tien_luong_dong: 10000000, muc_tran_bhxh: 50600000, ty_le_tai_nan_lao_dong: 0.5}
+        expected: {tai_nan_lao_dong_nsdld: 50000}
+  - id: dong_bhyt
+    name: Tiền đóng bảo hiểm y tế hằng tháng
+    expression: >-
+      BHYT mỗi bên = Tiền lương làm căn cứ đóng BHXH bắt buộc (không quá Mức trần BHXH) × Tỷ lệ đóng BHYT của bên đó ÷ 100
+    variables:
+      - {name: tien_luong_dong, description: Tiền lương tháng làm căn cứ đóng theo hợp đồng, unit: đồng, source: input}
+      - {name: muc_tran_bhxh, description: Tiền lương làm căn cứ đóng BHXH cao nhất tại tháng đóng, unit: đồng, source: kb}
+      - {name: ty_le_bhyt_nld, description: Tỷ lệ đóng BHYT của người lao động, unit: "%", source: kb}
+      - {name: ty_le_bhyt_nsdld, description: Tỷ lệ đóng BHYT của người sử dụng lao động, unit: "%", source: kb}
+    basis:
+      - {number: 51/2024/QH15, article: Điều 1}
+      - {number: 188/2025/NĐ-CP, article: Điều 6}
+    tool: calculate_social_insurance_contribution
+    examples:
+      - inputs: {tien_luong_dong: 10000000, muc_tran_bhxh: 50600000, ty_le_bhyt_nld: 1.5, ty_le_bhyt_nsdld: 3}
+        expected: {bhyt_nld: 150000, bhyt_nsdld: 300000}
+  - id: dong_bhtn
+    name: Tiền đóng bảo hiểm thất nghiệp hằng tháng
+    expression: >-
+      BHTN mỗi bên = Tiền lương làm căn cứ đóng, không quá Mức trần BHTN (khác mức trần BHXH) × Tỷ lệ đóng BHTN của bên
+      đó ÷ 100
+    variables:
+      - {name: tien_luong_dong, description: Tiền lương tháng làm căn cứ đóng theo hợp đồng, unit: đồng, source: input}
+      - {name: muc_tran_bhtn, description: Tiền lương làm căn cứ đóng BHTN cao nhất tại tháng đóng, unit: đồng, source: kb}
+      - {name: ty_le_bhtn_nld, description: Tỷ lệ đóng BHTN của người lao động, unit: "%", source: kb}
+      - {name: ty_le_bhtn_nsdld, description: Tỷ lệ đóng BHTN của người sử dụng lao động, unit: "%", source: kb}
+    basis:
+      - {number: 74/2025/QH15, article: Điều 33}
+      - {number: 74/2025/QH15, article: Điều 34}
+      - {number: 374/2025/NĐ-CP, article: Điều 4}
+    tool: calculate_social_insurance_contribution
+    examples:
+      - inputs: {tien_luong_dong: 10000000, muc_tran_bhtn: 106200000, ty_le_bhtn_nld: 1, ty_le_bhtn_nsdld: 1}
+        expected: {bhtn_nld: 100000, bhtn_nsdld: 100000}

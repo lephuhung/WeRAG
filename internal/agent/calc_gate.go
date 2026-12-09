@@ -30,10 +30,13 @@ type calcGateKey struct{}
 var (
 	// an amount of money: "2,4 tỷ", "900 triệu đồng", "1.000.000.000 đ"
 	calcAmountRe = regexp.MustCompile(`(?i)\d[\d.,]*\s*(?:tỷ|tỉ|triệu|tr|nghìn|ngàn|đồng|vnđ|vnd|đ)(?:[^\p{L}]|$)`)
-	// what the calculation tools compute: taxes on revenue or profit
-	calcSubjectRe = regexp.MustCompile(`(?i)thuế|gtgt|tncn|doanh\s+thu|lợi\s+nhuận`)
+	// what the calculation tools compute: taxes on revenue or profit; pay,
+	// allowances and insurance contributions (lao-dong-bhxh)
+	calcSubjectRe = regexp.MustCompile(`(?i)thuế|gtgt|tncn|doanh\s+thu|lợi\s+nhuận|` +
+		`lương|làm\s+thêm|tăng\s+ca|trợ\s+cấp|bảo\s+hiểm|bhxh|bhyt|bhtn`)
 	// a conclusion on an obligation or an amount owed
-	calcConclusionRe = regexp.MustCompile(`(?i)(?:phải|cần|không phải|không cần)\s+nộp|được\s+miễn|miễn\s+thuế|không\s+chịu\s+thuế|thuộc\s+(?:diện|đối tượng)\s+(?:không\s+)?(?:phải\s+)?nộp`)
+	calcConclusionRe = regexp.MustCompile(`(?i)(?:phải|cần|không phải|không cần)\s+nộp|được\s+miễn|miễn\s+thuế|không\s+chịu\s+thuế|thuộc\s+(?:diện|đối tượng)\s+(?:không\s+)?(?:phải\s+)?nộp|` +
+		`(?:phải|cần|không phải|không cần)\s+(?:đóng|trả\s+(?:lương|trợ\s+cấp|tiền))|(?:được|không\s+được)\s+hưởng\s+trợ\s+cấp`)
 )
 
 // calculationToolsOffered lists the calculation tools among the round's
@@ -97,7 +100,7 @@ func concludesWithoutTool(answer string) bool {
 // calcToolNudge asks the model to call the tools before concluding.
 func calcToolNudge(names []string) string {
 	return "[Hệ thống] Câu hỏi có số tiền và trợ lý có công cụ tính (" + strings.Join(names, ", ") + "). " +
-		"Chưa kết luận số thuế hay việc phải / không phải nộp: gọi công cụ đó trước, với các tham số tra được trong văn bản hiện hành. " +
+		"Chưa kết luận số tiền (thuế, tiền lương, trợ cấp, tiền đóng bảo hiểm) hay việc phải / không phải nộp, đóng, trả: gọi công cụ đó trước, với các tham số tra được trong văn bản hiện hành. " +
 		"Thiếu số liệu thì hỏi người dùng. Không tự tính, không trả lời lại khi chưa gọi công cụ."
 }
 

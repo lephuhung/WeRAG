@@ -37,6 +37,18 @@ func TestMarkCalcRequired(t *testing.T) {
 	require.True(t, calcAmountRe.MatchString("900 triệu một năm"))
 	require.True(t, calcAmountRe.MatchString("1.000.000.000 đ"))
 	require.False(t, calcAmountRe.MatchString("Điều 4 khoản 1"))
+
+	// lao-dong-bhxh: pay, allowances and contributions are subjects too
+	labour := calcTools(agenttools.ToolSearchKnowledge, agenttools.ToolCalculateOvertimePay, agenttools.ToolCalculateSocialInsuranceContribution)
+	for _, q := range []string{
+		"Lương 10 triệu, làm thêm 4 giờ ngày thường thì được bao nhiêu?",
+		"Lương 15 triệu một tháng thì đóng BHXH bao nhiêu?",
+		"Lương bình quân 12 triệu, làm 5 năm thì trợ cấp thôi việc bao nhiêu?",
+	} {
+		require.Equal(t, []string{agenttools.ToolCalculateOvertimePay, agenttools.ToolCalculateSocialInsuranceContribution},
+			calcRequiredTools(markCalcRequired(types.WithUserQuery(context.Background(), q), labour, nil)), q)
+	}
+	require.Nil(t, calcRequiredTools(markCalcRequired(types.WithUserQuery(context.Background(), "Hợp đồng lao động phải có những nội dung gì?"), labour, nil)))
 }
 
 func TestConcludesWithoutTool(t *testing.T) {
@@ -44,6 +56,9 @@ func TestConcludesWithoutTool(t *testing.T) {
 	require.True(t, concludesWithoutTool("Tổng thuế là 31.000.000 đồng."))
 	require.True(t, concludesWithoutTool("Hộ của bạn được miễn thuế."))
 	require.False(t, concludesWithoutTool("Bạn kinh doanh ngành nghề gì để tôi xác định tỷ lệ?"))
+	require.True(t, concludesWithoutTool("Công ty phải trả trợ cấp thôi việc cho bạn."))
+	require.True(t, concludesWithoutTool("Bạn không được hưởng trợ cấp mất việc làm."))
+	require.False(t, concludesWithoutTool("Bạn cho biết đã đóng bảo hiểm thất nghiệp bao nhiêu tháng?"))
 }
 
 // A conclusion without the tool is held back once; the tool call that

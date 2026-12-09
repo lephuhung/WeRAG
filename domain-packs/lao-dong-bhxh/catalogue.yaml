@@ -1,0 +1,62 @@
+# Documents the lao-dong-bhxh pack relies on. Each number and each article
+# was checked against the legal_documents catalogue and the text in the
+# public KB on 2026-12-09 (no status column: validity comes only from
+# legal_documents; run POST /api/v1/system/domain-packs/lao-dong-bhxh/reconcile).
+# articles: provisions the pack cites; where each number is cited is
+# computed at load from SKILL.md, references/ and assets/.
+documents:
+  - number: 45/2019/QH14
+    title: Bộ luật Lao động
+    used_for: hợp đồng lao động, thử việc, chấm dứt hợp đồng, trợ cấp, tiền lương, làm thêm giờ, nghỉ ngơi, kỷ luật lao động
+    articles: ["Điều 16", "Điều 17", "Điều 20", "Điều 21", "Điều 22", "Điều 24", "Điều 25", "Điều 26", "Điều 27", "Điều 34",
+               "Điều 35", "Điều 36", "Điều 37", "Điều 39", "Điều 40", "Điều 41", "Điều 42", "Điều 44", "Điều 45", "Điều 46", "Điều 47",
+               "Điều 48", "Điều 90", "Điều 91", "Điều 98", "Điều 106", "Điều 107", "Điều 108", "Điều 112",
+               "Điều 113", "Điều 114", "Điều 118", "Điều 119", "Điều 122", "Điều 123", "Điều 124", "Điều 125",
+               "Điều 127", "Điều 137"]
+  - number: 145/2020/NĐ-CP
+    title: Nghị định quy định chi tiết và hướng dẫn thi hành một số điều của Bộ luật Lao động về điều kiện lao động và quan hệ lao động
+    used_for: thời hạn báo trước, trợ cấp thôi việc và mất việc làm, cách tính tiền lương làm thêm giờ và làm đêm, nội quy, trình tự kỷ luật
+    articles: ["Điều 7", "Điều 8", "Điều 54", "Điều 55", "Điều 56", "Điều 57", "Điều 65", "Điều 69", "Điều 70"]
+  - number: 283/2026/NĐ-CP
+    title: Nghị định quy định xử phạt vi phạm hành chính trong lĩnh vực lao động, bảo hiểm xã hội, người lao động Việt Nam đi làm việc ở nước ngoài theo hợp đồng
+    used_for: mức phạt khi vi phạm về hợp đồng, tiền lương, thời giờ làm việc, kỷ luật, chậm đóng và trốn đóng bảo hiểm
+    articles: ["Điều 15", "Điều 16", "Điều 17", "Điều 18", "Điều 23", "Điều 24", "Điều 25", "Điều 26", "Điều 43", "Điều 44", "Điều 45", "Điều 46"]
+  - number: 41/2024/QH15
+    title: Luật Bảo hiểm xã hội
+    used_for: đối tượng tham gia, mức tham chiếu, tiền lương làm căn cứ đóng và mức trần, tỷ lệ đóng BHXH
+    articles: ["Điều 2", "Điều 7", "Điều 31", "Điều 32", "Điều 33", "Điều 34", "Điều 141"]
+  - number: 158/2025/NĐ-CP
+    title: Nghị định quy định chi tiết và hướng dẫn thi hành một số điều của Luật Bảo hiểm xã hội về bảo hiểm xã hội bắt buộc
+    used_for: tiền lương làm căn cứ đóng bảo hiểm xã hội bắt buộc
+    articles: ["Điều 7"]
+  - number: 58/2020/NĐ-CP
+    title: Nghị định quy định mức đóng bảo hiểm xã hội bắt buộc vào Quỹ bảo hiểm tai nạn lao động, bệnh nghề nghiệp
+    used_for: tỷ lệ đóng quỹ bảo hiểm tai nạn lao động, bệnh nghề nghiệp (đã được Nghị định 158/2025/NĐ-CP sửa đổi)
+    articles: ["Điều 4"]
+  - number: 74/2025/QH15
+    title: Luật Việc làm
+    used_for: đối tượng, mức đóng và tiền lương làm căn cứ đóng bảo hiểm thất nghiệp
+    articles: ["Điều 31", "Điều 33", "Điều 34"]
+  - number: 374/2025/NĐ-CP
+    title: Nghị định quy định chi tiết một số điều của Luật Việc làm về bảo hiểm thất nghiệp
+    used_for: tỷ lệ đóng và căn cứ đóng bảo hiểm thất nghiệp
+    articles: ["Điều 4", "Điều 7", "Điều 15"]
+  - number: 51/2024/QH15
+    title: Luật sửa đổi, bổ sung một số điều của Luật Bảo hiểm y tế
+    used_for: mức đóng tối đa và tỷ lệ chia giữa người sử dụng lao động và người lao động (Điều 13 Luật Bảo hiểm y tế được sửa tại Điều 1)
+    articles: ["Điều 1"]
+  - number: 188/2025/NĐ-CP
+    title: Nghị định hướng dẫn Luật Bảo hiểm y tế
+    used_for: mức đóng bảo hiểm y tế của người lao động theo hợp đồng lao động
+    articles: ["Điều 6"]
+  - number: 293/2025/NĐ-CP
+    title: Nghị định quy định mức lương tối thiểu đối với người lao động làm việc theo hợp đồng lao động
+    used_for: mức lương tối thiểu tháng, giờ theo vùng và cách xác định vùng
+    articles: ["Điều 3"]
+  - number: 161/2026/NĐ-CP
+    title: Nghị định quy định mức lương cơ sở và chế độ tiền thưởng đối với cán bộ, công chức, viên chức và lực lượng vũ trang
+    used_for: mức lương cơ sở (bằng mức tham chiếu khi chưa bãi bỏ lương cơ sở) để tính mức trần đóng BHXH, BHYT
+    articles: ["Điều 3"]
+  - number: 274/2025/NĐ-CP
+    title: Nghị định quy định chi tiết một số điều của Luật Bảo hiểm xã hội về chậm đóng, trốn đóng bảo hiểm xã hội bắt buộc, bảo hiểm thất nghiệp; khiếu nại, tố cáo về bảo hiểm xã hội
+    used_for: hậu quả của chậm đóng, trốn đóng bảo hiểm xã hội bắt buộc, bảo hiểm thất nghiệp

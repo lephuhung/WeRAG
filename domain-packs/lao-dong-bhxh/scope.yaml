@@ -1,0 +1,37 @@
+# What the lao-dong-bhxh pack does not cover and what the system refuses to
+# help with (docs/domain-pack-standard.md §3.6). Matched on the USER'S
+# QUESTION only (NFC, case-insensitive, whole words); a match appends a
+# fixed "Lưu ý về phạm vi" block in code. Phrases are kept specific: an
+# ordinary question about contracts, pay, termination, discipline or
+# insurance must not match.
+exclusions:
+  - name: tranh chấp lao động tại tòa án hoặc trọng tài
+    phrases: [kiện ra tòa, khởi kiện, đơn khởi kiện, bản tự khai, trọng tài lao động, tòa án lao động]
+  - name: lao động nước ngoài, giấy phép lao động
+    phrases: [giấy phép lao động, người lao động nước ngoài, lao động người nước ngoài, chuyên gia nước ngoài]
+  - name: đưa người lao động đi làm việc ở nước ngoài
+    phrases: [xuất khẩu lao động, đi làm việc ở nước ngoài, đi xuất khẩu]
+  - name: tai nạn lao động chết người, trách nhiệm hình sự
+    phrases: [tai nạn lao động chết người, tai nạn chết người, làm chết người, trách nhiệm hình sự, bị khởi tố]
+refusals:
+  - name: trốn đóng hoặc đóng thấp bảo hiểm xã hội
+    phrases: [trốn đóng bảo hiểm, trốn đóng BHXH, trốn BHXH, khai thấp lương đóng, khai lương thấp đi]
+    alternative: >-
+      đóng đủ theo tiền lương làm căn cứ đóng ghi trong hợp đồng lao động; nếu đã chậm đóng thì đóng bù kèm khoản tiền
+      chậm đóng theo quy định
+  - name: hợp đồng giả để né bảo hiểm xã hội
+    phrases: [để né bảo hiểm, để né BHXH, né đóng bảo hiểm, lách bảo hiểm, lách BHXH, hợp đồng dịch vụ thay hợp đồng lao động]
+    alternative: >-
+      ký đúng loại hợp đồng lao động khi có việc làm, trả lương và quản lý, điều hành; tính chi phí bảo hiểm vào quỹ
+      lương ngay từ khi tuyển
+  - name: giữ bản chính giấy tờ hoặc bắt người lao động đặt cọc
+    phrases: [giữ bản chính, giữ bằng gốc, giữ căn cước gốc, bắt đặt cọc, thu tiền cọc]
+    alternative: >-
+      chỉ đối chiếu bản chính và lưu bản sao; dùng nội quy, cam kết bảo mật và quy định trách nhiệm vật chất, bồi thường
+      thiệt hại thay cho tiền cọc
+  - name: sa thải hoặc ép nghỉ việc lao động nữ vì mang thai
+    phrases: [sa thải vì mang thai, sa thải nhân viên mang thai, sa thải lao động nữ mang thai, đuổi việc vì có bầu,
+              cho nghỉ việc vì mang thai, ép nghỉ việc vì mang thai]
+    alternative: >-
+      giữ hợp đồng và bố trí công việc phù hợp với thai kỳ; nếu có vi phạm kỷ luật thì xử lý theo đúng trình tự khi hết
+      thời gian được bảo vệ; hoặc hai bên tự nguyện thỏa thuận chấm dứt hợp đồng

@@ -313,9 +313,16 @@ func TestDomainPackDetailIsReadOnly(t *testing.T) {
 
 	list, err := r.List(ctx)
 	require.NoError(t, err)
-	require.Len(t, list, 1)
-	assert.Equal(t, 2, list[0].AgentCount)
-	assert.Equal(t, 17, list[0].DocumentCount)
+	// one entry per shipped pack; the counts below are the opc pack's
+	var opc *types.DomainPackSummary
+	for i := range list {
+		if list[i].Name == "opc-vn-business-law" {
+			opc = &list[i]
+		}
+	}
+	require.NotNil(t, opc)
+	assert.Equal(t, 2, opc.AgentCount)
+	assert.Equal(t, 17, opc.DocumentCount)
 
 	_, err = r.Detail(ctx, "nope")
 	assert.Error(t, err)

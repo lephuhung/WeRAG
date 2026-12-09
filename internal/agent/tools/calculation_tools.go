@@ -8,6 +8,10 @@ package tools
 var calculationTools = map[string]bool{
 	ToolCalculateHouseholdTax: true,
 	ToolCompareTaxMethods:     true,
+	// lao-dong-bhxh
+	ToolCalculateOvertimePay:                 true,
+	ToolCalculateSeveranceAllowance:          true,
+	ToolCalculateSocialInsuranceContribution: true,
 }
 
 // IsCalculationTool reports whether name is a calculation tool.
